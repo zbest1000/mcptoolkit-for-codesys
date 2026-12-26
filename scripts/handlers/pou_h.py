@@ -437,18 +437,13 @@ def op_add_symbol_pragma(args):
     pragma = "{attribute 'symbol' := '" + access + "'}"
 
     text = h.get_text_object_content(decl_obj) or ""
-    lines = text.split("\n")
-    decl_re = _re.compile(r"^(\s*)" + _re.escape(name) + r"\s*:")
-    out_lines = []
-    done = False
-    for ln in lines:
-        m = decl_re.match(ln)
-        if m and not done:
-            out_lines.append(m.group(1) + pragma)
-            done = True
-        out_lines.append(ln)
-    if not done:
+    # Replaces a pragma that is already there: calling this twice used to
+    # stack two pragmas on the variable.
+    try:
+        new_text, _previous, changed = h.set_symbol_pragma(text, name, access)
+    except RuntimeError:
         raise RuntimeError("variable %r not found in declaration of '%s'"
                            % (name, h._safe_name(obj)))
-    h.set_text_object_content(decl_obj, "\n".join(out_lines))
+    if changed:
+        h.set_text_object_content(decl_obj, new_text)
     return {"name": h._safe_name(obj), "variable": name, "pragma": pragma}

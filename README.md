@@ -27,8 +27,8 @@ libraries, and log into a live PLC to read, write, and force variables.
 **Status — v0.2.2, verified end-to-end on a real CODESYS V3.5 SP22 Patch 1
 instance.** Everything from creating a project through the full online cycle
 (login → run → read live values → write → stop → logout) works against a running
-soft PLC, driven through the server's **82 tools**. It is covered by **199 host
-unit tests plus 6 live integration tests** — you can run the live ones yourself
+soft PLC, driven through the server's **89 tools**. It is covered by **399 host
+unit tests plus 7 live integration tests** — you can run the live ones yourself
 with `MCPTOOLKIT_LIVE=1 pytest tests/integration`. SP19 Patch 7 and SP20 Patch 1
 have been run through the same live suite and pass it; the online cycle has
 only been exercised on SP22. The full history is in [`CHANGES.md`](CHANGES.md).
@@ -94,9 +94,9 @@ service packs:
 - **Pydantic-validated wire contracts** on the host side, so a malformed call
   fails cleanly before it ever reaches CODESYS.
 - **Self-registering handler modules** — each tool group is one small Python file
-  that registers itself, which keeps the 82-tool surface easy to extend.
+  that registers itself, which keeps the 89-tool surface easy to extend.
 
-Breadth (82 tools across 10 areas), dependable unattended operation (see
+Breadth (89 tools across 10 areas), dependable unattended operation (see
 [Reliability](#reliability--modal-dialog-defense)), and a documented safety model
 (see [Security model](#security-model)) round it out — each covered in its own
 section below rather than repeated here.
@@ -272,7 +272,7 @@ window. More things you can just ask for:
 - *"Export the project as a git-friendly source tree under `.\src`."* →
   `project.mirror_export`.
 
-The full list of 82 tools is in [Tools](#tools) below.
+The full list of 89 tools is in [Tools](#tools) below.
 
 ## Remote access over SSH
 
@@ -381,12 +381,12 @@ Pair with `codesys.health` / `codesys.diagnose` for fast liveness probes:
 
 ## Tools
 
-82 tools across 10 areas. Each is namespaced `codesys.<area>.<verb>`. Tool
+89 tools across 10 areas. Each is namespaced `codesys.<area>.<verb>`. Tool
 descriptions (returned by `list_tools`) carry the per-argument detail; this is
 the map.
 
 <details>
-<summary><b>Browse all 82 tools by area</b></summary>
+<summary><b>Browse all 89 tools by area</b></summary>
 <br>
 
 ### Meta
@@ -470,12 +470,20 @@ rest walked as direct children), or `/leading/slash/forces/root/relative`.
 - `codesys.online.forced` — list currently forced/prepared expressions
   (read-only safety check).
 - `codesys.online.create_boot` / `source_download`
+- **`dry_run: true`** on `start`, `reset`, `write` and `force` previews the
+  call and changes nothing: each current value next to the new one, the
+  application state, what is already forced, and any expression that cannot be
+  read. It needs no `confirm`, and it runs through a separate read-only
+  operation, so a preview cannot turn into the real thing.
 
-> **Comm path is a one-time IDE step.** The gateway/target-node binding isn't
-> exposed by the SP22 script API, so the first time you connect a device, set
-> it once in the IDE (double-click the PLC → Communication Settings → Scan
-> Network → Set active path) and save. After that it persists in the project
-> and the online tools drive everything.
+> **Trying the online tools without a PLC.**
+> `codesys.device.set_communication` with `simulation: true` runs the
+> application inside CODESYS. Login, start, read, write, force and reset all
+> work there, and the live test suite runs that whole cycle this way. For real
+> hardware, the same tool sets the gateway and the device address, and
+> `codesys.device.scan_network` lists the PLCs a gateway can reach. Setting
+> the path this way has been checked to store it in the project; a login to a
+> real PLC through a path set this way has not been tested yet.
 
 ### Library Manager
 - `codesys.library.list_installed` — enumerate libraries in the system repos.
@@ -517,6 +525,11 @@ rest walked as direct children), or `/leading/slash/forces/root/relative`.
   adapter has no channels to bind. Configuring those connections is device-
   specific and not exposed by the SP22 script API — set them in the IDE or via
   a PLCopenXML import of a pre-configured device.
+- `codesys.device.communication` — the gateway, device address and simulation
+  mode `online.login` will use, plus the gateways configured in CODESYS.
+- `codesys.device.set_communication` — set the gateway and device `address`
+  (or `ip`), and switch `simulation` mode on or off. Returns before/after.
+- `codesys.device.scan_network` — the PLCs a gateway can reach.
 - `codesys.project.import_xml` — import a PLCopenXML file (devices,
   POU trees, GVLs, whole subsystems). The clean alternative to the
   interactive `Add Device...` wizard. Pass `parent=<path>` to scope.
@@ -528,20 +541,28 @@ rest walked as direct children), or `/leading/slash/forces/root/relative`.
 - `codesys.symbol.create_config` — add a Symbol Configuration under the
   application (`export_comments`, `support_opc_ua` flags). Idempotent.
 - `codesys.symbol.list` — list the project's symbol configurations.
-- **Selecting symbols:** SP22 has no per-symbol scripting API. Mark variables
-  for export with the declaration pragma `{attribute 'symbol' := 'readwrite'}`
-  (or `'read'`/`'write'`/`'none'`), written via `pou.set_text`; the
-  configuration collects them at build.
+- `codesys.symbol.exported` — which variables are marked for export and with
+  what access, per POU/GVL, across the project or for one `target`.
+- `codesys.symbol.set` — set, change or remove the export of one variable,
+  several, or a whole POU/GVL, without rewriting its declaration. Never stacks
+  a second pragma.
+- **How symbols are selected:** the script API has no per-symbol call. Export
+  is controlled by the declaration pragma `{attribute 'symbol' := 'readwrite'}`
+  (or `'read'`/`'write'`/`'none'`), which the configuration collects at build.
+  These two tools read and edit those pragmas.
 
 ### Task configuration
-- `codesys.task.list` — tasks with `interval`/`priority`/`watchdog` and the POU
-  calls assigned to each.
-- `codesys.task.set` — set a task's `interval` (IEC TIME), `priority`, and
+- `codesys.task.list` — tasks with `kind`, `interval`, `event`, `priority`,
+  `watchdog` and the POU calls of each, in call order.
+- `codesys.task.set` — set a task's `kind` (cyclic, freewheeling, event,
+  status, ...), its `event` variable, `interval` (IEC TIME), `priority`, and
   watchdog.
-- `codesys.task.create` — create a new task (optionally with interval/priority).
-- Note: assigning a POU to a task and the execution type
-  (cyclic/freewheeling/event) aren't scriptable on SP22 — set those in the IDE
-  or via PLCopenXML.
+- `codesys.task.create` — create a new task (optionally with kind, event,
+  interval, priority).
+- `codesys.task.add_call` — have a task call a POU, at the end or at an
+  `index`. Checks that the POU exists and is not already called, which CODESYS
+  itself does not.
+- `codesys.task.remove_call` — stop a task calling a POU. The POU stays.
 
 ### System / installer
 - `codesys.system.list_installations` — wraps `APInstaller.CLI
@@ -685,9 +706,12 @@ install (`C:\Program Files\CODESYS 3.5.22.10`), not mocked.
   the current IoStandard, and the build goes to 0. (The legacy PLCWinNT, device id
   `0000 0001`, has no fieldbus slots; the x64 variant `0000 0004` accepts the
   EtherNet/IP chain.)
-- **The comm path can't be scripted.** Gateway/target-node binding for online
-  login has to be set once in the IDE per project; after that it persists and the
-  online tools handle everything else.
+- **The comm path to real hardware is only partly tested.**
+  `device.set_communication` stores the gateway and address in the project, and
+  the whole online cycle is tested in simulation mode. A login to a real PLC
+  through a path set this way has not been tested: if it fails, set the path
+  once in the IDE (double-click the PLC → Communication Settings → Scan
+  Network) and save.
 - **A genuinely missing device package needs a manual install.** If a device
   package isn't installed at all — the same errors appear when opening the project
   in the GUI on a clean machine — install it with `codesys.system.install_package`
@@ -744,19 +768,19 @@ Done: device add/update + parameters, symbol configuration, task configuration
 (list/set/create), variable-level POU editing, library manager +
 auto-remediation + `library.update`, structured `project.diff`, `build.validate`
 lint, PLCopenXML import/export, the full online surface incl. monitoring
-snapshots, reliability (adoption/recovery/dialog guard), host fake-watcher
+snapshots and `dry_run` previews, task POU calls and task type, symbol export
+editing, the communication path and simulation mode, reliability (adoption/recovery/dialog guard), host fake-watcher
 tests, the live integration suite, and the mirror-export → VCS workflow.
 Remaining / wishlist:
 
-- **`online.*` dry-run** — preview what a write/force/reset would do before the
-  confirm.
-- **Task POU assignment** — assigning a POU to a task (the slot exists; only
-  listing it is scriptable today).
+- **Online against a real PLC in the live suite** — the online cycle is tested
+  in simulation mode; a run against a soft PLC, with login credentials, is not
+  automated.
 
-Not feasible in the SP22 script API (documented, not TODO): native Git/SVN VCS
-hooks (use the mirror-export workflow), comm-path binding, per-channel I/O
-binding without configured process-data, online method calls, whole-struct/array
-online reads (read members), and the task execution type (cyclic/freewheeling).
+Not feasible in the script API (documented, not TODO): native Git/SVN VCS
+hooks (use the mirror-export workflow), per-channel I/O binding without
+configured process-data, online method calls, and whole-struct/array online
+reads (read members).
 
 ## Security model
 

@@ -9,14 +9,22 @@ Discovered SP22 surface (locale-safe via type GUIDs — this install is German,
     `priority` (string, settable), and `watchdog` (enabled/time/sensitivity).
   - A task's POU calls are CHILD task-reference objects (413e2a7d-...).
 
-Not exposed by the script API: adding a POU call to a task, and the task
-execution type (cyclic/freewheeling/event). Assign POUs to tasks in the IDE or
-via PLCopenXML import. So we cover list / set / create.
+  - `task.pous` is the list of POU calls: `add(name[, comment])` and
+    `insert(index, name[, comment])` work. They validate nothing: a name that
+    is not a POU, or one already in the list, is accepted. Its `remove()` has
+    no effect (by name) or raises (by index); removing the child
+    task-reference object is what works.
+  - `task.kind_of_task` is a settable KindOfTask enum (Cyclic, Freewheeling,
+    Event, ExternalEvent, Status, ParentSynchron); `task.event` is the
+    trigger variable of an event or status task.
+  Seen on SP19 P7 and SP22 P1 (script engine 4.1 and 4.2).
 
 Ops:
-  task.list     list tasks with interval/priority/watchdog + POU calls
-  task.set      set a task's interval / priority / watchdog
-  task.create   create a new task under the task configuration
+  task.list         list tasks with type/interval/priority/watchdog + POU calls
+  task.set          set a task's type / event / interval / priority / watchdog
+  task.create       create a new task under the task configuration
+  task.add_call     have a task call a POU
+  task.remove_call  stop a task calling a POU
 """
 import _registry
 import _codesys_helpers as h
@@ -66,7 +74,11 @@ def _task_summary(task):
     except Exception:
         pass
     out = {"name": h._safe_name(task), "pou_calls": calls}
-    for a in ("interval", "priority"):
+    try:
+        out["kind"] = str(task.kind_of_task)
+    except Exception:
+        out["kind"] = None
+    for a in ("interval", "priority", "event"):
         try:
             out[a] = str(getattr(task, a))
         except Exception:
@@ -95,6 +107,106 @@ def _resolve_task(proj, args):
     return tasks[0]
 
 
+def _set_kind(task, kind):
+    member = h.task_kind_member(kind)
+    before = str(task.kind_of_task)
+    task.kind_of_task = getattr(type(task.kind_of_task), member)
+    return {"before": before, "after": str(task.kind_of_task)}
+
+
+def _call_names(task):
+    return [str(p) for p in task.pous]
+
+
+def _call_objects(task, name):
+    return [
+        ch for ch in task.get_children(False)
+        if str(getattr(ch, "type", "")).lower() == _TASK_REF_GUID
+        and h._safe_name(ch) == name
+    ]
+
+
+def _pou_exists(proj, name):
+    """True if the project has an object called `name` besides task calls.
+
+    Only the last part of a qualified name is looked up: a call may be written
+    `Folder.PRG` or `Lib.PRG`, and the tree knows objects by their own name.
+    """
+    leaf = name.split(".")[-1]
+    try:
+        matches = list(proj.find(leaf, True))
+    except Exception:
+        return False
+    for m in matches:
+        if str(getattr(m, "type", "")).lower() != _TASK_REF_GUID:
+            return True
+    return False
+
+
+@_registry.handler("task.add_call")
+def op_add_call(args):
+    proj = h.resolve_project(args)
+    task = _resolve_task(proj, {"name": args.get("task")})
+    pou = args.get("pou")
+    if not pou:
+        raise RuntimeError("task.add_call: 'pou' is required.")
+    before = _call_names(task)
+    # CODESYS accepts anything here, so a typo would only show up as a build
+    # error far from its cause. Check what it does not.
+    if pou in before and not args.get("allow_duplicate"):
+        return {
+            "task": h._safe_name(task), "pou": pou, "added": False,
+            "existed": True, "pou_calls": before,
+        }
+    if not _pou_exists(proj, pou) and not args.get("allow_missing"):
+        raise RuntimeError(
+            "No POU named '" + pou + "' in the project, so the task would "
+            "call nothing and the build would fail. Create it first, or pass "
+            "allow_missing=true if it comes from a library."
+        )
+    comment = args.get("comment")
+    index = args.get("index")
+    if index is None:
+        if comment:
+            task.pous.add(pou, str(comment))
+        else:
+            task.pous.add(pou)
+    else:
+        index = int(index)
+        if index < 0 or index > len(before):
+            raise RuntimeError(
+                "task.add_call: index " + str(index) + " is outside 0.."
+                + str(len(before)) + "."
+            )
+        task.pous.insert(index, pou, str(comment or ""))
+    return {
+        "task": h._safe_name(task), "pou": pou, "added": True,
+        "pou_calls": _call_names(task),
+    }
+
+
+@_registry.handler("task.remove_call")
+def op_remove_call(args):
+    proj = h.resolve_project(args)
+    task = _resolve_task(proj, {"name": args.get("task")})
+    pou = args.get("pou")
+    if not pou:
+        raise RuntimeError("task.remove_call: 'pou' is required.")
+    found = _call_objects(task, pou)
+    if not found:
+        raise RuntimeError(
+            "Task '" + h._safe_name(task) + "' does not call '" + pou
+            + "'. It calls: " + (", ".join(_call_names(task)) or "nothing") + "."
+        )
+    # task.pous.remove() does nothing; removing the call object does.
+    for ch in found:
+        ch.remove()
+    return {
+        "task": h._safe_name(task), "pou": pou, "removed": len(found),
+        "pou_calls": _call_names(task),
+    }
+
+
 @_registry.handler("task.list")
 def op_list(args):
     proj = h.resolve_project(args)
@@ -115,6 +227,12 @@ def op_set(args):
         before = str(getattr(task, "priority", ""))
         task.priority = str(args["priority"])  # priority is a string property
         changed["priority"] = {"before": before, "after": str(task.priority)}
+    if args.get("kind") is not None:
+        changed["kind"] = _set_kind(task, args["kind"])
+    if args.get("event") is not None:
+        before = str(getattr(task, "event", ""))
+        task.event = str(args["event"])
+        changed["event"] = {"before": before, "after": str(task.event)}
     if "watchdog_enabled" in args or "watchdog_time" in args:
         try:
             wd = task.watchdog
@@ -127,8 +245,8 @@ def op_set(args):
             changed["watchdog_error"] = str(exc)
     if not changed:
         raise RuntimeError(
-            "task.set: provide at least one of interval / priority / "
-            "watchdog_enabled / watchdog_time."
+            "task.set: provide at least one of kind / event / interval / "
+            "priority / watchdog_enabled / watchdog_time."
         )
     return {"task": h._safe_name(task), "changed": changed}
 
@@ -145,6 +263,17 @@ def op_create(args):
     cfg = cfgs[0]
     task = cfg.create_task(name)
     out = {"created": True, "name": h._safe_name(task)}
+    if args.get("kind") is not None:
+        try:
+            out["kind"] = _set_kind(task, args["kind"])["after"]
+        except Exception as exc:  # noqa: BLE001
+            out["kind_error"] = str(exc)
+    if args.get("event") is not None:
+        try:
+            task.event = str(args["event"])
+            out["event"] = str(task.event)
+        except Exception as exc:  # noqa: BLE001
+            out["event_error"] = str(exc)
     # Optionally set interval/priority on the new task.
     if args.get("interval") is not None:
         try:

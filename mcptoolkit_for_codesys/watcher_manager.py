@@ -367,6 +367,28 @@ class CodesysInstall:
 # ready.
 SCRIPT_ENGINE_PLUGIN_GUID = "dc937c18-e9f0-434d-85b7-1b8f499e378a"
 
+# CODESYS explains some startup failures on stderr and nowhere else, e.g.
+# "there is no script engine implementation available" or "you must specify a
+# profile". It is kept in the workdir so the error a tool call returns can
+# quote it instead of guessing.
+STDERR_LOG_NAME = "codesys.stderr.log"
+
+
+def read_stderr_tail(path: Path, max_chars: int = 600) -> str:
+    """The last thing CODESYS wrote to stderr, as one line, or ""."""
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return ""
+    for encoding in ("utf-8", "mbcs", "latin-1"):
+        try:
+            text = raw.decode(encoding)
+            break
+        except (UnicodeDecodeError, LookupError):
+            continue
+    text = " ".join(text.split())
+    return text[-max_chars:]
+
 
 def _plugin_roots(install: "CodesysInstall") -> list[Path]:
     """Directories that can hold the plugins `install` loads.
@@ -674,6 +696,11 @@ class WatcherProcess:
     def stop_sentinel(self) -> Path:
         return self.workdir / "STOP"
 
+    @property
+    def stderr_log(self) -> Path:
+        """What CODESYS itself printed to stderr since it was spawned."""
+        return self.workdir / STDERR_LOG_NAME
+
     def is_running(self) -> bool:
         if self.proc is not None:
             return self.proc.poll() is None
@@ -804,7 +831,7 @@ class WatcherManager:
         (self.workdir / "commands").mkdir(exist_ok=True)
         (self.workdir / "results").mkdir(exist_ok=True)
         # Clear stale markers from previous runs
-        for stale in ("watcher.ready", "watcher.heartbeat", "STOP"):
+        for stale in ("watcher.ready", "watcher.heartbeat", "STOP", STDERR_LOG_NAME):
             p = self.workdir / stale
             if p.exists():
                 try:
@@ -970,13 +997,23 @@ class WatcherManager:
         self._prepare_workdir()
         cmd = self._build_command()
         log.info("spawning watcher: %s", cmd)
-        proc = subprocess.Popen(
-            cmd,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            stdin=subprocess.DEVNULL,
-            cwd=str(self.workdir),
-        )
+        # stderr goes to a file, not a pipe: nothing reads a pipe while
+        # CODESYS runs, and a full one would block it.
+        try:
+            stderr_target = open(self.workdir / STDERR_LOG_NAME, "wb")
+        except OSError:
+            stderr_target = None
+        try:
+            proc = subprocess.Popen(
+                cmd,
+                stdout=subprocess.DEVNULL,
+                stderr=stderr_target if stderr_target is not None else subprocess.DEVNULL,
+                stdin=subprocess.DEVNULL,
+                cwd=str(self.workdir),
+            )
+        finally:
+            if stderr_target is not None:
+                stderr_target.close()   # the child keeps its own handle
         wp = WatcherProcess(
             install=self.install, workdir=self.workdir, proc=proc,
             spawned_at=time.monotonic(),
@@ -1003,9 +1040,17 @@ class WatcherManager:
                 raise RuntimeError(
                     f"CODESYS exited before signaling ready "
                     f"(code={wp.proc.returncode}). {detail}"
+                    f"{self._said(wp)}"
                 )
             await asyncio.sleep(0.25)
         raise TimeoutError(self._not_ready_message())
+
+    def _said(self, wp: "WatcherProcess | None" = None) -> str:
+        """" CODESYS said: ..." when it left anything on stderr, else ""."""
+        wp = wp or self._process
+        path = wp.stderr_log if wp is not None else self.workdir / STDERR_LOG_NAME
+        tail = read_stderr_tail(path)
+        return f" CODESYS said: {tail}" if tail else ""
 
     def _not_ready_message(self) -> str:
         """Why the watcher has not signaled ready within the startup timeout."""
@@ -1019,6 +1064,7 @@ class WatcherManager:
                    "MCPTOOLKIT_STARTUP_TIMEOUT environment variable. "
                    "Is the CODESYS UI waiting on a dialog?"
             )
+            + self._said()
         )
 
     def startup_problem(self) -> str | None:
@@ -1062,9 +1108,12 @@ class WatcherManager:
             log.info("detaching from adopted watcher pid=%s (left running).", wp.pid)
             self._process = None
             return
-        # Soft stop: drop STOP sentinel and let the watcher loop exit.
+        # Soft stop: the STOP sentinel ends the watcher loop. "quit" also has
+        # the watcher close CODESYS. With the IDE visible, a script that
+        # merely ends leaves CODESYS open, so every shutdown used to sit out
+        # the full grace period and then kill the process.
         try:
-            wp.stop_sentinel.write_text("stop")
+            wp.stop_sentinel.write_text("quit")
         except OSError:
             pass
         deadline = time.monotonic() + hard_kill_after_s
@@ -1151,6 +1200,9 @@ class WatcherManager:
             # "healthy" above only means the process is alive. It says nothing
             # about a watcher that never came up, so say that here.
             info["startup_problem"] = problem
+        said = read_stderr_tail(self.workdir / STDERR_LOG_NAME)
+        if said:
+            info["codesys_stderr"] = said
         if pid is not None:
             info.update(describe_dialogs(pid))
         return info

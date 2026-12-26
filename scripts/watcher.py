@@ -555,6 +555,22 @@ _IDLE_DELAY_MS = 150
 _SENTINEL_NAME = "STOP"
 
 
+def _sentinel_asks_to_quit(sentinel):
+    """True if the STOP sentinel says "quit": end the loop AND close CODESYS.
+
+    Any other content, "stop" included, only ends the loop, which is what a
+    sentinel dropped by hand has always done.
+    """
+    try:
+        f = open(sentinel, "r")
+        try:
+            return f.read().strip().lower() == "quit"
+        finally:
+            f.close()
+    except (IOError, OSError):
+        return False
+
+
 def _list_pending(commands_dir):
     try:
         names_ = os.listdir(commands_dir)
@@ -728,9 +744,11 @@ def main():
 
     _write_heartbeat("idle", force=True)
 
+    quit_ide = False
     while not _SHUTDOWN_REQUESTED:
         try:
             if os.path.exists(sentinel):
+                quit_ide = _sentinel_asks_to_quit(sentinel)
                 log_info("STOP sentinel observed; exiting loop.")
                 try:
                     os.remove(sentinel)
@@ -757,6 +775,15 @@ def main():
             system.delay(500)  # noqa: F821
 
     log_info("watcher exiting cleanly.")
+    if quit_ide:
+        # With the UI, CODESYS stays open after the script ends. The host that
+        # spawned it asked for it to go, so close it here instead of leaving
+        # the host to wait and then kill the process.
+        log_info("closing CODESYS at the host's request.")
+        try:
+            system.exit(0)  # noqa: F821
+        except Exception:
+            log_error("system.exit failed:\n" + traceback.format_exc())
 
 
 main()

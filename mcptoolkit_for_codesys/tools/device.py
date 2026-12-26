@@ -237,3 +237,70 @@ REGISTRY.register(ToolSpec(
     # libraries — this is slow (observed >60s on PLCWinNT). Allow 180s.
     handler=lambda ctx, args: _call(ctx, "device.update", args, 180.0),
 ))
+
+
+REGISTRY.register(ToolSpec(
+    name="codesys.device.communication",
+    description=(
+        "Show where `online.login` will connect for a PLC device: the "
+        "`gateway`, the device `address`, and whether `simulation` mode is "
+        "on. Also lists the gateways configured in CODESYS. Read this when a "
+        "login fails to find the target."
+    ),
+    input_schema={
+        "type": "object",
+        "properties": {
+            "target": {"type": "string", "description": "Device tree path; default the root PLC."},
+            "project_path": {"type": "string"},
+        },
+        "additionalProperties": False,
+    },
+    handler=lambda ctx, args: _call(ctx, "device.communication", args, 30.0),
+))
+
+
+REGISTRY.register(ToolSpec(
+    name="codesys.device.set_communication",
+    description=(
+        "Set the communication path of a PLC device, so `online.login` needs "
+        "no manual step in the IDE. Give the device `address` as CODESYS "
+        "shows it (e.g. `0301.A05B`), or its `ip`; `gateway` names the "
+        "gateway (default the only one). `simulation: true` runs the "
+        "application inside CODESYS with no PLC at all, which is the safe way "
+        "to try `online.*` tools; set it back to false before going to real "
+        "hardware. Returns the settings before and after. The path is stored "
+        "in the project: save to keep it."
+    ),
+    input_schema={
+        "type": "object",
+        "properties": {
+            "target": {"type": "string", "description": "Device tree path; default the root PLC."},
+            "gateway": {"type": "string", "description": "Gateway name; default the only one."},
+            "address": {"type": "string", "description": "Device address, e.g. '0301.A05B'."},
+            "ip": {"type": "string", "description": "IP address or host name of the PLC."},
+            "port": {"type": "integer", "description": "Port for `ip`; default the CODESYS default."},
+            "simulation": {"type": "boolean", "description": "Turn simulation mode on or off."},
+            "project_path": {"type": "string"},
+        },
+        "additionalProperties": False,
+    },
+    handler=lambda ctx, args: _call(ctx, "device.set_communication", args, 60.0),
+))
+
+
+REGISTRY.register(ToolSpec(
+    name="codesys.device.scan_network",
+    description=(
+        "Ask a gateway which PLCs it can reach on the network, to find the "
+        "`address` for `device.set_communication`. Changes nothing. An empty "
+        "list means no PLC answered (is the runtime started?)."
+    ),
+    input_schema={
+        "type": "object",
+        "properties": {
+            "gateway": {"type": "string", "description": "Gateway name; default the only one."},
+        },
+        "additionalProperties": False,
+    },
+    handler=lambda ctx, args: _call(ctx, "device.scan_network", args, 120.0),
+))

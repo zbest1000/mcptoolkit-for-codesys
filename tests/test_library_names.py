@@ -10,6 +10,8 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 
+import pytest
+
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 
 
@@ -22,7 +24,8 @@ def _load():
     return module
 
 
-resolve = _load().resolve_library_name
+helpers = _load()
+resolve = helpers.resolve_library_name
 
 
 def _lib(title, version, company, namespace=None):
@@ -81,3 +84,24 @@ class TestResolveLibraryName:
         """3.5.9.0 is older than 3.5.19.0, which a string sort gets wrong."""
         installed = [_lib("X", "3.5.9.0", "Old Co"), _lib("X", "3.5.19.0", "New Co")]
         assert resolve("X", installed)[0] == "X, * (New Co)"
+
+
+class TestTaskKindMember:
+    """Task types as a caller writes them -> KindOfTask member names."""
+
+    @pytest.mark.parametrize("given,member", [
+        ("cyclic", "Cyclic"),
+        ("Freewheeling", "Freewheeling"),
+        ("event", "Event"),
+        ("external_event", "ExternalEvent"),
+        ("External Event", "ExternalEvent"),
+        ("status", "Status"),
+        ("parent-synchron", "ParentSynchron"),
+    ])
+    def test_spellings_map_to_the_enum_member(self, given, member):
+        assert helpers.task_kind_member(given) == member
+
+    @pytest.mark.parametrize("given", ["sometimes", "", None])
+    def test_an_unknown_type_names_the_choices(self, given):
+        with pytest.raises(RuntimeError, match="cyclic, freewheeling"):
+            helpers.task_kind_member(given)

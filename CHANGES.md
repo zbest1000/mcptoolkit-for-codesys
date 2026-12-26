@@ -98,6 +98,51 @@
   and `namespace`; project references carry `resolution`, the installed
   library they resolve to, and `resolved`.
 
+- **CODESYS closes cleanly when the server stops.** With the IDE visible, a
+  watcher script that ends leaves CODESYS open, so every shutdown waited out
+  the 15 s grace period and then killed the process. The host now asks the
+  watcher to close CODESYS (`STOP` sentinel content `quit`, then
+  `system.exit`). A sentinel dropped by hand still only ends the loop. An
+  adopted IDE is left running, as before.
+- **A timed-out call no longer runs later.** The command file stayed in the
+  queue after the caller had been told it failed, so it ran whenever the
+  watcher got to it and a retry ran the op twice. A command still queued at
+  the timeout is withdrawn, and the error says a retry is safe. One the
+  watcher already started cannot be interrupted: the error says so, and its
+  late result is discarded instead of piling up in `results/`.
+- **Startup errors quote CODESYS.** What CODESYS prints to stderr was thrown
+  away. It is kept in `<workdir>/codesys.stderr.log` and appended to the
+  startup error and to `codesys_diagnose` ("CODESYS said: ... there is no
+  script engine implementation available").
+- **The server reports its own version.** `serverInfo.version` was the MCP
+  SDK's version.
+
+- **Tasks can be given POUs, and a task type.** `task.add_call` and
+  `task.remove_call` are new; `task.set` and `task.create` take `kind`
+  (cyclic, freewheeling, event, status, external_event, parent_synchron) and
+  `event`. The docs said the script API could do neither. It can, on SP19,
+  SP20 and SP22, with two traps the tools cover: CODESYS accepts a call to a
+  POU that does not exist or is already in the list, and the list's own
+  `remove()` does nothing.
+- **`dry_run` on `online.start` / `reset` / `write` / `force`.** Shows what
+  the call would do (current value next to new, application state, forced
+  variables, unreadable expressions) and changes nothing. Served by a separate
+  read-only watcher op, `online.preview`, so the actuating op never sees a
+  preview request.
+- **The communication path and simulation mode are tools.**
+  `device.communication`, `device.set_communication` (gateway + address or ip,
+  and `simulation`) and `device.scan_network`. Simulation mode runs the
+  application inside CODESYS, so the online tools can be tried with no PLC.
+  Not yet tested: a login to a real PLC through a path set by the tool.
+- **Symbol export can be read and edited.** `symbol.exported` lists the
+  variables marked for export and their access; `symbol.set` sets, changes or
+  removes it for one variable, several, or a whole object.
+  `pou.add_symbol_pragma` now replaces an existing pragma instead of stacking
+  a second one.
+- **The live suite runs the online cycle.** Login, start, read a running
+  counter, write a value that stops it, force, the dry runs, reset and logout,
+  in simulation mode, so it needs no PLC.
+
 ### Credits
 
 This release is built on other people's reports and patches:

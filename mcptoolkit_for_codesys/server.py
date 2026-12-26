@@ -30,6 +30,7 @@ from mcp.server import Server
 from mcp.server.stdio import stdio_server
 from mcp.types import TextContent, Tool
 
+from . import __version__
 from .ipc import IpcClient, IpcTimeout
 from .watcher_manager import (
     WatcherManager,
@@ -250,7 +251,8 @@ async def _serve(args: argparse.Namespace) -> None:
         else None
     )
 
-    server = Server("mcptoolkit-for-codesys")
+    # Without `version` the SDK reports its own version as this server's.
+    server = Server("mcptoolkit-for-codesys", version=__version__)
 
     @server.list_tools()
     async def list_tools() -> list[Tool]:
