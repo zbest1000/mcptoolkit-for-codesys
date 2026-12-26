@@ -141,6 +141,7 @@ REGISTRY.register(
         ),
         input_schema={"type": "object", "properties": {}, "additionalProperties": False},
         handler=_info,
+        needs_watcher=False,
     )
 )
 
@@ -150,15 +151,20 @@ REGISTRY.register(
         description=(
             "Hang-proof health check. Reads only host-side signals (CODESYS "
             "PID liveness, the watcher heartbeat file, and an enumeration of "
-            "CODESYS's visible windows) — it never calls into the watcher, so "
-            "it returns instantly even when every other tool is timing out. "
+            "CODESYS's visible windows) — it never calls into the watcher and "
+            "never starts or restarts CODESYS, so it returns at once even "
+            "when every other tool is timing out, and what it reports is "
+            "still on screen. "
             "Use this FIRST when tools hang: the `dialogs` list names any modal "
             "window blocking the IDE (e.g. 'Download missing libraries?'), and "
-            "`liveness` is one of healthy/hung/dead/none. A 'hung' watcher will "
-            "be killed and respawned automatically on the next tool call."
+            "`liveness` is one of healthy/hung/dead/none. A 'hung' CODESYS that "
+            "this server started is killed and respawned on the next call of "
+            "any other tool, losing unsaved changes; one that was started by "
+            "hand is left alone and reported."
         ),
         input_schema={"type": "object", "properties": {}, "additionalProperties": False},
         handler=_diagnose,
+        needs_watcher=False,
     )
 )
 
@@ -170,11 +176,10 @@ REGISTRY.register(
             "(CODESYS PID, watcher.ready file age, command/result queue depth) "
             "with the watcher's own snapshot (uptime, primary project, build "
             "message count, injected-globals sanity). Cheap (~100ms when "
-            "healthy); use it as a first call when diagnosing why other tools "
-            "timed out or returned odd data. If the watcher view returns "
-            "`status: unreachable`, the IPC bridge is broken — try "
-            "`build.force_recompile` to respawn CODESYS, or restart Claude "
-            "Desktop entirely."
+            "healthy; it waits up to 5 s for the watcher). If the watcher view "
+            "returns `status: unreachable`, CODESYS is not answering: call "
+            "`codesys.diagnose` to see whether a dialog is open. Unlike "
+            "`diagnose`, this tool starts CODESYS if it is not running."
         ),
         input_schema={"type": "object", "properties": {}, "additionalProperties": False},
         handler=_health,

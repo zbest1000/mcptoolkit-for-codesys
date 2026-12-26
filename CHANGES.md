@@ -2,6 +2,118 @@
 
 ## [Unreleased]
 
+### Safety review
+
+A review of the whole code base found places where a call could act on the
+wrong controller, lose work, or report success for something that did not
+happen. These are fixed. Some defaults changed, see "Changed behaviour".
+
+Online:
+
+- **A name that fits two controllers is refused.** In a project with more than
+  one PLC, each usually holds an application called `Application`. The name
+  resolved to the first one found, so a login, write, force or reset could go
+  to a controller nobody named. `application` now has to pick one, as
+  `Device/Application` or by the device name. This holds for the online,
+  build, task and symbol tools. Results name the controller that was used.
+- **`online.login` needs `confirm: true`** unless `mode` is `keep`, which only
+  attaches. Every other mode can download the program. It has a `dry_run`
+  that reports what the login would do and where.
+- **`online.login` no longer removes other applications by default.**
+  `delete_foreign_apps` defaulted to true. It is now false and needs confirm.
+- **`online.login` reports whether it is really logged in.** It always said
+  `logged_in: true`.
+- **`online.write` and `online.force` send only the values the call named.**
+  CODESYS commits every prepared value. A value left prepared by a failed
+  call, or prepared by hand in the IDE, was sent along. The call now stops and
+  lists them, or drops them first with `discard_prepared: true`. All
+  expressions are checked before anything is sent, a failed call takes back
+  what it prepared, and the result carries the values read back.
+
+Commands and the CODESYS process:
+
+- **Calls run in the order they were made.** Command files had random names
+  and the watcher runs them in name order.
+- **A cancelled call is withdrawn.** It stayed queued and ran later.
+- **Commands of a server that has exited are deleted** before CODESYS starts,
+  and a command older than its own deadline is not run.
+- **A stale ready marker no longer gets a stranger killed.** After a reboot or
+  a crash the recorded PID can belong to another program. It was adopted as
+  the watcher and then killed for sending no heartbeat. The server now checks
+  that the PID is that CODESYS.
+- **A CODESYS you started by hand is never killed.** A hung one is reported
+  and left running.
+- **Two servers on one workdir no longer both start CODESYS.**
+- **A call ends at once when CODESYS exits**, instead of waiting out its
+  timeout.
+- **The dialog guard only acts while CODESYS is starting or a call is
+  waiting**, so it leaves dialogs you opened yourself. It never confirms a
+  dialog about a download, an online change, a login or the controller, or one
+  whose text it cannot read.
+- `codesys.diagnose`, `codesys.info`, `project.diff`, `library.find_on_disk`,
+  `system.list_installations` and `system.install_package` no longer start
+  CODESYS. `diagnose` used to restart the hung CODESYS it was asked about.
+
+Projects:
+
+- **`project.close` and `project.create_standard` refuse to throw away unsaved
+  changes** unless the call says `discard_changes: true`.
+- **`project.create_standard` keeps the old file until the new one exists.**
+- **`project.open` with a password** passed it in the wrong position, and on
+  failure retried without it.
+- **`project.set_info`** reported `updated: true` when it had changed nothing.
+- **`project.mirror_export`**: two objects with the same name (one per PLC)
+  wrote to the same file. `clean: true` deleted the whole folder, a `.git`
+  included, and now removes only the `.st` files of the last export. Files
+  are written as UTF-8.
+- **`library.install_missing`** acted on names that only looked similar. It
+  now acts on exact matches and reports the rest.
+
+Building and editing:
+
+- **Building a named application never worked.** The lookup used the task
+  configuration's type and then called a method the script API does not have.
+  The application that was active before is made active again afterwards.
+- **`build.force_recompile`** reported success over a failed build, and over a
+  restart that did not happen (a CODESYS started by hand). It now reports the
+  build's own status, refuses for a CODESYS it may not close, and works with
+  no project open.
+- **`task.delete` and the other task tools** took the first task with the
+  name. With two PLCs that was the wrong `MainTask`.
+- **`pou.add_variable`** could put a plain variable into a `VAR CONSTANT` or
+  `VAR RETAIN` block and declare a name twice. **`pou.list_variables`** left
+  out `a, b : INT;` and `x AT %IX0.0 : BOOL;`.
+- **`symbol.set`** put the pragma inside a comment when the comment held the
+  word PROGRAM, and added a second pragma when the first had a trailing
+  comment.
+- **`project.find_references`** missed `GVL.x`, and took `=>`, `REF=` and
+  `a[i].b :=` for reads. A count of 0 could look like "safe to rename".
+- A dry run no longer says "no change" for `'Start'` to `'START'`.
+
+Changed behaviour, in short: `online.login` asks for confirm unless
+`mode: "keep"`; `delete_foreign_apps` defaults to false; an ambiguous
+`application` or task name is an error; `project.close` and
+`project.create_standard` refuse with unsaved changes; `mirror_export` with
+`clean` keeps files it did not write.
+
+Tests and packaging:
+
+- The watcher's handler logic now runs in the host tests against stand-in
+  objects, and its source is checked for Python 3 only syntax.
+- CI also runs on Windows, and builds the wheel, installs it into a clean
+  environment and starts it.
+- Workflow actions are pinned to a commit. Write permissions are given per
+  job.
+
+Corrections to earlier notes in this file:
+
+- Text lists, image pools and trace objects can be created through the script
+  API. The note below that says otherwise is wrong. I/O mapping is scriptable
+  too. No tools for these yet.
+- `system.prompt_handling` was described the wrong way round. The flags the
+  watcher sets make CODESYS show a prompt and log it. They do not answer it.
+  The dialog guard does that, for the dialogs it knows to be safe.
+
 - **`--headless` works on Windows.** CODESYS parses the *raw* command line, not
   the CRT argv, so the old argv-list launch wrapped the whole
   `--profile=CODESYS V3.5 SP22 Patch 4` token in quotes; CODESYS could not
@@ -159,9 +271,10 @@
 - **PyPI publishing** is wired into the release workflow by trusted
   publishing. It stays off until the one-time setup in RELEASING.md is done.
 - Not possible through the script API, as far as probing could tell:
-  creating visualizations, alarm configurations, traces or text lists. The
-  application object has no call for them. `project.import_xml` can still
-  bring such objects in from an export.
+  creating visualizations and alarm configurations. The application object
+  has no call for them. `project.import_xml` can still bring such objects in
+  from an export. (An earlier version of this note also listed traces and
+  text lists. Those can be created, see "Corrections" above.)
 
 ### Credits
 

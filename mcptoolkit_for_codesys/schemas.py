@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 class Command(BaseModel):
     """Host -> watcher request. Serialized as JSON in commands/<id>.json."""
 
-    id: str = Field(description="Unique correlation ID (uuid4 hex).")
+    id: str = Field(description="Unique correlation ID. Sorts in call order.")
     op: str = Field(description="Handler name, e.g. 'ping', 'project.open'.")
     args: dict[str, Any] = Field(default_factory=dict)
     deadline_s: float = Field(
@@ -27,6 +27,17 @@ class Command(BaseModel):
             "a watcher still busy this long after the op began, plus a grace "
             "period, as hung."
         ),
+    )
+    host_pid: int = Field(
+        default=0,
+        description=(
+            "Process id of the server that sent this. A command whose sender "
+            "is gone has nobody waiting for it and is dropped, not run."
+        ),
+    )
+    created_ts: float = Field(
+        default=0.0,
+        description="When the command was written (epoch seconds).",
     )
 
 

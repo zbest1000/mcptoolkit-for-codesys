@@ -30,35 +30,29 @@ def _project_summary(p):
 
 @_registry.handler("project.open")
 def op_open(args):
-    """Open a project. On SP22 the API rejects keyword args for
-    `update_storage_format` and `password` (the IronPython proxy
-    apparently maps to a CLR overload that requires positional args).
-    Try the most-explicit form first, fall back to simpler shapes."""
+    """Open a project.
+
+    The API is `projects.open(path, password=None, primary=True, ...)`.
+    This used to call `open(path, update, password)`, which put the flag in
+    the password slot and the password in `primary`, then fell back to a
+    call without the password: a protected project never got it, and
+    CODESYS asks in a dialog when it is missing. There is no
+    `update_storage_format` parameter in the API; the argument is accepted
+    and ignored.
+    """
     path = args.get("path")
     if not path:
         raise RuntimeError("project.open: 'path' is required")
     if not os.path.exists(path):
         raise RuntimeError("project.open: path does not exist: " + path)
-    update = bool(args.get("update_storage_format", False))
-    password = args.get("password")
-    last_err = None
-    attempts = []
+    password = args.get("password") or None
     if password:
-        attempts.append(lambda: h.projects_obj().open(path, update, password))
-        attempts.append(lambda: h.projects_obj().open(path, update_storage_format=update, password=password))
-    attempts.append(lambda: h.projects_obj().open(path, update))
-    attempts.append(lambda: h.projects_obj().open(path, update_storage_format=update))
-    attempts.append(lambda: h.projects_obj().open(path))
-    proj = None
-    for call in attempts:
-        try:
-            proj = call()
-            break
-        except TypeError as e:
-            last_err = e
-            continue
+        # Never retry without it: that call would block on a password prompt.
+        proj = h.projects_obj().open(path, password)
+    else:
+        proj = h.projects_obj().open(path)
     if proj is None:
-        raise RuntimeError("project.open: every signature variant failed; last error: " + str(last_err))
+        raise RuntimeError("project.open: CODESYS returned no project for " + path)
 
     out = {"opened": True, "project": _project_summary(proj)}
 
@@ -169,26 +163,54 @@ def op_create_standard(args):
     # If a primary project is open, close it first — IDE only allows one at a
     # time at the top of the stack via projects.open().
     cur = h.projects_obj().primary
+    closed = None
     if cur is not None:
+        closed = _refuse_if_unsaved(cur, args, "project.create_standard")
         try:
             cur.close()
         except Exception:
-            pass  # closing may fail on dirty projects; opening below will retry
+            pass
 
     target_dir = os.path.dirname(path)
     if target_dir and not os.path.exists(target_dir):
         os.makedirs(target_dir)
-    if os.path.exists(path) and overwrite:
+    # Copy next to the target first: if the copy fails, the file being
+    # replaced is still there.
+    staged = path + ".new"
+    shutil.copyfile(src, staged)
+    if os.path.exists(path):
         os.remove(path)
-    shutil.copyfile(src, path)
+    os.rename(staged, path)
 
     proj = h.projects_obj().open(path)
-    return {
+    out = {
         "created": True,
         "template": template,
         "source": src,
         "project": _project_summary(proj),
     }
+    if closed is not None:
+        out["closed_project"] = closed
+    return out
+
+
+def _refuse_if_unsaved(proj, args, op):
+    """Stop before closing a project that has unsaved changes.
+
+    `close()` discards them without a word. Returns {"path", "was_dirty"}
+    for the result, or raises unless the caller passed discard_changes.
+    """
+    path = getattr(proj, "path", None)
+    try:
+        dirty = bool(proj.dirty)
+    except Exception:
+        dirty = False
+    if dirty and not bool(args.get("discard_changes", False)):
+        raise RuntimeError(
+            op + ": refused. " + str(path) + " has unsaved changes, and "
+            "closing it throws them away. Call project.save first, or pass "
+            "discard_changes: true if they are not wanted.")
+    return {"path": path, "was_dirty": dirty, "changes_discarded": dirty}
 
 
 @_registry.handler("project.save")
@@ -214,10 +236,11 @@ def op_save_archive(args):
     if not out_path:
         raise RuntimeError("project.save_archive: 'path' is required")
     proj = h.resolve_project(args)
-    # Best-effort: pass through any categories arg as-is. Default to library+device+compileinfo.
-    categories = args.get("categories")
-    if categories:
-        proj.save_archive(out_path, categories)
+    # save_archive(path, comment=None, additional_files=None, *categories).
+    # With no categories CODESYS includes its default set.
+    comment = args.get("comment")
+    if comment:
+        proj.save_archive(out_path, str(comment))
     else:
         proj.save_archive(out_path)
     return {"archived": True, "path": out_path}
@@ -226,9 +249,10 @@ def op_save_archive(args):
 @_registry.handler("project.close")
 def op_close(args):
     proj = h.resolve_project(args)
-    path = getattr(proj, "path", None)
+    info = _refuse_if_unsaved(proj, args, "project.close")
     proj.close()
-    return {"closed": True, "path": path}
+    return {"closed": True, "path": info["path"], "was_dirty": info["was_dirty"],
+            "changes_discarded": info["changes_discarded"]}
 
 
 @_registry.handler("project.list_open")
@@ -326,7 +350,7 @@ def op_set_info(args):
     # Read existing info to merge with updates (script API typically wants the
     # full record on set).
     try:
-        pi = proj.get_project_info() if getattr(proj, "has_project_info", False) else None
+        pi = proj.get_project_info()
     except Exception:
         pi = None
 
@@ -349,11 +373,32 @@ def op_set_info(args):
             break
     if set_fn is None:
         # Fallback: assign directly to .project_info attribute fields.
+        if pi is None:
+            # Nothing to assign to. This used to report "updated" anyway.
+            raise RuntimeError(
+                "project.set_info: this project has no Project Information "
+                "object to write to, so nothing was changed.")
         try:
-            for k, v in merged.items():
-                if pi is not None and hasattr(pi, k):
+            applied = []
+            for k, v in updates.items():
+                if hasattr(pi, k):
                     setattr(pi, k, v)
-            return {"updated": True, "info": merged, "method": "direct_attr_set"}
+                    applied.append(k)
+            if not applied:
+                raise RuntimeError(
+                    "none of " + ", ".join(sorted(updates.keys()))
+                    + " exists on the Project Information object")
+            out = {"updated": True, "info": merged, "method": "direct_attr_set",
+                   "fields_set": applied,
+                   "fields_skipped": [k for k in updates if k not in applied]}
+            try:
+                now = proj.get_project_info()
+                out["not_confirmed"] = [
+                    k for k in applied
+                    if str(getattr(now, k, "")) != str(updates[k])]
+            except Exception:
+                pass
+            return out
         except Exception as e:
             raise RuntimeError(
                 "project.set_info: no set_project_info-style method and "
@@ -396,9 +441,64 @@ def _mirror_safe_segment(name):
     return ("".join(out)).rstrip(". ") or "_unnamed"
 
 
-def _mirror_walk(obj, dirpath, out_dirs_created, out_files_written, dryrun=False):
+def _mirror_target(ch, base, state, dryrun, out_dirs_created):
+    """The .st path for `ch`, moved aside if another object already took it.
+
+    Devices and applications are not folders, so their contents share one
+    directory: two PLCs that each hold a PLC_PRG both mapped to PLC_PRG.st
+    and the second silently replaced the first. The later one now goes
+    under its full tree path instead (Device2/Plc Logic/Application/...).
+    """
+    target = base + ".st"
+    if target.lower() not in state["seen"]:
+        state["seen"].add(target.lower())
+        return target
+    parts = [_mirror_safe_segment(p) for p in h.tree_path(ch).split("/") if p]
+    alt_dir = os.path.join(state["root"], *parts[:-1]) if len(parts) > 1 else state["root"]
+    stem = os.path.join(alt_dir, os.path.basename(base))
+    target, n = stem + ".st", 1
+    while target.lower() in state["seen"]:
+        n += 1
+        target = stem + "_" + str(n) + ".st"
+    state["seen"].add(target.lower())
+    state["relocated"].append({"object": h.tree_path(ch), "path": target})
+    if not dryrun and not os.path.isdir(alt_dir):
+        os.makedirs(alt_dir)
+        out_dirs_created.append(alt_dir)
+    return target
+
+
+def _clean_mirror(out_dir):
+    """Remove a previous export from `out_dir`: its .st files, and the
+    directories that leaves empty. Nothing else is touched, so an out_dir
+    that is (or sits inside) a git repository keeps its .git and its other
+    files. Returns the number of files removed."""
+    removed = 0
+    for root, dirs, files in os.walk(out_dir, topdown=False):
+        if ".git" in root.replace("\\", "/").split("/"):
+            continue
+        for name in files:
+            if name.lower().endswith(".st"):
+                try:
+                    os.remove(os.path.join(root, name))
+                    removed += 1
+                except (IOError, OSError):
+                    pass
+        if root != out_dir:
+            try:
+                if not os.listdir(root):
+                    os.rmdir(root)
+            except (IOError, OSError):
+                pass
+    return removed
+
+
+def _mirror_walk(obj, dirpath, out_dirs_created, out_files_written, dryrun=False,
+                 state=None):
     """Recursively dump textual children. Folders become subdirectories;
     code-bearing objects become a .st file (or .decl + .impl pair)."""
+    if state is None:
+        state = {"root": dirpath, "seen": set(), "relocated": [], "failed": []}
     try:
         children = list(obj.get_children(False))
     except Exception:
@@ -414,7 +514,7 @@ def _mirror_walk(obj, dirpath, out_dirs_created, out_files_written, dryrun=False
             if not dryrun and not os.path.isdir(subdir):
                 os.makedirs(subdir)
                 out_dirs_created.append(subdir)
-            _mirror_walk(ch, subdir, out_dirs_created, out_files_written, dryrun)
+            _mirror_walk(ch, subdir, out_dirs_created, out_files_written, dryrun, state)
             continue
 
         # Code-bearing object: dump declaration and implementation if present.
@@ -434,7 +534,7 @@ def _mirror_walk(obj, dirpath, out_dirs_created, out_files_written, dryrun=False
         if decl_text is None and impl_text is None:
             # Non-textual leaf (devices, library refs, etc.). Recurse — some
             # of these have children (e.g. methods/properties under FBs).
-            _mirror_walk(ch, dirpath, out_dirs_created, out_files_written, dryrun)
+            _mirror_walk(ch, dirpath, out_dirs_created, out_files_written, dryrun, state)
             continue
 
         # For objects that ALSO have children (Function Block with methods),
@@ -450,7 +550,7 @@ def _mirror_walk(obj, dirpath, out_dirs_created, out_files_written, dryrun=False
             if not dryrun and not os.path.isdir(subdir):
                 os.makedirs(subdir)
                 out_dirs_created.append(subdir)
-            _mirror_walk(ch, subdir, out_dirs_created, out_files_written, dryrun)
+            _mirror_walk(ch, subdir, out_dirs_created, out_files_written, dryrun, state)
             base = os.path.join(subdir, "__self__")
         else:
             base = os.path.join(dirpath, name)
@@ -467,17 +567,22 @@ def _mirror_walk(obj, dirpath, out_dirs_created, out_files_written, dryrun=False
             body.append("(* === IMPLEMENTATION === *)")
             body.append(impl_text)
         content = "\n".join(body).rstrip() + "\n"
-        target = base + ".st"
+        target = _mirror_target(ch, base, state, dryrun, out_dirs_created)
+        # UTF-8 bytes: text mode writes the ANSI code page under IronPython,
+        # which project.diff (and git) then read as damaged UTF-8.
+        payload = h.utf8_bytes(content)
         if not dryrun:
             try:
-                f = open(target, "w")
+                f = open(target, "wb")
                 try:
-                    f.write(content)
+                    f.write(payload)
                 finally:
                     f.close()
-            except (IOError, OSError):
+            except (IOError, OSError) as exc:
+                state["failed"].append({"object": h.tree_path(ch), "path": target,
+                                        "error": str(exc)[:200]})
                 continue
-        out_files_written.append({"path": target, "bytes": len(content)})
+        out_files_written.append({"path": target, "bytes": len(payload)})
 
 
 @_registry.handler("project.export_xml")
@@ -623,9 +728,9 @@ def op_mirror_export(args):
     Args:
       out_dir   absolute path of the output directory (required). Created
                 if it doesn't exist; existing files are overwritten.
-      clean     default False. If True, the output dir is wiped before
-                exporting. Use carefully — won't touch anything outside
-                `out_dir` but WILL delete its current contents.
+      clean     default False. If True, the .st files of an earlier export
+                are removed from out_dir first, with the directories that
+                leaves empty. Other files, and any .git, are kept.
       dryrun    default False. If True, returns the planned file list
                 without writing anything.
 
@@ -641,17 +746,23 @@ def op_mirror_export(args):
 
     proj = h.resolve_project(args)
 
+    cleaned = 0
     if not dryrun:
         if clean and os.path.isdir(out_dir):
-            import shutil as _shutil
-            _shutil.rmtree(out_dir)
+            if os.path.dirname(out_dir) == out_dir:
+                raise RuntimeError(
+                    "project.mirror_export: refusing to clean a drive root ("
+                    + out_dir + "). Export into a folder of its own.")
+            cleaned = _clean_mirror(out_dir)
         if not os.path.isdir(out_dir):
             os.makedirs(out_dir)
 
     dirs_created = []
     files_written = []
-    _mirror_walk(proj, out_dir, dirs_created, files_written, dryrun=dryrun)
-    return {
+    state = {"root": out_dir, "seen": set(), "relocated": [], "failed": []}
+    _mirror_walk(proj, out_dir, dirs_created, files_written, dryrun=dryrun,
+                 state=state)
+    out = {
         "out_dir": out_dir,
         "files_written": files_written,
         "file_count": len(files_written),
@@ -659,3 +770,11 @@ def op_mirror_export(args):
         "total_bytes": sum(f.get("bytes", 0) for f in files_written),
         "dryrun": dryrun,
     }
+    if clean:
+        out["old_files_removed"] = cleaned
+    if state["relocated"]:
+        # Same-named objects under different devices or applications.
+        out["relocated"] = state["relocated"]
+    if state["failed"]:
+        out["failed"] = state["failed"]
+    return out

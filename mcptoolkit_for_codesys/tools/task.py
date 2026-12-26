@@ -16,7 +16,17 @@ async def _call(ctx: ToolContext, op: str, args: dict[str, Any], timeout: float 
 
 
 def _common() -> dict:
-    return {"project_path": {"type": "string"}}
+    return {
+        "project_path": {"type": "string"},
+        "application": {
+            "type": "string",
+            "description": (
+                "Which application's tasks, as `Device/Application`, when the "
+                "project has several. A task name that exists in more than "
+                "one application is refused without it."
+            ),
+        },
+    }
 
 
 _KIND = {

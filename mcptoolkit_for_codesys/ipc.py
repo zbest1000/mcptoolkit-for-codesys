@@ -11,11 +11,13 @@ command. Reads tolerate the same on the way back.
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
 import os
 import time
 import uuid
 from pathlib import Path
+from typing import Callable
 
 from .schemas import Command, Result
 
@@ -26,6 +28,44 @@ class IpcError(RuntimeError):
 
 class IpcTimeout(IpcError):
     pass
+
+
+class WatcherDied(IpcError):
+    """CODESYS went away while a command was waiting for its answer."""
+
+
+# How often a waiting call asks whether CODESYS is still there.
+_LIVENESS_CHECK_S = 1.0
+
+
+def purge_dead_commands(commands_dir: Path, is_alive: Callable[[int], bool]) -> list[str]:
+    """Delete queued commands whose sender is gone. Returns their file names.
+
+    A command is taken by the watcher whenever it gets to it. One left behind
+    by a server that was killed has nobody waiting for the answer, so running
+    it in a later CODESYS session would write to a PLC or delete an object
+    that no one asked for any more. Commands of a server that is still
+    running are left alone: two servers can share one workdir.
+    """
+    removed: list[str] = []
+    try:
+        entries = sorted(commands_dir.glob("*.json"))
+    except OSError:
+        return removed
+    for path in entries:
+        try:
+            cmd = json.loads(path.read_text(encoding="utf-8"))
+            sender = int(cmd.get("host_pid") or 0)
+        except (OSError, ValueError, TypeError, AttributeError):
+            sender = 0   # unreadable or from before senders were recorded
+        if sender == os.getpid() or (sender and is_alive(sender)):
+            continue
+        try:
+            path.unlink()
+            removed.append(path.name)
+        except OSError:
+            pass
+    return removed
 
 
 class IpcClient:
@@ -57,11 +97,30 @@ class IpcClient:
         # running them. Their results arrive late with nobody waiting, so
         # they are swept up at the next call instead of piling up on disk.
         self._abandoned: set[str] = set()
+        # Ids of calls still waiting for their answer.
+        self._waiting: set[str] = set()
+        self._sequence = itertools.count()
+        # Set by the server: False once the CODESYS behind this workdir is
+        # gone, so a waiting call can stop instead of sitting out its timeout.
+        self.watcher_alive: Callable[[], bool] | None = None
         self.commands_dir.mkdir(parents=True, exist_ok=True)
         self.results_dir.mkdir(parents=True, exist_ok=True)
 
     def new_id(self) -> str:
-        return uuid.uuid4().hex
+        """A unique id that also sorts in the order the calls were made.
+
+        The watcher runs queued commands in file-name order. A random id made
+        that order random, so two calls queued behind a long op (a write and
+        then a start, an edit and then a save) could run the wrong way round.
+        """
+        return "%020d-%06d-%s" % (
+            time.time_ns(), next(self._sequence) % 1000000, uuid.uuid4().hex[:12],
+        )
+
+    @property
+    def busy(self) -> bool:
+        """True while any call is waiting for CODESYS to answer."""
+        return bool(self._waiting)
 
     async def call(
         self,
@@ -75,10 +134,22 @@ class IpcClient:
             op=op,
             args=args or {},
             deadline_s=timeout_s,
+            host_pid=os.getpid(),
+            created_ts=time.time(),
         )
         self._sweep_abandoned()
         self._write_command(cmd)
-        return await self._await_result(cmd.id, timeout_s)
+        self._waiting.add(cmd.id)
+        try:
+            return await self._await_result(cmd.id, timeout_s)
+        except asyncio.CancelledError:
+            # The client gave up on this call (notifications/cancelled, or it
+            # disconnected). Left in the queue the command would still run
+            # later, after the user had been told it was cancelled.
+            self._cancel(cmd.id)
+            raise
+        finally:
+            self._waiting.discard(cmd.id)
 
     def _cancel(self, cmd_id: str) -> bool:
         """Withdraw a command the watcher has not picked up yet.
@@ -113,6 +184,8 @@ class IpcClient:
     async def _await_result(self, cmd_id: str, timeout_s: float) -> Result:
         path = self.results_dir / f"{cmd_id}.json"
         deadline = time.monotonic() + timeout_s
+        next_liveness_check = time.monotonic() + _LIVENESS_CHECK_S
+        gone_since: float | None = None
         while True:
             if path.exists():
                 try:
@@ -145,4 +218,28 @@ class IpcClient:
                     f"longer: scale every timeout with --timeout-scale "
                     f"<factor> or MCPTOOLKIT_TIMEOUT_SCALE."
                 )
+            now = time.monotonic()
+            if self.watcher_alive is not None and now >= next_liveness_check:
+                next_liveness_check = now + _LIVENESS_CHECK_S
+                if self.watcher_alive():
+                    gone_since = None
+                elif gone_since is None:
+                    # One more round: a result written just before the exit
+                    # must still be picked up.
+                    gone_since = now
+                else:
+                    queued = self._cancel(cmd_id)
+                    raise WatcherDied(
+                        f"CODESYS exited while this call was waiting "
+                        f"(id={cmd_id}). "
+                        + (
+                            "The command was still queued and has been "
+                            "withdrawn, so it did not run. "
+                            if queued else
+                            "It had already started, so it may be partly "
+                            "applied: check the state before retrying. "
+                        )
+                        + "Changes that were not saved are lost. The next "
+                        "call starts CODESYS again."
+                    )
             await asyncio.sleep(self.poll_interval_s)

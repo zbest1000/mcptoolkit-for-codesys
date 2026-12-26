@@ -31,9 +31,10 @@ from mcp.server.stdio import stdio_server
 from mcp.types import TextContent, Tool
 
 from . import __version__
-from .ipc import IpcClient, IpcTimeout
+from .ipc import IpcClient, IpcTimeout, WatcherDied
 from .watcher_manager import (
     WatcherManager,
+    WatcherUnresponsive,
     find_watcher_script,
     pick_install,
 )
@@ -250,6 +251,15 @@ async def _serve(args: argparse.Namespace) -> None:
         if install is not None
         else None
     )
+    if manager is not None:
+        # A waiting call stops as soon as CODESYS is gone, and the dialog
+        # guard only clicks while a call is waiting.
+        def _watcher_alive() -> bool:
+            wp = manager.process
+            return wp is None or wp.is_running()
+
+        ipc.watcher_alive = _watcher_alive
+        manager.command_in_flight = lambda: ipc.busy
 
     # Without `version` the SDK reports its own version as this server's.
     server = Server("mcptoolkit-for-codesys", version=__version__)
@@ -262,8 +272,10 @@ async def _serve(args: argparse.Namespace) -> None:
     async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
         spec = REGISTRY.get(name)
         if spec is None:
-            return [TextContent(type="text", text=f"Unknown tool: {name}")]
-        if install_error is not None:
+            return [TextContent(type="text", text=error_envelope(
+                "UnknownTool", f"Unknown tool: {name}",
+            ))]
+        if install_error is not None and spec.needs_install:
             # Answer every call with the configuration problem rather than
             # failing opaquely. This is the only place the user reliably sees
             # it: stderr from an MCP server is usually invisible in the client.
@@ -272,8 +284,29 @@ async def _serve(args: argparse.Namespace) -> None:
                 advice=INSTALL_ERROR_ADVICE,
             ))]
         try:
-            await manager.ensure_started()
+            if spec.needs_watcher and manager is not None:
+                await manager.ensure_started()
             payload = await spec.handler(ctx, arguments or {})
+        except WatcherUnresponsive as exc:
+            return [TextContent(type="text", text=error_envelope(
+                "WatcherUnresponsive", str(exc),
+                hang_diagnosis=manager.diagnose_hang(),
+                advice=(
+                    "This CODESYS was not started by the server, so it is not "
+                    "restarted. Ask the user to look at its window."
+                ),
+            ))]
+        except WatcherDied as exc:
+            log.warning("tool %s: %s", name, exc)
+            return [TextContent(type="text", text=error_envelope(
+                "WatcherDied", str(exc),
+                hang_diagnosis=manager.diagnose_hang(),
+                advice=(
+                    "CODESYS is gone, so this is not a slow operation and a "
+                    "longer timeout will not help. Reopen the project and "
+                    "check what was saved."
+                ),
+            ))]
         except IpcTimeout as exc:
             # A timeout almost always means CODESYS is blocked on a modal
             # dialog. Capture which one and hand the LLM something actionable
@@ -309,7 +342,7 @@ async def _serve(args: argparse.Namespace) -> None:
 def main() -> None:
     args = _build_parser().parse_args()
     logging.basicConfig(
-        level=getattr(logging, args.log_level),
+        level=getattr(logging, str(args.log_level).upper(), logging.INFO),
         stream=sys.stderr,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )

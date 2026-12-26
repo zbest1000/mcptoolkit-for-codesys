@@ -253,9 +253,10 @@ async def _find_on_disk_handler(ctx: ToolContext, args: dict[str, Any]) -> str:
     # Optionally include the actively-driven install's Library dir
     extra: list[str] = []
     if include_install_dir:
-        candidate = ctx.install.install_dir.parent / "Library"
-        if candidate.exists():
-            extra.append(str(candidate))
+        for candidate in (ctx.install.install_dir / "Library",
+                          ctx.install.install_dir.parent / "Library"):
+            if candidate.exists():
+                extra.append(str(candidate))
 
     seen_paths = set()
     matches: list[dict] = []
@@ -330,6 +331,7 @@ REGISTRY.register(ToolSpec(
         "additionalProperties": False,
     },
     handler=_find_on_disk_handler,
+    needs_watcher=False,
 ))
 
 
@@ -384,6 +386,7 @@ async def _install_missing_handler(ctx: ToolContext, args: dict[str, Any]) -> st
 
     actions: list[dict] = []
     fixes_applied = 0
+    fixes_failed = 0
     for entry in missing:
         name = entry.get("name", "")
         version = entry.get("version", "")
@@ -394,12 +397,19 @@ async def _install_missing_handler(ctx: ToolContext, args: dict[str, Any]) -> st
         find_result = _json.loads(
             await _find_on_disk_handler(ctx, find_args)
         )
-        matches = find_result.get("matches", [])
+        found = find_result.get("matches", [])
+        # The disk search matches a substring, which is right for browsing
+        # and wrong for acting: looking for "Standard" also finds
+        # "Standard64", and that one used to be installed in its place.
+        matches = [m for m in found if _normalize(m["name"]) == _normalize(name)]
         action: dict[str, Any] = {
             "missing_entry": entry,
             "matches_on_disk": len(matches),
             "search_paths": find_result.get("search_paths", []),
         }
+        similar = sorted({m["name"] for m in found} - {m["name"] for m in matches})
+        if similar:
+            action["similar_names_ignored"] = similar[:20]
         if not matches:
             action["outcome"] = "not_found"
             actions.append(action)
@@ -475,7 +485,31 @@ async def _install_missing_handler(ctx: ToolContext, args: dict[str, Any]) -> st
                     "data": add_result.data,
                 }
                 if add_result.status != "ok":
+                    # The old reference is gone and the new one did not go
+                    # in. Try to put the old one back, and never save a
+                    # project in this state.
                     action["outcome"] = "fix_failed_at_add"
+                    fixes_failed += 1
+                    restore_args: dict[str, Any] = {"name": name}
+                    if version and version != "*":
+                        restore_args["version"] = version
+                    try:
+                        restore = await ctx.ipc.call(
+                            "library.add", restore_args, timeout_s=30.0,
+                        )
+                        action["restore_result"] = {
+                            "status": restore.status, "error": restore.error,
+                        }
+                    except Exception as exc:  # noqa: BLE001
+                        action["restore_result"] = {
+                            "status": "error", "error": repr(exc),
+                        }
+                    if action["restore_result"]["status"] != "ok":
+                        action["warning"] = (
+                            "The reference to '{}' was removed and could not "
+                            "be put back. The project was NOT saved: close it "
+                            "without saving to get the reference back."
+                        ).format(raw or name)
                     actions.append(action)
                     continue
 
@@ -510,7 +544,7 @@ async def _install_missing_handler(ctx: ToolContext, args: dict[str, Any]) -> st
     # Save the project if we fixed any version pins, so the project file on
     # disk reflects the new references.
     saved_after = False
-    if fixes_applied > 0 and save_after_fix:
+    if fixes_applied > 0 and save_after_fix and fixes_failed == 0:
         save_result = await ctx.ipc.call("project.save", {}, timeout_s=30.0)
         saved_after = save_result.status == "ok"
 

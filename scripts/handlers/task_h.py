@@ -74,7 +74,8 @@ def _task_summary(task):
                 calls.append(h._safe_name(ch))
     except Exception:
         pass
-    out = {"name": h._safe_name(task), "pou_calls": calls}
+    out = {"name": h._safe_name(task), "path": h.tree_path(task),
+           "pou_calls": calls}
     try:
         out["kind"] = str(task.kind_of_task)
     except Exception:
@@ -90,20 +91,30 @@ def _task_summary(task):
     return out
 
 
+def _scope(proj, args):
+    """Where to look for tasks: one application when named, else the project."""
+    if args.get("application"):
+        return h.resolve_application(proj, args.get("application"))
+    return proj
+
+
 def _resolve_task(proj, args):
-    tasks = _find_by_type(proj, _TASK_GUID)
+    """The task meant by `name`, within `application` when that is given.
+
+    Every application has its own task configuration, and the default
+    "MainTask" exists in each. A name that fits several is an error: the
+    first match used to be taken, so a delete could hit another PLC's task.
+    """
+    tasks = _find_by_type(_scope(proj, args), _TASK_GUID)
     name = args.get("name") or args.get("task")
     if name:
-        for t in tasks:
-            if h._safe_name(t) == name:
-                return t
-        raise RuntimeError("Task not found: " + name)
+        return h.objects_named(tasks, name, "Task")
     if not tasks:
         raise RuntimeError("No task found in project.")
     if len(tasks) > 1:
-        names = [h._safe_name(t) for t in tasks]
         raise RuntimeError(
-            "Multiple tasks (" + ", ".join(names) + "); pass 'name'."
+            "Multiple tasks (" + ", ".join([h.tree_path(t) for t in tasks])
+            + "); pass 'name'."
         )
     return tasks[0]
 
@@ -147,7 +158,8 @@ def _pou_exists(proj, name):
 @_registry.handler("task.add_call")
 def op_add_call(args):
     proj = h.resolve_project(args)
-    task = _resolve_task(proj, {"name": args.get("task")})
+    task = _resolve_task(proj, {"name": args.get("task"),
+                                "application": args.get("application")})
     pou = args.get("pou")
     if not pou:
         raise RuntimeError("task.add_call: 'pou' is required.")
@@ -189,7 +201,8 @@ def op_add_call(args):
 @_registry.handler("task.remove_call")
 def op_remove_call(args):
     proj = h.resolve_project(args)
-    task = _resolve_task(proj, {"name": args.get("task")})
+    task = _resolve_task(proj, {"name": args.get("task"),
+                                "application": args.get("application")})
     pou = args.get("pou")
     if not pou:
         raise RuntimeError("task.remove_call: 'pou' is required.")
@@ -211,7 +224,7 @@ def op_remove_call(args):
 @_registry.handler("task.list")
 def op_list(args):
     proj = h.resolve_project(args)
-    tasks = _find_by_type(proj, _TASK_GUID)
+    tasks = _find_by_type(_scope(proj, args), _TASK_GUID)
     return {"count": len(tasks), "tasks": [_task_summary(t) for t in tasks]}
 
 
@@ -258,12 +271,19 @@ def op_create(args):
     name = args.get("name")
     if not name:
         raise RuntimeError("task.create: 'name' is required.")
-    cfgs = _find_by_type(proj, _TASK_CONFIG_GUID)
+    cfgs = _find_by_type(_scope(proj, args), _TASK_CONFIG_GUID)
     if not cfgs:
         raise RuntimeError("No task configuration found in project.")
+    if len(cfgs) > 1:
+        # One per application. Taking the first put the task on whichever
+        # PLC came first in the tree.
+        raise RuntimeError(
+            "The project has several task configurations ("
+            + ", ".join([h.tree_path(c) for c in cfgs])
+            + "). Pass 'application' as Device/Application to say which.")
     cfg = cfgs[0]
     task = cfg.create_task(name)
-    out = {"created": True, "name": h._safe_name(task)}
+    out = {"created": True, "name": h._safe_name(task), "path": h.tree_path(task)}
     if args.get("kind") is not None:
         try:
             out["kind"] = _set_kind(task, args["kind"])["after"]
@@ -298,13 +318,17 @@ def op_delete(args):
     if not name:
         # Never fall back to "the only task" for a delete.
         raise RuntimeError("task.delete: 'name' is required.")
-    task = _resolve_task(proj, {"name": name})
+    task = _resolve_task(proj, {"name": name,
+                                "application": args.get("application")})
     calls = _call_names(task)
-    remaining = [h._safe_name(t) for t in _find_by_type(proj, _TASK_GUID)
-                 if h._safe_name(t) != name]
+    path = h.tree_path(task)
+    cfg = h.parent_of(task)
     task.remove()
-    out = {"deleted": True, "name": name, "pou_calls_dropped": calls,
-           "remaining_tasks": remaining}
+    # What is left in the same application: that is what still runs there.
+    remaining = [h._safe_name(t) for t in
+                 _find_by_type(cfg if cfg is not None else proj, _TASK_GUID)]
+    out = {"deleted": True, "name": name, "path": path,
+           "pou_calls_dropped": calls, "remaining_tasks": remaining}
     if not remaining:
         out["note"] = "No task is left: nothing will run until one is created."
     return out

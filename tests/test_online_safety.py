@@ -58,6 +58,46 @@ class TestConfirmGate:
         assert op == "online.start"
         assert "confirm" not in args  # not forwarded to the watcher
 
+    async def test_login_that_can_download_needs_confirm(self):
+        # The default mode is a full download: it replaces the program on
+        # the controller, so it is gated like start/reset/write/force.
+        for args in ({}, {"mode": "download"}, {"mode": "try"}, {"mode": "force"}):
+            out, ipc = await _run("codesys.online.login", args)
+            assert out["error_kind"] == "ConfirmationRequired", args
+            assert "keep" in out["error"]      # names the way to just attach
+            assert ipc.calls == []
+
+    async def test_login_that_only_attaches_needs_no_confirm(self):
+        out, ipc = await _run("codesys.online.login", {"mode": "keep"})
+        assert out["status"] == "ok"
+        assert ipc.calls[0][0] == "online.login"
+
+    async def test_removing_other_applications_needs_confirm_even_with_keep(self):
+        out, ipc = await _run("codesys.online.login", {
+            "mode": "keep", "delete_foreign_apps": True})
+        assert out["error_kind"] == "ConfirmationRequired"
+        assert "REMOVE" in out["error"]
+        assert ipc.calls == []
+
+    async def test_confirmed_login_goes_through_without_the_flag(self):
+        out, ipc = await _run("codesys.online.login", {"confirm": True})
+        assert out["status"] == "ok"
+        op, args = ipc.calls[0]
+        assert op == "online.login" and "confirm" not in args
+
+    async def test_login_dry_run_is_a_preview_and_carries_no_password(self):
+        out, ipc = await _run("codesys.online.login", {
+            "dry_run": True, "username": "admin", "password": "Str0ng_Pass!"})
+        op, args = ipc.calls[0]
+        assert op == "online.preview" and args["action"] == "login"
+        assert "password" not in args and "username" not in args
+
+    async def test_reset_confirmation_says_what_this_kind_clears(self):
+        warm, _ = await _run("codesys.online.reset", {})
+        origin, _ = await _run("codesys.online.reset", {"kind": "origin"})
+        assert "kept" in warm["error"]
+        assert "REMOVED" in origin["error"]
+
     async def test_stop_and_read_are_not_gated(self):
         # stop/read don't actuate — no confirm required.
         out, ipc = await _run("codesys.online.stop", {})
@@ -68,7 +108,8 @@ class TestConfirmGate:
 class TestEnvCredentials:
     async def test_password_env_resolved(self, monkeypatch):
         monkeypatch.setenv("MY_PLC_PW", "Str0ng_Pass!")
-        out, ipc = await _run("codesys.online.login", {"username": "admin", "password_env": "MY_PLC_PW"})
+        out, ipc = await _run("codesys.online.login", {
+            "username": "admin", "password_env": "MY_PLC_PW", "mode": "keep"})
         assert out["status"] == "ok"
         op, args = ipc.calls[0]
         assert args["password"] == "Str0ng_Pass!"
@@ -82,7 +123,8 @@ class TestEnvCredentials:
         assert ipc.calls == []
 
     async def test_explicit_password_still_works(self):
-        out, ipc = await _run("codesys.online.login", {"username": "admin", "password": "Str0ng_Pass!"})
+        out, ipc = await _run("codesys.online.login", {
+            "username": "admin", "password": "Str0ng_Pass!", "mode": "keep"})
         assert out["status"] == "ok"
         assert ipc.calls[0][1]["password"] == "Str0ng_Pass!"
 

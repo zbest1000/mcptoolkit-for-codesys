@@ -26,8 +26,18 @@ import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Callable
+
+from .ipc import purge_dead_commands
 
 log = logging.getLogger(__name__)
+
+
+class WatcherUnresponsive(RuntimeError):
+    """A CODESYS this server did not start has stopped answering.
+
+    It is reported, not killed: see `WatcherProcess.may_be_killed`.
+    """
 
 
 APINSTALLER_CLI = Path(
@@ -77,6 +87,96 @@ def _pid_alive(pid: int) -> bool:
         except OSError:
             return False
         return True
+
+
+def _pid_image(pid: int) -> str | None:
+    """File name of the program behind a PID, lower case. None if unknown."""
+    if not pid or pid <= 0:
+        return None
+    if sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid)
+        )
+        if not handle:
+            return None
+        try:
+            buf = ctypes.create_unicode_buffer(32768)
+            size = wintypes.DWORD(len(buf))
+            if not kernel32.QueryFullProcessImageNameW(
+                handle, 0, buf, ctypes.byref(size)
+            ):
+                return None
+            return os.path.basename(buf.value).lower() or None
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        return os.path.basename(os.readlink(f"/proc/{int(pid)}/exe")).lower() or None
+    except OSError:
+        return None
+
+
+def _pid_started_at(pid: int) -> float | None:
+    """When the process behind a PID started (epoch seconds). None if unknown."""
+    if not pid or pid <= 0:
+        return None
+    if sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid)
+        )
+        if not handle:
+            return None
+        try:
+            created, exited, kernel, user = (wintypes.FILETIME() for _ in range(4))
+            if not kernel32.GetProcessTimes(
+                handle, ctypes.byref(created), ctypes.byref(exited),
+                ctypes.byref(kernel), ctypes.byref(user),
+            ):
+                return None
+            ticks = (created.dwHighDateTime << 32) | created.dwLowDateTime
+            # FILETIME counts 100 ns steps from 1601-01-01.
+            return ticks / 10_000_000 - 11_644_473_600
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        return os.stat(f"/proc/{int(pid)}").st_mtime
+    except OSError:
+        return None
+
+
+def _could_be_watcher(pid: int, ready: Path, exe_name: str) -> bool:
+    """False when the PID in a ready marker plainly is not that watcher.
+
+    Nothing removes the marker when CODESYS crashes or the PC restarts, and
+    Windows hands old PIDs to new programs. A PID that merely exists is
+    therefore not proof: before this check a stale marker could get an
+    unrelated program adopted as the watcher and then killed as "hung".
+    A program that cannot be inspected is given the benefit of the doubt;
+    it is never killed for it (see `WatcherProcess.spawned_by_server`).
+    """
+    image = _pid_image(pid)
+    if image is not None and image != exe_name.lower():
+        return False
+    started = _pid_started_at(pid)
+    if started is not None:
+        try:
+            written = ready.stat().st_mtime
+        except OSError:
+            return True
+        # The watcher writes the marker after CODESYS has started, so a
+        # process younger than the marker is a different one.
+        if started > written + 5.0:
+            return False
+    return True
 
 
 def _kill_pid(pid: int) -> None:
@@ -263,6 +363,13 @@ _SAFE_DIALOG_BUTTONS = ("Yes", "OK", "Continue", "Save")
 _DESTRUCTIVE_DIALOG_WORDS = (
     "delete", "remove", "erase", "overwrite", "format", "reset to",
     "discard", "factory", "wipe", "permanently",
+    # Prompts that act on a controller. Confirming one of these starts a
+    # download, changes running code or moves a machine, which is for the
+    # caller to decide through the tool's own `confirm`, never for a
+    # background click.
+    "download", "online change", "log in", "login", "logout", "force",
+    "boot application", "start the application", "stop the application",
+    "running", "plc", "controller",
 )
 
 # Wording that contains one of the words above without meaning it. "format" is
@@ -274,6 +381,8 @@ _DESTRUCTIVE_DIALOG_WORDS = (
 # symbol configuration on SP20.
 _HARMLESS_DIALOG_PHRASES = (
     "storage format",
+    # Fetching libraries from the repository, not a download to a PLC.
+    "download missing libraries",
 )
 
 
@@ -302,7 +411,15 @@ def dismiss_dialogs(pid: int, prefer: tuple[str, ...] = _SAFE_DIALOG_BUTTONS) ->
     user32 = ctypes.windll.user32
     acted: list[dict] = []
     for d in _dialog_details(pid):
-        if _looks_destructive(d.get("text") or ""):
+        text = (d.get("text") or "").strip()
+        if not text:
+            # Not a plain message box, or one whose text could not be read.
+            # Clicking "Yes" on a question nobody has seen is a guess.
+            acted.append({"title": d["title"], "clicked": None,
+                          "reason": "skipped: the message could not be read",
+                          "buttons": [b["label"] for b in d["buttons"]]})
+            continue
+        if _looks_destructive((d.get("title") or "") + " " + text):
             acted.append({"title": d["title"], "clicked": None,
                           "reason": "skipped: potentially destructive",
                           "buttons": [b["label"] for b in d["buttons"]]})
@@ -683,6 +800,20 @@ class WatcherProcess:
     # time.monotonic() at spawn, for a watcher this host started. Lets a later
     # call tell "still starting" from "the startup timeout has come and gone".
     spawned_at: float | None = None
+    # For an adopted watcher: True when a server like this one launched that
+    # CODESYS (it left a `watcher.owner` record). False means someone started
+    # it by hand, in their own desktop session, and may be working in it.
+    spawned_by_server: bool = False
+
+    @property
+    def may_be_killed(self) -> bool:
+        """Whether this server may terminate the process when it hangs.
+
+        A CODESYS that a person started is theirs: it can hold unsaved work
+        and a dialog they are in the middle of answering. That one is only
+        ever reported as not answering, never killed.
+        """
+        return (not self.adopted) or self.spawned_by_server
 
     @property
     def ready_marker(self) -> Path:
@@ -790,6 +921,12 @@ class WatcherManager:
         self._process: WatcherProcess | None = None
         self._start_lock: asyncio.Lock | None = None
         self._dialog_guard: asyncio.Task | None = None
+        # How long past the startup timeout another server's start is waited
+        # for before it is taken to be stuck.
+        self.start_claim_grace_s = 120.0
+        # Set by the server: True while a tool call is waiting on CODESYS.
+        # The dialog guard only clicks then (see `_guard_should_act`).
+        self.command_in_flight: Callable[[], bool] | None = None
 
     async def ensure_started(self) -> WatcherProcess:
         """Idempotent + concurrency-safe: ensure a HEALTHY watcher is running.
@@ -807,6 +944,8 @@ class WatcherManager:
             if state == "healthy":
                 return wp
             if state == "hung":
+                if not wp.may_be_killed:
+                    raise WatcherUnresponsive(self._unresponsive_message(wp))
                 log.warning(
                     "watcher (pid=%s) appears hung; killing and respawning.",
                     wp.pid or (wp.proc.pid if wp.proc else "?"),
@@ -831,13 +970,21 @@ class WatcherManager:
         (self.workdir / "commands").mkdir(exist_ok=True)
         (self.workdir / "results").mkdir(exist_ok=True)
         # Clear stale markers from previous runs
-        for stale in ("watcher.ready", "watcher.heartbeat", "STOP", STDERR_LOG_NAME):
+        for stale in ("watcher.ready", "watcher.heartbeat", "watcher.owner",
+                      "STOP", STDERR_LOG_NAME):
             p = self.workdir / stale
             if p.exists():
                 try:
                     p.unlink()
                 except OSError:
                     pass
+        # Commands a server left behind when it was killed must not run in
+        # the CODESYS that is about to start: nobody is waiting for them.
+        dropped = purge_dead_commands(self.workdir / "commands", _pid_alive)
+        if dropped:
+            log.warning(
+                "dropped %d queued command(s) whose sender is gone.", len(dropped)
+            )
         self._stage_scripts()
 
     def _stage_scripts(self) -> None:
@@ -967,16 +1114,130 @@ class WatcherManager:
             marker = json.loads(ready.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return None
-        pid = marker.get("pid")
-        if not pid or not _pid_alive(int(pid)):
+        try:
+            pid = int(marker.get("pid") or 0)
+        except (TypeError, ValueError, AttributeError):
+            return None
+        if not pid or not _pid_alive(pid):
+            return None
+        if not _could_be_watcher(pid, ready, self.install.exe.name):
+            log.warning(
+                "watcher.ready names pid=%s, which is not the CODESYS that "
+                "wrote it (the marker is stale); ignoring it.", pid,
+            )
             return None
         return WatcherProcess(
-            install=self.install, workdir=self.workdir, pid=int(pid), adopted=True
+            install=self.install, workdir=self.workdir, pid=pid, adopted=True,
+            spawned_by_server=self._owner_record_names(pid),
         )
+
+    @property
+    def _owner_file(self) -> Path:
+        return self.workdir / "watcher.owner"
+
+    def _owner_record_names(self, pid: int) -> bool:
+        """True if a server launched the CODESYS with this PID on this workdir."""
+        try:
+            record = json.loads(self._owner_file.read_text(encoding="utf-8"))
+            return int(record.get("codesys_pid") or 0) == int(pid)
+        except (OSError, ValueError, TypeError, AttributeError):
+            return False
+
+    def _unresponsive_message(self, wp: WatcherProcess) -> str:
+        hb = wp.heartbeat() or {}
+        silent = ""
+        try:
+            silent = f" for {time.time() - float(hb.get('ts') or 0):.0f}s"
+        except (TypeError, ValueError):
+            pass
+        return (
+            f"The CODESYS this server is attached to (pid {wp.pid}) was "
+            f"started outside it and has not answered{silent}. It is left "
+            f"running, because it may hold unsaved work or a dialog someone is "
+            f"answering. Look at its window (codesys.diagnose lists any open "
+            f"dialog), close the dialog or close that CODESYS, then retry."
+        )
+
+    @property
+    def _start_marker(self) -> Path:
+        return self.workdir / "watcher.starting"
+
+    async def _claim_start(self) -> None:
+        """Take the right to start CODESYS on this workdir, across processes.
+
+        Two servers on one workdir (Claude Desktop and Claude Code share the
+        default one) each used to see "no watcher yet" during the long
+        startup, and each spawned a CODESYS on it. The asyncio lock only
+        serializes callers inside one server; this marker does it between
+        servers. A server that finds it held waits, then adopts the watcher
+        the holder brought up.
+        """
+        patience = self.startup_timeout_s + self.start_claim_grace_s
+        give_up = time.monotonic() + patience
+        while True:
+            try:
+                fd = os.open(
+                    str(self._start_marker),
+                    os.O_CREAT | os.O_EXCL | os.O_WRONLY,
+                )
+            except FileExistsError:
+                pass
+            except OSError:
+                return   # cannot write the marker: carry on without it
+            else:
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    json.dump({"host_pid": os.getpid(), "ts": time.time()}, f)
+                return
+            holder, age = 0, 0.0
+            try:
+                record = json.loads(self._start_marker.read_text(encoding="utf-8"))
+                holder = int(record.get("host_pid") or 0)
+                age = time.time() - float(record.get("ts") or 0)
+            except (OSError, ValueError, TypeError, AttributeError):
+                # Just created and not written yet, or damaged: judge by age.
+                try:
+                    age = time.time() - self._start_marker.stat().st_mtime
+                except OSError:
+                    continue   # gone again: try to take it
+                holder = 0 if age > 5.0 else -1
+            stale = (
+                holder == os.getpid()
+                or (holder >= 0 and not _pid_alive(holder))
+                or age > patience
+            )
+            if stale:
+                try:
+                    self._start_marker.unlink()
+                except OSError:
+                    pass
+                continue
+            if time.monotonic() >= give_up:
+                raise TimeoutError(
+                    f"another server (pid {holder}) has been starting CODESYS "
+                    f"on {self.workdir} for {age:.0f}s. Give this server its "
+                    f"own --workdir, or stop the other one."
+                )
+            await asyncio.sleep(0.5)
+
+    def _release_start(self) -> None:
+        try:
+            record = json.loads(self._start_marker.read_text(encoding="utf-8"))
+            if int(record.get("host_pid") or 0) != os.getpid():
+                return
+            self._start_marker.unlink()
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
 
     async def start(self) -> WatcherProcess:
         if self._process and self._process.is_running():
             return self._process
+        await self._claim_start()
+        try:
+            return await self._start_claimed()
+        finally:
+            self._release_start()
+
+    async def _start_claimed(self) -> WatcherProcess:
         # Never spawn a second watcher on the same workdir. If one is already
         # running, adopt it (healthy) or kill it (hung) — then spawn only if
         # there's nothing live to take over.
@@ -987,6 +1248,8 @@ class WatcherManager:
                 log.info("adopting existing healthy watcher pid=%s", existing.pid)
                 self._process = existing
                 return existing
+            if not existing.may_be_killed:
+                raise WatcherUnresponsive(self._unresponsive_message(existing))
             log.warning(
                 "existing watcher pid=%s is %s; killing before respawn.",
                 existing.pid, state,
@@ -1019,6 +1282,15 @@ class WatcherManager:
             spawned_at=time.monotonic(),
         )
         self._process = wp
+        try:
+            # Lets a later server tell this CODESYS, which a server launched
+            # and may therefore restart, from one a person started by hand.
+            self._owner_file.write_text(
+                json.dumps({"host_pid": os.getpid(), "codesys_pid": proc.pid}),
+                encoding="utf-8",
+            )
+        except OSError:
+            pass
         await self._await_ready(wp)
         return wp
 
@@ -1091,20 +1363,21 @@ class WatcherManager:
                 )
         return self._not_ready_message()
 
-    async def stop(self, hard_kill_after_s: float = 15.0) -> None:
+    async def stop(self, hard_kill_after_s: float = 15.0,
+                   even_if_adopted: bool = False) -> None:
         if not self._process:
             return
         wp = self._process
         if not wp.is_running():
             self._process = None
             return
-        if wp.adopted:
+        if wp.adopted and not (even_if_adopted and wp.may_be_killed):
             # We attached to a watcher we did NOT spawn — one left running by a
             # prior run, or (the SSH case) started in the user's interactive
             # desktop so its UI is visible on the physical machine. We don't own
             # its lifecycle: detach without stopping it, so a remote/secondary
             # client disconnecting never closes someone else's live IDE. The
-            # owner stops it (close CODESYS, or the `codesys.shutdown` tool).
+            # owner stops it by closing CODESYS.
             log.info("detaching from adopted watcher pid=%s (left running).", wp.pid)
             self._process = None
             return
@@ -1120,11 +1393,25 @@ class WatcherManager:
         while time.monotonic() < deadline:
             if not wp.is_running():
                 self._process = None
+                self._clear_markers()
                 return
             await asyncio.sleep(0.25)
         log.warning("watcher did not exit after %ds; killing.", int(hard_kill_after_s))
         wp.kill()
         self._process = None
+        self._clear_markers()
+
+    def _clear_markers(self) -> None:
+        """Remove the records of a CODESYS this server has just stopped.
+
+        Left behind, `watcher.ready` keeps naming a PID that Windows will
+        hand to some other program.
+        """
+        for name in ("watcher.ready", "watcher.heartbeat", "watcher.owner"):
+            try:
+                (self.workdir / name).unlink()
+            except OSError:
+                pass
 
     @property
     def process(self) -> WatcherProcess | None:
@@ -1164,7 +1451,7 @@ class WatcherManager:
             try:
                 await asyncio.sleep(interval_s)
                 pid = self.current_pid()
-                if not pid:
+                if not pid or not self._guard_should_act():
                     continue
                 acted = await asyncio.to_thread(dismiss_dialogs, pid)
                 for a in acted:
@@ -1177,6 +1464,26 @@ class WatcherManager:
                 raise
             except Exception:  # noqa: BLE001 — guard must never die
                 log.debug("dialog guard tick failed", exc_info=True)
+
+    def _guard_should_act(self) -> bool:
+        """Whether a dialog on screen now can be one a scripted op raised.
+
+        The guard exists for prompts that block a tool call. With no call in
+        flight, a message box in a visible CODESYS belongs to the person
+        using it, and answering it for them is wrong: it used to be clicked
+        within two seconds, before they could read it.
+        """
+        wp = self._process
+        if wp is None:
+            return False
+        if not wp.adopted and not wp.ready_marker.exists():
+            return True   # still starting: nobody else is using it yet
+        if self.command_in_flight is None:
+            return True
+        try:
+            return bool(self.command_in_flight())
+        except Exception:  # noqa: BLE001 -- a broken probe must not click
+            return False
 
     def diagnose_hang(self) -> dict:
         """Explain why a call may be stuck: watcher liveness + any modal dialog.

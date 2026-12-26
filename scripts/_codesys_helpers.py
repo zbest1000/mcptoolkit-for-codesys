@@ -138,7 +138,11 @@ def safe_text(value):
 
 def json_payload(obj):
     """Serialize `obj` to a UTF-8 JSON payload (real bytes on both runtimes)."""
-    text = json.dumps(obj, ensure_ascii=False)
+    return utf8_bytes(json.dumps(obj, ensure_ascii=False))
+
+
+def utf8_bytes(text):
+    """`text` as UTF-8 bytes (real bytes on both runtimes)."""
     if isinstance(text, _BINARY_TYPE) and not isinstance(text, _TEXT_TYPE):
         return text
     try:
@@ -655,15 +659,150 @@ def task_kind_member(kind):
 
 
 # ---------------------------------------------------------------------------
+# Applications
+# ---------------------------------------------------------------------------
+TYPEGUID_APPLICATION = "639b491f-5557-464c-af91-1471bac9f549"
+
+
+def parent_of(obj):
+    try:
+        return obj.parent
+    except Exception:
+        return None
+
+
+def owning_device(obj):
+    """The device a tree object sits under, or None."""
+    node = parent_of(obj)
+    for _ in range(40):     # bounded: never loop on a strange tree
+        if node is None:
+            return None
+        try:
+            if getattr(node, "is_device", False):
+                return node
+        except Exception:
+            pass
+        node = parent_of(node)
+    return None
+
+
+def tree_path(obj):
+    """"Device/Plc Logic/Application/PLC_PRG" for a tree object."""
+    names = []
+    node = obj
+    for _ in range(40):
+        if node is None:
+            break
+        n = _safe_name(node)
+        if n and n != "<unnamed>":
+            names.append(n)
+        node = parent_of(node)
+    names.reverse()
+    return "/".join(names)
+
+
+def find_applications(root):
+    """Every Application object under `root`, in tree order."""
+    apps = []
+
+    def visit(obj):
+        try:
+            children = list(obj.get_children(False))
+        except Exception:
+            children = []
+        for ch in children:
+            if _type_guid(ch) == TYPEGUID_APPLICATION:
+                apps.append(ch)
+            visit(ch)
+
+    visit(root)
+    return apps
+
+
+def application_label(app_name, device_name):
+    return (device_name + "/" + app_name) if device_name else app_name
+
+
+def choose_application(entries, name=None):
+    """Index of the application meant by `name`.
+
+    `entries` is a list of (application name, owning device name or None).
+    `name` may be the application's name, its device's name, or
+    "Device/Application". A name that fits several applications is an error,
+    never a pick: two PLCs that each hold the default "Application" used to
+    resolve to whichever came first, and a login, write or reset then went
+    to a controller nobody had named.
+    """
+    labels = [application_label(e[0], e[1]) for e in entries]
+    if not entries:
+        raise RuntimeError("No Application object found in the project.")
+    if not name:
+        if len(entries) == 1:
+            return 0
+        raise RuntimeError(
+            "The project has several applications (" + ", ".join(labels)
+            + "). Pass 'application' as Device/Application to say which.")
+    wanted = str(name).replace("\\", "/").strip().lower()
+    hits = []
+    for i in range(len(entries)):
+        e = entries[i]
+        names = [e[0].lower(), labels[i].lower()]
+        if e[1]:
+            names.append(e[1].lower())
+        if wanted in names:
+            hits.append(i)
+    if not hits:
+        raise RuntimeError(
+            "Application not found: " + str(name) + ". The project has: "
+            + ", ".join(labels) + ".")
+    if len(hits) > 1:
+        raise RuntimeError(
+            "'" + str(name) + "' fits several applications ("
+            + ", ".join([labels[i] for i in hits])
+            + "). Pass 'application' as Device/Application to say which.")
+    return hits[0]
+
+
+def resolve_application(proj, name=None):
+    """The Application object meant by `name` (see choose_application)."""
+    apps = find_applications(proj)
+    entries = []
+    for a in apps:
+        dev = owning_device(a)
+        entries.append((_safe_name(a), _safe_name(dev) if dev is not None else None))
+    return apps[choose_application(entries, name)]
+
+
+def objects_named(objects, name, what):
+    """The one object in `objects` called `name`.
+
+    Raises when there is none, and when there are several: a task or a
+    symbol configuration of the same name exists once per application.
+    """
+    found = [o for o in objects if _safe_name(o) == name]
+    if not found:
+        raise RuntimeError(what + " not found: " + str(name))
+    if len(found) > 1:
+        raise RuntimeError(
+            "Several " + what.lower() + "s are called '" + str(name) + "' ("
+            + ", ".join([tree_path(o) for o in found])
+            + "). Pass 'application' as Device/Application to say which.")
+    return found[0]
+
+
+# ---------------------------------------------------------------------------
 # Symbol pragmas
 # ---------------------------------------------------------------------------
 import re as _re_sym
 
 SYMBOL_ACCESS = ("read", "write", "readwrite", "none")
 
+# A pragma line may carry a comment after it: {attribute ...} // for the HMI
+_PRAGMA_TAIL = r"\s*(?://.*|\(\*.*\*\)\s*)?$"
 _SYM_PRAGMA_RE = _re_sym.compile(
-    r"^\s*\{\s*attribute\s+'symbol'\s*:=\s*'([A-Za-z]+)'\s*\}\s*$", _re_sym.I)
-_ANY_PRAGMA_RE = _re_sym.compile(r"^\s*\{.*\}\s*$")
+    r"^\s*\{\s*attribute\s+'symbol'\s*:=\s*'([A-Za-z]+)'\s*\}" + _PRAGMA_TAIL,
+    _re_sym.I)
+_ANY_PRAGMA_RE = _re_sym.compile(r"^\s*\{.*\}" + _PRAGMA_TAIL)
 _VAR_DECL_RE = _re_sym.compile(
     r"^(\s*)([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)\s*(?:AT\s+%\S+\s*)?:(?!=)", _re_sym.I)
 _HEADER_RE = _re_sym.compile(
@@ -696,6 +835,16 @@ def _header_index(lines):
     return None
 
 
+def _code_lines(text):
+    """The lines of `text` with comments and strings blanked out.
+
+    Headers and declarations are looked for in these, so that a word like
+    "Program" inside a header comment, or a declaration that is commented
+    out, is not taken for the real thing. Line numbers match the raw text.
+    """
+    return blank_comments_and_strings(text or "").replace("\r\n", "\n").split("\n")
+
+
 def symbol_pragmas(decl_text):
     """Which symbols a declaration exports.
 
@@ -704,14 +853,15 @@ def symbol_pragmas(decl_text):
     every variable of the object; a variable's own pragma overrides it.
     """
     lines = (decl_text or "").replace("\r\n", "\n").split("\n")
+    code = _code_lines(decl_text)
     out = {"object": None, "variables": {}}
-    head = _header_index(lines)
+    head = _header_index(code)
     if head is not None:
         at = _pragma_above(lines, head)
         if at is not None:
             out["object"] = _SYM_PRAGMA_RE.match(lines[at]).group(1).lower()
     for i in range(len(lines)):
-        names = _decl_names(lines[i])
+        names = _decl_names(code[i])
         if not names:
             continue
         at = _pragma_above(lines, i)
@@ -739,14 +889,15 @@ def set_symbol_pragma(decl_text, name, access):
     text = decl_text or ""
     newline = "\r\n" if "\r\n" in text else "\n"
     lines = text.replace("\r\n", "\n").split("\n")
+    code = _code_lines(text)
     target = None
     if name is None:
-        target = _header_index(lines)
+        target = _header_index(code)
         if target is None:
             raise RuntimeError("no PROGRAM / VAR_GLOBAL / ... line found in the declaration")
     else:
         for i in range(len(lines)):
-            if name in _decl_names(lines[i]):
+            if name in _decl_names(code[i]):
                 target = i
                 break
         if target is None:
@@ -773,8 +924,9 @@ def same_iec_value(current, new):
     """True if writing `new` would leave `current` as it is.
 
     CODESYS reads values back typed ("INT#1", "TRUE", "REAL#1.5"); callers
-    write them plain ("1", "true", 1.5). Compares numbers as numbers and
-    everything else as case-insensitive text, ignoring the type prefix.
+    write them plain ("1", "true", 1.5). Compares numbers as numbers,
+    quoted strings exactly, and everything else as case-insensitive text,
+    ignoring the type prefix.
     When unsure it answers False: a preview should not promise "no change".
     """
     def strip(v):
@@ -787,10 +939,172 @@ def same_iec_value(current, new):
                 s = tail
         return s
     a, b = strip(current), strip(new)
+    if a[:1] in ("'", '"') or b[:1] in ("'", '"'):
+        # A string: 'Start' and 'START' are different values. The caller may
+        # leave the quotes off, the PLC never does.
+        def unquote(s):
+            if len(s) >= 2 and s[0] in ("'", '"') and s[-1] == s[0]:
+                return s[1:-1]
+            return s
+        return unquote(a) == unquote(b)
+    try:
+        # Whole numbers as whole numbers: a float cannot tell two LINT
+        # values above 2**53 apart.
+        return int(a, 10) == int(b, 10)
+    except (TypeError, ValueError):
+        pass
     try:
         return float(a) == float(b)
     except (TypeError, ValueError):
         return a.lower() == b.lower()
+
+
+# ---------------------------------------------------------------------------
+# Variable declarations
+# ---------------------------------------------------------------------------
+_VAR_QUALIFIERS = ("CONSTANT", "RETAIN", "PERSISTENT", "NON_RETAIN")
+_VAR_SECTION_RE = _re_sym.compile(
+    r"^\s*(VAR_INPUT|VAR_OUTPUT|VAR_IN_OUT|VAR_GLOBAL|VAR_TEMP|VAR_STAT|"
+    r"VAR_EXTERNAL|VAR_INST|VAR)\b((?:\s+(?:" + "|".join(_VAR_QUALIFIERS)
+    + r")\b)*)", _re_sym.I)
+_END_VAR_RE = _re_sym.compile(r"^\s*END_VAR\b", _re_sym.I)
+_FULL_DECL_RE = _re_sym.compile(
+    r"^\s*([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)\s*(?:AT\s+(%\S+)\s*)?"
+    r":(?!=)\s*(.+?)\s*;", _re_sym.I)
+
+
+def _section_of(code_line):
+    """(base, sorted qualifier tuple) of a VAR... line, or None."""
+    m = _VAR_SECTION_RE.match(code_line)
+    if not m:
+        return None
+    quals = tuple(sorted([q.upper() for q in m.group(2).split()]))
+    return m.group(1).upper(), quals
+
+
+def _section_label(section):
+    return " ".join([section[0]] + list(section[1]))
+
+
+def parse_var_declarations(text):
+    """Every variable a declaration text declares.
+
+    Returns a list of {section, name, type, init, pragma}, plus "qualifiers"
+    (["CONSTANT"], ...) and "address" (the AT %... location) where present.
+    `a, b : INT;` yields one entry per name. Commented-out declarations are
+    not counted.
+    """
+    raw = (text or "").replace("\r\n", "\n").split("\n")
+    code = _code_lines(text)
+    out = []
+    current = None
+    pending_pragma = None
+    for i in range(len(raw)):
+        if _END_VAR_RE.match(code[i]):
+            current = None
+            pending_pragma = None
+            continue
+        sec = _section_of(code[i])
+        if sec is not None:
+            current = sec
+            continue
+        if current is None:
+            continue
+        stripped = raw[i].strip()
+        if _ANY_PRAGMA_RE.match(raw[i]):
+            pending_pragma = stripped
+            continue
+        m = _FULL_DECL_RE.match(code[i])
+        if not m:
+            continue
+        # Positions come from the blanked line; the text from the real one,
+        # so a string initial value keeps its characters.
+        # The blanked string is spaces, which the pattern counts as the gap
+        # before the ";", so the end is taken from the ";" itself.
+        start, end = m.start(3), m.end() - 1
+        init = None
+        typ = raw[i][start:end].strip()
+        cut = code[i][start:end].find(":=")
+        if cut >= 0:
+            typ = raw[i][start:start + cut].strip()
+            init = raw[i][start + cut + 2:end].strip()
+        for name in [n.strip() for n in m.group(1).split(",")]:
+            entry = {"section": current[0], "name": name, "type": typ,
+                     "init": init, "pragma": pending_pragma}
+            if current[1]:
+                entry["qualifiers"] = list(current[1])
+            if m.group(2):
+                entry["address"] = m.group(2)
+            out.append(entry)
+        pending_pragma = None
+    return out
+
+
+def add_variable_to_declaration(text, name, var_type, section=None, init=None,
+                                comment=None, pragma=None):
+    """Add one variable to a declaration text.
+
+    `section` is "VAR", "VAR_INPUT", "VAR CONSTANT", ...; a block is only
+    used when its qualifiers match exactly, so a plain variable never lands
+    in a VAR CONSTANT or VAR RETAIN block. Without `section` it is
+    VAR_GLOBAL for a global variable list and VAR otherwise. Raises if the
+    name is already declared. Returns (new_text, section_label, created).
+    """
+    text = text or ""
+    wanted_name = str(name).strip()
+    for v in parse_var_declarations(text):
+        if v["name"].lower() == wanted_name.lower():
+            raise RuntimeError(
+                "'" + wanted_name + "' is already declared here (in "
+                + _section_label((v["section"], tuple(v.get("qualifiers", []))))
+                + ").")
+    newline = "\r\n" if "\r\n" in text else "\n"
+    lines = text.replace("\r\n", "\n").split("\n")
+    code = _code_lines(text)
+    if section:
+        words = str(section).upper().split()
+        bad = [w for w in words[1:] if w not in _VAR_QUALIFIERS]
+        if bad or _section_of(words[0]) is None:
+            raise RuntimeError("unknown section: " + str(section))
+        wanted = (words[0], tuple(sorted(words[1:])))
+    else:
+        is_gvl = False
+        for c in code:
+            sec = _section_of(c)
+            if sec is not None:
+                is_gvl = sec[0] == "VAR_GLOBAL"
+                break
+        wanted = ("VAR_GLOBAL" if is_gvl else "VAR", ())
+
+    line = "\t" + wanted_name + " : " + str(var_type)
+    if init is not None and str(init) != "":
+        line += " := " + str(init)
+    line += ";"
+    if comment:
+        line += "  // " + str(comment)
+    block = []
+    if pragma:
+        block.append("\t" + str(pragma))
+    block.append(line)
+
+    out_lines = []
+    inserted = False
+    current = None
+    for i in range(len(lines)):
+        sec = _section_of(code[i])
+        if sec is not None:
+            current = sec
+        if _END_VAR_RE.match(code[i]):
+            if current == wanted and not inserted:
+                out_lines.extend(block)
+                inserted = True
+            current = None
+        out_lines.append(lines[i])
+    if not inserted:
+        out_lines.append(_section_label(wanted))
+        out_lines.extend(block)
+        out_lines.append("END_VAR")
+    return newline.join(out_lines), _section_label(wanted), not inserted
 
 
 # ---------------------------------------------------------------------------
@@ -900,31 +1214,79 @@ def find_identifier(text, name, part="impl"):
     Whole identifiers only, case-insensitive as IEC is, comments and strings
     skipped. `name` may be qualified ("GVL.xRun"). Returns a list of
     {"line", "column", "text", "kind"}; kind is "declaration" (declared
-    here), "write" (assigned with := or by SET/RESET), or "read".
+    here), "write" (assigned with :=, S=, R= or REF=, or filled by a call's
+    `=>` output), or "read". A hit reached through a qualifier
+    ("GVL.xRun" when looking for "xRun") also carries "qualified": True: it
+    is the same name, but may be a different variable.
     """
     if not name:
         return []
     code = blank_comments_and_strings(text)
     pattern = _re_sym.compile(
-        r"(?<![A-Za-z0-9_.])" + _re_sym.escape(name) + r"(?![A-Za-z0-9_])", _re_sym.I)
+        r"(?<![A-Za-z0-9_])" + _re_sym.escape(name) + r"(?![A-Za-z0-9_])", _re_sym.I)
     raw_lines = (text or "").replace("\r\n", "\n").split("\n")
     code_lines = code.replace("\r\n", "\n").split("\n")
     hits = []
+    depth = 0   # open parentheses at the start of the line
     for idx in range(len(code_lines)):
         line = code_lines[idx]
         for m in pattern.finditer(line):
             after = line[m.end():]
             before = line[:m.start()]
+            in_call = depth + before.count("(") - before.count(")") > 0
             kind = "read"
             if part == "decl" and name.lower() in [x.lower() for x in _decl_names(line)]:
                 kind = "declaration"
-            elif _re_sym.match(r"\s*(?:\[[^\]]*\]\s*)?(?::=|S=|R=)", after) and not _re_sym.search(r"\(\s*$|,\s*$", before):
+            elif _re_sym.search(r"=>\s*$", before):
+                kind = "write"      # fb(Q => name): the call writes it
+            elif _assignment_follows(after) and not in_call:
+                # Inside a call's parentheses `name := x` hands x to the
+                # parameter called `name`; it assigns no variable.
                 kind = "write"
-            hits.append({
+            hit = {
                 "line": idx + 1, "column": m.start() + 1,
                 "text": raw_lines[idx].strip(), "kind": kind,
-            })
+            }
+            if _re_sym.search(r"\.\s*$", before):
+                hit["qualified"] = True
+            hits.append(hit)
+        depth = max(0, depth + line.count("(") - line.count(")"))
     return hits
+
+
+def _assignment_follows(after):
+    """True if the text after an identifier makes it an assignment target.
+
+    Steps over what may sit between the name and the operator: an index,
+    nested ones included (a[b[1]] := ...), and member access (st.a := ...,
+    which changes `st` too).
+    """
+    i, n = 0, len(after)
+    while i < n:
+        c = after[i]
+        if c in " \t":
+            i += 1
+        elif c == "[":
+            level = 0
+            while i < n:
+                if after[i] == "[":
+                    level += 1
+                elif after[i] == "]":
+                    level -= 1
+                    if level == 0:
+                        break
+                i += 1
+            if i >= n:
+                return False    # the index runs on to the next line
+            i += 1
+        elif c == "." or c == "^":
+            i += 1
+            while i < n and (after[i].isalnum() or after[i] in "_ \t"):
+                i += 1
+        else:
+            break
+    rest = after[i:]
+    return bool(_re_sym.match(r"(?::=|S=|R=|REF=)", rest))
 
 
 # ---------------------------------------------------------------------------

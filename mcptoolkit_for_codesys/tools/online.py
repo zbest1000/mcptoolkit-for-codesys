@@ -17,10 +17,49 @@ async def _call(ctx: ToolContext, op: str, args: dict[str, Any], timeout: float 
 # anything reaches CODESYS.
 _CONFIRM_REQUIRED = {
     "online.start": "START the PLC application — the controlled equipment may move/run",
-    "online.reset": "RESET the PLC application — clears retained state and outputs",
+    "online.reset": "RESET the PLC application",
     "online.write": "WRITE values to the LIVE PLC — can change outputs / move actuators",
     "online.force": "FORCE values on the LIVE PLC — overrides program logic on outputs",
 }
+
+# What each kind of reset does, for the confirmation message. The watcher's
+# preview says the same in more words.
+_RESET_CONFIRM = {
+    "warm": "variables are re-initialised, RETAIN and PERSISTENT ones are kept",
+    "cold": "variables are re-initialised, RETAIN ones included",
+    "origin": "the application is REMOVED from the PLC and every variable is "
+              "cleared, RETAIN and PERSISTENT included",
+}
+
+
+def _login_mode(args: dict[str, Any]) -> str:
+    return str(args.get("mode") or "never").strip().lower()
+
+
+def _login_needs_confirm(args: dict[str, Any]) -> str | None:
+    """What a login would do to the controller, or None for a plain attach.
+
+    Only `mode: keep` leaves the controller's program alone. Every other
+    mode can download, which replaces what is running there, so it is
+    gated like start/reset/write/force.
+    """
+    effects = []
+    mode = _login_mode(args)
+    if mode != "keep":
+        effects.append(
+            {
+                "force": "apply an ONLINE CHANGE to the running program",
+                "try": "apply an ONLINE CHANGE to the running program, or a "
+                       "FULL DOWNLOAD that replaces it if that is not possible",
+                "online_change": "apply an ONLINE CHANGE to the running "
+                                 "program, or a FULL DOWNLOAD that replaces "
+                                 "it if that is not possible",
+            }.get(mode, "DOWNLOAD this project's application, replacing the "
+                        "program on the controller")
+        )
+    if bool(args.get("delete_foreign_apps", False)):
+        effects.append("REMOVE every other application from the controller")
+    return " and ".join(effects) or None
 
 
 async def _online_call(ctx: ToolContext, op: str, args: dict[str, Any], timeout: float = 60.0) -> str:
@@ -50,13 +89,36 @@ async def _online_call(ctx: ToolContext, op: str, args: dict[str, Any], timeout:
         args.pop("confirm", None)
         args["action"] = op.split(".", 1)[1]
         return format_result(await ctx.ipc.call("online.preview", args, timeout_s=timeout))
+    if op == "online.login" and bool(args.pop("dry_run", False)):
+        args.pop("confirm", None)
+        for secret in ("username", "password"):
+            args.pop(secret, None)   # a preview never authenticates
+        args["action"] = "login"
+        return format_result(await ctx.ipc.call("online.preview", args, timeout_s=60.0))
     args.pop("dry_run", None)
     # 3. Confirm-gate for actuating ops.
     if op in _CONFIRM_REQUIRED:
         if not bool(args.pop("confirm", False)):
+            what = _CONFIRM_REQUIRED[op]
+            if op == "online.reset":
+                kind = str(args.get("kind") or "warm").strip().lower()
+                kind = "origin" if kind == "original" else kind
+                what += f" ({kind}): " + _RESET_CONFIRM.get(kind, "unknown kind")
             return error_envelope(
                 "ConfirmationRequired",
-                f"This will {_CONFIRM_REQUIRED[op]}. Re-call with confirm: true to proceed.",
+                f"This will {what}. Re-call with confirm: true to proceed.",
+                requires="confirm: true",
+            )
+    if op == "online.login":
+        effect = _login_needs_confirm(args)
+        if effect and not bool(args.pop("confirm", False)):
+            return error_envelope(
+                "ConfirmationRequired",
+                f"This login (mode '{_login_mode(args)}') will {effect}. Ask "
+                f"the user first, then re-call with confirm: true. To attach "
+                f"to what is already running and change nothing, use mode "
+                f"'keep'. `dry_run: true` reports whether the controller "
+                f"already runs this project.",
                 requires="confirm: true",
             )
     args.pop("confirm", None)  # never forward to the watcher
@@ -66,7 +128,15 @@ async def _online_call(ctx: ToolContext, op: str, args: dict[str, Any], timeout:
 def _common() -> dict:
     return {
         "project_path": {"type": "string"},
-        "application": {"type": "string", "description": "Name of the Application object."},
+        "application": {
+            "type": "string",
+            "description": (
+                "Which application, and so which controller: its name, its "
+                "device's name, or `Device/Application`. Needed when the "
+                "project has several; a name that fits more than one is "
+                "refused, never guessed."
+            ),
+        },
     }
 
 
@@ -76,6 +146,18 @@ _DRY_RUN = {
         "Preview only: report what this call would do (current value next to "
         "the new one, the application state, what is already forced) and "
         "change nothing on the PLC. Needs no `confirm`."
+    ),
+}
+
+
+_DISCARD_PREPARED = {
+    "type": "boolean",
+    "default": False,
+    "description": (
+        "Drop values that are already prepared in CODESYS (left by a failed "
+        "call, or prepared by hand in the IDE) before doing this. Without it "
+        "the call is refused when there are any, because CODESYS would "
+        "commit them together with yours."
     ),
 }
 
@@ -104,11 +186,19 @@ def _cred_props() -> dict:
 REGISTRY.register(ToolSpec(
     name="codesys.online.login",
     description=(
-        "Log into the target device. `mode` maps to CODESYS's OnlineChangeOption:\n"
-        "  - `never`/`download` (default): full download, no online change.\n"
+        "Log into the target device. Destructive unless `mode` is `keep`: "
+        "every other mode changes the program on the controller and so "
+        "requires `confirm: true`. Ask the user before confirming.\n"
+        "  - `keep`: attach to what is running and change nothing. Use this "
+        "to just look at a live controller.\n"
+        "  - `never`/`download` (default): FULL DOWNLOAD. Replaces the "
+        "program on the controller with this project's.\n"
         "  - `try`/`online_change`: online change if possible, else download.\n"
-        "  - `force`: force online change.\n"
-        "  - `keep`: keep the code currently on the target.\n"
+        "  - `force`: online change only; nothing happens if it is not possible.\n"
+        "`delete_foreign_apps: true` also removes every other application "
+        "from the controller (off by default). `dry_run: true` logs in "
+        "nowhere and reports whether the project is already the one running "
+        "and whether an online change is possible.\n"
         "Requires the device's connection (gateway + target node) configured AND "
         "a runtime reachable. `application` selects which app when the project "
         "has several (by app name OR owning device name).\n"
@@ -131,8 +221,27 @@ REGISTRY.register(ToolSpec(
             },
             "delete_foreign_apps": {
                 "type": "boolean",
-                "default": True,
-                "description": "Remove apps on the target not in this project.",
+                "default": False,
+                "description": (
+                    "Remove every application on the controller that is not "
+                    "in this project. Destructive; needs `confirm: true`."
+                ),
+            },
+            "dry_run": {
+                "type": "boolean",
+                "description": (
+                    "Preview only: report whether the controller already "
+                    "runs this project and whether an online change is "
+                    "possible. Logs in nowhere and changes nothing."
+                ),
+            },
+            "confirm": {
+                "type": "boolean",
+                "description": (
+                    "Must be true for any mode but `keep`, and for "
+                    "`delete_foreign_apps` — acknowledges the program on "
+                    "the controller is changed."
+                ),
             },
             "username": {
                 "type": "string",
@@ -232,7 +341,11 @@ REGISTRY.register(ToolSpec(
 
 REGISTRY.register(ToolSpec(
     name="codesys.online.stop",
-    description="Stop the running application (transition to STOP).",
+    description=(
+        "Stop the running application (transition to STOP). The controlled "
+        "equipment stops being controlled: ask the user before stopping a "
+        "live machine."
+    ),
     input_schema={"type": "object", "properties": _common(), "additionalProperties": False},
     handler=lambda ctx, args: _call(ctx, "online.stop", args, 30.0),
 ))
@@ -241,8 +354,10 @@ REGISTRY.register(ToolSpec(
 REGISTRY.register(ToolSpec(
     name="codesys.online.reset",
     description=(
-        "Reset the application: warm (keep retains), cold (clear retains), or "
-        "origin/original (clear everything, like a fresh download). `force_kill` "
+        "Reset the application. Requires `confirm: true`; ask the user first. "
+        "warm re-initialises variables and keeps RETAIN and PERSISTENT ones; "
+        "cold also clears RETAIN ones; origin/original REMOVES the application "
+        "from the PLC and clears everything. `force_kill` "
         "(default true) stops the app if it's running before resetting. "
         "`dry_run: true` reports the state and what the reset would clear, "
         "and resets nothing."
@@ -255,7 +370,7 @@ REGISTRY.register(ToolSpec(
             "dry_run": _DRY_RUN,
             "confirm": {
                 "type": "boolean",
-                "description": "Must be true — acknowledges retained state/outputs are cleared.",
+                "description": "Must be true — acknowledges the reset; what it clears depends on `kind`.",
             },
             **_common(),
         },
@@ -300,9 +415,13 @@ REGISTRY.register(ToolSpec(
 REGISTRY.register(ToolSpec(
     name="codesys.online.write",
     description=(
-        "Write one or more IEC expressions to the live device. Values are sent "
+        "Write one or more IEC expressions to the live device. Requires "
+        "`confirm: true`; ask the user first. Values are sent "
         "as strings and CODESYS coerces to the declared type. `dry_run: true` "
-        "shows each current value next to the new one and writes nothing."
+        "shows each current value next to the new one and writes nothing. "
+        "Every expression is checked before anything is written, and the "
+        "call is refused if other values are already prepared in CODESYS "
+        "(see `online.forced`), so only the values named here are written."
     ),
     input_schema={
         "type": "object",
@@ -315,6 +434,7 @@ REGISTRY.register(ToolSpec(
                 "description": "Map of expression -> value for batch writes.",
             },
             "dry_run": _DRY_RUN,
+            "discard_prepared": _DISCARD_PREPARED,
             "confirm": {
                 "type": "boolean",
                 "description": "Must be true — acknowledges this changes live PLC values.",
@@ -330,9 +450,12 @@ REGISTRY.register(ToolSpec(
 REGISTRY.register(ToolSpec(
     name="codesys.online.force",
     description=(
-        "Force expressions to a value (override scan-cycle writes). "
+        "Force expressions to a value (override scan-cycle writes). Requires "
+        "`confirm: true`; ask the user first. "
         "`dry_run: true` shows each current value next to the one it would be "
-        "forced to, and what is already forced, without forcing anything."
+        "forced to, and what is already forced, without forcing anything. "
+        "Refused if other values are already prepared in CODESYS, so only "
+        "the values named here are forced."
     ),
     input_schema={
         "type": "object",
@@ -344,6 +467,7 @@ REGISTRY.register(ToolSpec(
                 "additionalProperties": {"type": ["string", "number", "boolean"]},
             },
             "dry_run": _DRY_RUN,
+            "discard_prepared": _DISCARD_PREPARED,
             "confirm": {
                 "type": "boolean",
                 "description": "Must be true — forcing overrides program logic on live outputs.",
@@ -358,7 +482,11 @@ REGISTRY.register(ToolSpec(
 
 REGISTRY.register(ToolSpec(
     name="codesys.online.unforce_all",
-    description="Release all forced expressions.",
+    description=(
+        "Release all forced expressions. The program's own logic takes the "
+        "outputs back at once, so check `online.forced` and ask the user "
+        "before releasing forces on a live machine."
+    ),
     input_schema={"type": "object", "properties": _common(), "additionalProperties": False},
     handler=lambda ctx, args: _call(ctx, "online.unforce_all", args, 30.0),
 ))

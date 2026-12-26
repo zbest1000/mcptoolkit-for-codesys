@@ -126,6 +126,10 @@ REGISTRY.register(ToolSpec(
     ),
     input_schema={"type": "object", "properties": {}, "additionalProperties": False},
     handler=_list_installations_handler,
+    # Answers from APInstaller alone: it must work when no install could be
+    # resolved, which is exactly when the list is needed.
+    needs_watcher=False,
+    needs_install=False,
 ))
 
 
@@ -135,7 +139,7 @@ async def _install_package_handler(ctx: ToolContext, args: dict[str, Any]) -> st
     The IDE's "CODESYS Installer..." dialog wraps the same CLI we're
     invoking here. After install, you typically need to restart CODESYS
     for the new devices/libraries to surface — call
-    `build.force_recompile` or restart Claude Desktop.
+    `build.force_recompile`, which restarts it.
     """
     path = args.get("path")
     if not path or not isinstance(path, str):
@@ -167,8 +171,10 @@ async def _install_package_handler(ctx: ToolContext, args: dict[str, Any]) -> st
         "stderr": out["stderr"][:2000],
         "timed_out": out["timed_out"],
         "note": (
-            "Restart CODESYS (e.g. via build.force_recompile) for newly "
-            "installed devices/libraries to be visible to the watcher."
+            "Restart CODESYS for newly installed devices/libraries to be "
+            "visible: build.force_recompile does it (it works with no "
+            "project open too). A CODESYS started by hand has to be closed "
+            "and reopened by hand."
         ),
     })
 
@@ -180,8 +186,9 @@ REGISTRY.register(ToolSpec(
         "APInstaller.CLI. Adds devices, libraries, IDE add-ons, etc. The "
         "package file usually comes from CODESYS Store or a vendor's "
         "device-package release. After install, CODESYS needs to be "
-        "restarted for the new content to surface — kick "
-        "`build.force_recompile` to bounce the watcher's CODESYS instance."
+        "restarted for the new content to surface: `build.force_recompile` "
+        "restarts the CODESYS this server started (also with no project "
+        "open). Does not need CODESYS running."
     ),
     input_schema={
         "type": "object",
@@ -195,4 +202,5 @@ REGISTRY.register(ToolSpec(
         "additionalProperties": False,
     },
     handler=_install_package_handler,
+    needs_watcher=False,
 ))
