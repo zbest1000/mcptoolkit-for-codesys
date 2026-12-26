@@ -177,3 +177,53 @@ async def test_concurrent_calls_dont_cross_responses(tmp_path: Path):
         )
         assert r_a.data["args"]["tag"] == "A"
         assert r_b.data["args"]["tag"] == "B"
+
+
+class TestTimeoutScaling:
+    """`timeout_scale` multiplies the deadline the watcher is handed, and the
+    one the host waits on (issue #4).
+
+    Scaling only the host's wait would be worse than useless: the watcher
+    would still abandon the op at its unscaled deadline, so a slow machine
+    would wait longer only to be told the same thing.
+    """
+
+    def test_scale_reaches_the_watcher_deadline(self, tmp_path: Path):
+        seen = {}
+
+        def handler(cmd):
+            seen.update(cmd)
+            return {"id": cmd["id"], "status": "ok", "data": {}}
+
+        with FakeWatcher(tmp_path, handler):
+            client = IpcClient(workdir=tmp_path, timeout_scale=3.0)
+            asyncio.run(client.call("project.open", {}, timeout_s=10.0))
+
+        assert seen["deadline_s"] == 30.0
+
+    def test_unscaled_by_default(self, tmp_path: Path):
+        seen = {}
+
+        def handler(cmd):
+            seen.update(cmd)
+            return {"id": cmd["id"], "status": "ok", "data": {}}
+
+        with FakeWatcher(tmp_path, handler):
+            client = IpcClient(workdir=tmp_path)
+            asyncio.run(client.call("project.open", {}, timeout_s=10.0))
+
+        assert seen["deadline_s"] == 10.0
+
+    def test_non_positive_scale_is_ignored(self, tmp_path: Path):
+        """A bad value must not collapse every timeout to zero."""
+        client = IpcClient(workdir=tmp_path, timeout_scale=0.0)
+        assert client.timeout_scale == 1.0
+
+    def test_scaled_wait_outlives_the_unscaled_deadline(self, tmp_path: Path):
+        """The host-side wait is scaled too, not just the watcher's copy."""
+        client = IpcClient(workdir=tmp_path, timeout_scale=4.0)
+        started = time.monotonic()
+        with pytest.raises(IpcTimeout):
+            asyncio.run(client.call("project.open", {}, timeout_s=0.1))
+        # 0.1 s unscaled would have returned almost immediately.
+        assert time.monotonic() - started >= 0.4

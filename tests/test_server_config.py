@@ -16,6 +16,7 @@ from mcptoolkit_for_codesys.server import (
     _build_parser,
     _env_startup_timeout,
     _resolve_startup_timeout,
+    _resolve_timeout_scale,
 )
 
 
@@ -85,3 +86,49 @@ class TestHeadlessFlag:
 class TestParser:
     def test_parser_is_argparse(self):
         assert isinstance(_build_parser(), argparse.ArgumentParser)
+
+
+class TestTimeoutScale:
+    """One multiplier over every per-op timeout (issue #4).
+
+    The per-op defaults were tuned on a developer workstation. CODESYS in a
+    VM, or driving a Keba runtime, is routinely 2-3x slower, and
+    `project.open` giving up at its 120 s default is the first wall such a
+    user hits. Re-tuning 82 call sites is not the fix; one factor is.
+    """
+
+    def test_default_is_unscaled(self, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.delenv("MCPTOOLKIT_TIMEOUT_SCALE", raising=False)
+        assert _resolve_timeout_scale(None) == 1.0
+
+    def test_env_var_overrides_default(self, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setenv("MCPTOOLKIT_TIMEOUT_SCALE", "2.5")
+        assert _resolve_timeout_scale(None) == 2.5
+
+    def test_flag_overrides_env_var(self, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setenv("MCPTOOLKIT_TIMEOUT_SCALE", "2.5")
+        assert _resolve_timeout_scale(4.0) == 4.0
+
+    def test_invalid_env_var_falls_back_to_default(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setenv("MCPTOOLKIT_TIMEOUT_SCALE", "soon")
+        assert _resolve_timeout_scale(None) == 1.0
+
+    def test_non_positive_env_var_falls_back_to_default(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setenv("MCPTOOLKIT_TIMEOUT_SCALE", "0")
+        assert _resolve_timeout_scale(None) == 1.0
+
+    def test_non_positive_flag_is_rejected(self):
+        with pytest.raises(SystemExit):
+            _build_parser().parse_args(["--timeout-scale", "0"])
+
+    def test_non_numeric_flag_is_rejected(self):
+        with pytest.raises(SystemExit):
+            _build_parser().parse_args(["--timeout-scale", "later"])
+
+    def test_flag_is_parsed_as_a_float(self):
+        args = _build_parser().parse_args(["--timeout-scale", "2.5"])
+        assert args.timeout_scale == 2.5

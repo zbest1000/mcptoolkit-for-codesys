@@ -14,6 +14,7 @@ Env vars:
     MCPTOOLKIT_SP        prefer this SP number (e.g. 22)
     MCPTOOLKIT_HEADLESS  set "1" to launch CODESYS with --noUI
     MCPTOOLKIT_STARTUP_TIMEOUT  seconds to wait for the watcher to come up
+    MCPTOOLKIT_TIMEOUT_SCALE    multiply every per-op timeout (e.g. 2.5)
 """
 from __future__ import annotations
 
@@ -64,6 +65,31 @@ def _positive_float(raw: str) -> float:
     return value
 
 
+def _env_timeout_scale() -> float | None:
+    """The MCPTOOLKIT_TIMEOUT_SCALE env var, if it holds a usable value."""
+    raw = os.environ.get("MCPTOOLKIT_TIMEOUT_SCALE")
+    if not raw:
+        return None
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
+
+
+def _resolve_timeout_scale(explicit: float | None) -> float:
+    """Multiplier for every per-op timeout.
+
+    Precedence matches --startup-timeout: command-line flag > environment
+    variable > 1.0 (the tuned defaults). The per-op defaults assume a local
+    workstation; a VM or a soft PLC can need 2-3x (issue #4).
+    """
+    if explicit is not None:
+        return explicit
+    env = _env_timeout_scale()
+    return env if env is not None else 1.0
+
+
 def _env_startup_timeout() -> float | None:
     """The MCPTOOLKIT_STARTUP_TIMEOUT env var, if it holds a usable value."""
     raw = os.environ.get("MCPTOOLKIT_STARTUP_TIMEOUT")
@@ -105,6 +131,13 @@ def _build_parser() -> argparse.ArgumentParser:
              "(default: 90, or 180 with --headless).",
     )
     p.add_argument(
+        "--timeout-scale",
+        type=_positive_float,
+        default=None,
+        help="Multiply every per-op timeout by this factor, for slow machines "
+             "(default: 1.0). E.g. 2.5 on a VM where project.open times out.",
+    )
+    p.add_argument(
         "--log-level",
         default=os.environ.get("MCPTOOLKIT_LOG", "INFO"),
         choices=["DEBUG", "INFO", "WARNING", "ERROR"],
@@ -144,7 +177,10 @@ async def _serve(args: argparse.Namespace) -> None:
     # spawn would always trip the timeout. Spawn lazily on the first tool call
     # via manager.ensure_started() so initialize + list_tools return instantly.
 
-    ipc = IpcClient(workdir=args.workdir)
+    ipc = IpcClient(
+        workdir=args.workdir,
+        timeout_scale=_resolve_timeout_scale(args.timeout_scale),
+    )
     ctx = ToolContext(ipc=ipc, install=install, manager=manager)
 
     server = Server("mcptoolkit-for-codesys")
