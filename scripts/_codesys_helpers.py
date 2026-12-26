@@ -1353,3 +1353,131 @@ def walk_textual(root):
 
     visit(root, "")
     return out
+
+
+# ---------------------------------------------------------------------------
+# Searching and editing text
+# ---------------------------------------------------------------------------
+
+def search_text(text, pattern, ignore_case=False):
+    """Lines of `text` that match the regular expression `pattern`.
+
+    Returns [{"line", "column", "text"}], one entry per matching line.
+    """
+    try:
+        rx = _re_sym.compile(pattern, _re_sym.I if ignore_case else 0)
+    except Exception as exc:
+        raise RuntimeError("Not a valid regular expression: %s (%s)" % (pattern, exc))
+    hits = []
+    lines = (text or "").replace("\r\n", "\n").split("\n")
+    for idx in range(len(lines)):
+        m = rx.search(lines[idx])
+        if m:
+            hits.append({"line": idx + 1, "column": m.start() + 1,
+                         "text": lines[idx].strip()})
+    return hits
+
+
+def replace_in_text(text, old, new, expected=1, regex=False, ignore_case=False):
+    """Replace `old` by `new` in `text`. Returns (new_text, count).
+
+    The number of matches has to be `expected` (default 1), so a text that
+    occurs more often, or not at all, is an error instead of a guess.
+    `expected` 0 means "every match, at least one". Line endings of the
+    original are kept; `old` and `new` are written with "\\n".
+    """
+    if not old:
+        raise RuntimeError("The text to replace is empty.")
+    text = text or ""
+    crlf = "\r\n" in text
+    body = text.replace("\r\n", "\n")
+    old = old.replace("\r\n", "\n")
+    new = (new or "").replace("\r\n", "\n")
+    if regex:
+        try:
+            rx = _re_sym.compile(old, (_re_sym.I if ignore_case else 0) | _re_sym.M)
+        except Exception as exc:
+            raise RuntimeError("Not a valid regular expression: %s (%s)" % (old, exc))
+    else:
+        rx = _re_sym.compile(_re_sym.escape(old), _re_sym.I if ignore_case else 0)
+    count = len(rx.findall(body))
+    if count == 0:
+        raise RuntimeError("The text to replace was not found.")
+    if expected and count != expected:
+        raise RuntimeError(
+            "The text to replace occurs %d times, expected %d. Give more of the "
+            "surrounding text to make it unique, or pass the count you expect."
+            % (count, expected))
+    if regex:
+        result = rx.sub(new, body)
+    else:
+        result = rx.sub(lambda m: new, body)
+    if crlf:
+        result = result.replace("\n", "\r\n")
+    return result, count
+
+
+def slice_lines(text, start_line=None, end_line=None):
+    """Lines `start_line`..`end_line` (1-based, inclusive) of `text`, and
+    the total number of lines."""
+    lines = (text or "").replace("\r\n", "\n").split("\n")
+    total = len(lines)
+    if not start_line and not end_line:
+        return text or "", total
+    first = max(1, int(start_line or 1))
+    last = min(total, int(end_line or total))
+    if first > last:
+        return "", total
+    return "\n".join(lines[first - 1:last]), total
+
+
+def glob_to_regex(pattern):
+    """A "/"-separated glob as a regular expression: `*` stays inside one
+    path segment, `**` crosses segments, `?` is one character."""
+    out = []
+    i = 0
+    while i < len(pattern):
+        ch = pattern[i]
+        if ch == "*":
+            if pattern[i:i + 2] == "**":
+                i += 2
+                if pattern[i:i + 1] == "/":
+                    i += 1
+                    out.append("(?:.*/)?")
+                else:
+                    out.append(".*")
+                continue
+            out.append("[^/]*")
+        elif ch == "?":
+            out.append("[^/]")
+        else:
+            out.append(_re_sym.escape(ch))
+        i += 1
+    return "^" + "".join(out) + "$"
+
+
+def glob_match(path, pattern):
+    """Whether a tree path matches a glob. A pattern without "/" is matched
+    against the object's name alone. Case is ignored, as in IEC names."""
+    pattern = (pattern or "").strip().replace("\\", "/")
+    if not pattern:
+        return False
+    subject = path if "/" in pattern else path.rsplit("/", 1)[-1]
+    return _re_sym.match(glob_to_regex(pattern), subject, _re_sym.I) is not None
+
+
+def replace_identifier(text, old, new, part="impl", include_qualified=True):
+    """Rename the identifier `old` to `new` wherever `find_identifier` sees
+    it. Returns (new_text, hits). Comments and strings are left alone."""
+    hits = find_identifier(text, old, part)
+    if not include_qualified:
+        hits = [x for x in hits if not x.get("qualified")]
+    if not hits:
+        return text, []
+    crlf = "\r\n" in (text or "")
+    lines = (text or "").replace("\r\n", "\n").split("\n")
+    for hit in sorted(hits, key=lambda x: (x["line"], x["column"]), reverse=True):
+        line = lines[hit["line"] - 1]
+        start = hit["column"] - 1
+        lines[hit["line"] - 1] = line[:start] + new + line[start + len(old):]
+    return ("\r\n" if crlf else "\n").join(lines), hits

@@ -166,12 +166,20 @@ REGISTRY.register(ToolSpec(
 
 REGISTRY.register(ToolSpec(
     name="codesys.pou.get_text",
-    description="Read the declaration and implementation text of a POU/DUT/GVL.",
+    description=(
+        "Read the declaration and implementation text of a POU/DUT/GVL. For a "
+        "long body, `start_line` / `end_line` return only that range of one "
+        "`part` (default: the implementation), with the total line count."
+    ),
     input_schema={
         "type": "object",
         "required": ["target"],
         "properties": {
             "target": {"type": "string"},
+            "start_line": {"type": "integer", "minimum": 1},
+            "end_line": {"type": "integer", "minimum": 1},
+            "part": {"type": "string", "enum": ["declaration", "implementation"],
+                     "description": "Which text the line range applies to."},
             **_proj_arg(),
         },
         "additionalProperties": False,
@@ -198,13 +206,28 @@ REGISTRY.register(ToolSpec(
 
 REGISTRY.register(ToolSpec(
     name="codesys.pou.rename",
-    description="Rename a tree object.",
+    description=(
+        "Rename a tree object. With `update_references: true` every use of the "
+        "old name in the project's code is rewritten too (whole identifiers, "
+        "outside comments and strings), all or nothing; it is refused if the "
+        "new name is already used somewhere. This is a text rename, not the "
+        "compiler's refactoring: run it with `dry_run: true` first to see the "
+        "objects and lines it would touch, and build afterwards."
+    ),
     input_schema={
         "type": "object",
         "required": ["target", "new_name"],
         "properties": {
             "target": {"type": "string"},
             "new_name": {"type": "string"},
+            "update_references": {
+                "type": "boolean", "default": False,
+                "description": "Also rewrite the uses of the old name.",
+            },
+            "dry_run": {
+                "type": "boolean", "default": False,
+                "description": "Report what would change and change nothing.",
+            },
             **_proj_arg(),
         },
         "additionalProperties": False,
@@ -425,4 +448,37 @@ REGISTRY.register(ToolSpec(
         "additionalProperties": False,
     },
     handler=_validated("pou.move", "target", "parent", timeout=30.0),
+))
+
+
+REGISTRY.register(ToolSpec(
+    name="codesys.pou.replace_text",
+    description=(
+        "Replace one piece of text inside a POU/DUT/GVL and leave the rest "
+        "untouched: the way to make a small change to a long body without "
+        "sending the whole text through `pou.set_text`. `old_text` has to "
+        "occur exactly `expected_count` times (default 1) in the chosen "
+        "`part`, otherwise nothing is changed and the count is reported. "
+        "`expected_count: 0` replaces every occurrence. `dry_run: true` "
+        "reports the number of replacements and changes nothing."
+    ),
+    input_schema={
+        "type": "object",
+        "required": ["target", "old_text", "new_text"],
+        "properties": {
+            "target": {"type": "string"},
+            "old_text": {"type": "string", "description": "Exact text, with line breaks as \\n."},
+            "new_text": {"type": "string", "description": "Empty deletes old_text."},
+            "part": {"type": "string", "enum": ["declaration", "implementation"],
+                     "default": "implementation"},
+            "expected_count": {"type": "integer", "minimum": 0, "default": 1},
+            "regex": {"type": "boolean", "default": False,
+                      "description": "Treat old_text as a regular expression."},
+            "ignore_case": {"type": "boolean", "default": False},
+            "dry_run": {"type": "boolean", "default": False},
+            **_proj_arg(),
+        },
+        "additionalProperties": False,
+    },
+    handler=_validated("pou.replace_text", "target", timeout=30.0),
 ))

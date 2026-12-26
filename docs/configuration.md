@@ -16,6 +16,7 @@ These go in the `args` list of your Claude Desktop config (see the
 | `--headless` | Starts CODESYS with no visible window. | When you don't need to see the IDE (e.g. a server with no screen). Otherwise CODESYS opens visibly. |
 | `--startup-timeout <seconds>` | How long to wait for CODESYS to bring the watcher up. | Raise it on a cold start — especially in `--headless` mode, where the IDE rebuilds its device repository before the script engine starts. Default: 90, or 180 with `--headless`. |
 | `--timeout-scale <factor>` | Multiplies every per-tool timeout. | On a slow machine. The defaults assume a local workstation; CODESYS in a VM or driving a soft PLC is routinely 2-3x slower, and `project.open` timing out at 120 s is usually the first sign. Try `2.5`. Default: 1.0. |
+| `--allow-dir <folder>` | Limits the files and folders the tools may open or write to this folder and what is below it. Repeat it for more folders. | When the assistant should only reach your project folder. Without it there is no limit. |
 | `--log-level <level>` | How much detail the server logs: `DEBUG`, `INFO`, `WARNING`, or `ERROR`. | `DEBUG` when troubleshooting; `INFO` is the default. |
 
 ## Environment variables
@@ -42,6 +43,7 @@ debug switch, and credential *references* keep secrets out of the logged `args`.
 | `MCPTOOLKIT_HEADLESS` | Set to `1` for the same effect as `--headless`. |
 | `MCPTOOLKIT_STARTUP_TIMEOUT` | Same as `--startup-timeout`, in seconds. Raise it if the first CODESYS start after a reboot times out. |
 | `MCPTOOLKIT_TIMEOUT_SCALE` | Same as `--timeout-scale`. Multiplies every per-tool timeout, for slow machines. |
+| `MCPTOOLKIT_ALLOWED_DIRS` | Same as `--allow-dir`. Several folders are separated with `;`. |
 | `MCPTOOLKIT_LOG` | Default log level (`DEBUG`/`INFO`/`WARNING`/`ERROR`). |
 | `MCPTOOLKIT_DEV` | Set to `1` to turn on developer-only diagnostics inside CODESYS. **Leave this off** in normal use — it enables running arbitrary code inside the IDE. See [security.md](security.md). |
 

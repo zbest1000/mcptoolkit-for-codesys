@@ -29,7 +29,7 @@ libraries, and log into a live PLC to read, write, and force variables.
 **Status — v0.2.2, verified end-to-end on a real CODESYS V3.5 SP22 Patch 1
 instance.** Everything from creating a project through the full online cycle
 (login → run → read live values → write → stop → logout) works against a running
-soft PLC, driven through the server's **95 tools**. It is covered by a host
+soft PLC, driven through the server's **111 tools**. It is covered by a host
 unit test suite and a live integration suite. You can run the live one yourself
 (see [Install](#install)). SP19 Patch 7 and SP20 Patch 1 have been run through
 the same live suite and pass it, the online cycle included (in simulation
@@ -96,9 +96,9 @@ service packs:
 - **Pydantic-validated wire contracts** on the host side, so a malformed call
   fails cleanly before it ever reaches CODESYS.
 - **Self-registering handler modules** — each tool group is one small Python file
-  that registers itself, which keeps the 95-tool surface easy to extend.
+  that registers itself, which keeps the 111-tool surface easy to extend.
 
-Breadth (95 tools across 10 areas), dependable unattended operation (see
+Breadth (111 tools across 10 areas), dependable unattended operation (see
 [Reliability](#reliability--modal-dialog-defense)), and a documented safety model
 (see [Security model](#security-model)) round it out — each covered in its own
 section below rather than repeated here.
@@ -284,7 +284,7 @@ window. More things you can just ask for:
 - *"Export the project as a git-friendly source tree under `.\src`."* →
   `project.mirror_export`.
 
-The full list of 95 tools is in [Tools](#tools) below.
+The full list of 111 tools is in [Tools](#tools) below.
 
 ## Remote access over SSH
 
@@ -401,12 +401,12 @@ Pair with `codesys.health` / `codesys.diagnose` for fast liveness probes:
 
 ## Tools
 
-95 tools across 10 areas. Each is namespaced `codesys.<area>.<verb>`. Tool
+111 tools across 10 areas. Each is namespaced `codesys.<area>.<verb>`. Tool
 descriptions (returned by `list_tools`) carry the per-argument detail; this is
 the map.
 
 <details>
-<summary><b>Browse all 95 tools by area</b></summary>
+<summary><b>Browse all 111 tools by area</b></summary>
 <br>
 
 ### Meta
@@ -436,6 +436,12 @@ the map.
   line and the line of code. Whole names, case-insensitive, comments and
   strings skipped. A text search, not the compiler's cross reference: an
   unqualified name also matches a same-named variable of another POU.
+- `codesys.project.search` — regular-expression search over the project's
+  code. Matching lines grouped by object, with line and column. `target`
+  limits it to one object and what is below it; `path` is a glob on object
+  paths.
+- `codesys.project.find_objects` — find objects by a glob on their tree path
+  (`FB_*`, `**/Application/*`).
 
 ### POU / DUT / GVL
 - `codesys.pou.create` — Program / Function Block / Function, any IEC language.
@@ -447,13 +453,20 @@ the map.
   Get/Set accessors are auto-created and addressable via
   `<parent>/<name>/Get` and `<parent>/<name>/Set`.
 - `codesys.pou.set_text` / `get_text` — declaration + implementation.
+  `get_text` takes `start_line` / `end_line` to read part of a long body.
+- `codesys.pou.replace_text` — replace one piece of text in a body and leave
+  the rest alone. The text has to occur exactly as often as expected (once by
+  default), otherwise nothing changes. Has a `dry_run`.
 - `codesys.pou.list_variables` — parse a declaration into structured
   variables (section/name/type/init/pragma).
 - `codesys.pou.add_variable` — insert one variable into a VAR section
   (creates the section if absent) without rewriting the whole declaration.
 - `codesys.pou.add_symbol_pragma` — mark a variable for symbol export
   with `{attribute 'symbol' := '<access>'}`.
-- `codesys.pou.delete` / `rename` / `find`
+- `codesys.pou.delete` / `rename` / `find`. `rename` with
+  `update_references: true` also rewrites every use of the old name in code
+  (whole identifiers, not comments or strings), all or nothing. A text
+  rename, not the compiler's refactoring: use `dry_run` first, build after.
 - `codesys.pou.move` — move a POU, DUT, GVL or folder under another parent.
 
 **Path syntax** for `target=...` arguments: a bare name (recursive search
@@ -499,6 +512,8 @@ rest walked as direct children), or `/leading/slash/forces/root/relative`.
   (`st.member`, `arr[1]`) — SP22 can't read a whole struct/array in one go.
 - `codesys.online.forced` — list currently forced/prepared expressions
   (read-only safety check).
+- `codesys.online.single_cycle` — run the stopped application for one cycle
+  (or `cycles` of them) and leave it stopped. Requires **`confirm: true`**.
 - `codesys.online.watch` — sample expressions every `interval_ms` for
   `duration_s` (at most 60 s) and return the series with a per-expression
   summary: first, last, min, max, number of changes. Read-only.
@@ -521,6 +536,14 @@ rest walked as direct children), or `/leading/slash/forces/root/relative`.
 ### Library Manager
 - `codesys.library.list_installed` — enumerate libraries in the system repos.
   Filter with `pattern`, cap with `limit`.
+- `codesys.library.contents` — what a library contains (function blocks,
+  functions, types, interfaces) with documentation; `element` for one
+  element's full text and members. Read from the repository on disk, so it
+  works for compiled libraries and does not start CODESYS.
+- `codesys.library.search` — which installed library provides a block or
+  type: a regular expression over the element names of every library.
+- `codesys.library.declaration` — the declaration of an element of a library
+  that ships as source. Compiled libraries do not expose it.
 - `codesys.library.list_project` — references in the current project.
 - `codesys.library.add` — add a reference. Pass `placeholder=<name>` to
   add as a placeholder pointing at the named library (placeholder
@@ -558,6 +581,21 @@ rest walked as direct children), or `/leading/slash/forces/root/relative`.
   adapter has no channels to bind. Configuring those connections is device-
   specific and not exposed by the SP22 script API — set them in the IDE or via
   a PLCopenXML import of a pre-configured device.
+- `codesys.device.io_channels` — a device's I/O channels: path, direction,
+  type, IEC address and mapped variable.
+- `codesys.device.map_io` — map variables to channels or clear mappings. An
+  existing variable is named with its path (`Application.GVL_IO.xStart`); a
+  plain new name creates a variable at the channel. All entries are checked
+  first and applied all or nothing. Has a `dry_run`.
+- `codesys.device.io_export_csv` / `io_import_csv` — the device editor's
+  I/O mapping CSV, out and back in.
+- `codesys.device.set_enabled` — enable or disable a device or module.
+- `codesys.device.plug` / `unplug` — put a module into a slot of a modular
+  device, or take it out.
+- `codesys.device.install_description` — install device description files
+  (devdesc, ESI, EDS, GSDML, IODD) into the device repository.
+- `codesys.device.uninstall_description` — remove one from the repository.
+  Needs `confirm: true`: it affects every project on the computer.
 - `codesys.device.communication` — the gateway, device address and simulation
   mode `online.login` will use, plus the gateways configured in CODESYS.
 - `codesys.device.set_communication` — set the gateway and device `address`

@@ -526,3 +526,162 @@ async def test_errors_carry_their_code_and_references_are_found(
     scoped = await _ok(ipc, "project.find_references", {"name": "iLimit", "target": "PLC_PRG"})
     assert scoped["count"] == 1
     assert (await _ok(ipc, "project.find_references", {"name": "NoSuchName"}))["count"] == 0
+
+
+async def _refused(ipc: IpcClient, op: str, args: dict, needle: str, timeout: float = 60.0):
+    r = await ipc.call(op, args, timeout_s=timeout)
+    assert r.status == "error", f"{op} should have been refused"
+    assert needle in (r.error or ""), r.error
+
+
+@pytest.mark.asyncio
+async def test_search_replace_and_rename_with_references(
+    ipc: IpcClient, scratch_project: str, templates_dir: str
+):
+    """Search, a targeted replace, a line range, and a rename that takes the
+    uses along and still builds."""
+    await _ok(ipc, "project.create_standard", {
+        "path": scratch_project, "overwrite": True, "templates_dir": templates_dir,
+        "discard_changes": True,
+    }, timeout=120.0)
+    await _ok(ipc, "device.update", {"type": 4096, "id": "0000 0004"}, timeout=180.0)
+    await _ok(ipc, "pou.create", {
+        "name": "FB_Motor", "pou_type": "function_block",
+        "declaration": ("FUNCTION_BLOCK FB_Motor\nVAR_INPUT\n\txStart : BOOL;\nEND_VAR\n"
+                        "VAR\n\tiCount : INT;\nEND_VAR"),
+        "implementation": "IF xStart THEN\n\tiCount := iCount + 1;\nEND_IF",
+    })
+    await _ok(ipc, "pou.set_text", {
+        "target": "PLC_PRG",
+        "declaration": ("PROGRAM PLC_PRG\nVAR\n\tfbMotor : FB_Motor;\n\tiCycle : INT;\n"
+                        "\tsText : STRING := 'FB_Motor here';\nEND_VAR"),
+        "implementation": ("iCycle := iCycle + 1;\nfbMotor(xStart := TRUE);\n"
+                           "// FB_Motor is called above"),
+    })
+
+    found = await _ok(ipc, "project.search", {"pattern": r"iCount\s*:="})
+    assert found["count"] == 1 and found["results"][0]["matches"][0]["line"] == 2
+    scoped = await _ok(ipc, "project.search", {
+        "pattern": "fb_motor", "ignore_case": True, "path": "**/PLC_PRG"})
+    assert scoped["count"] == 3
+    await _refused(ipc, "project.search", {"pattern": "("}, "regular expression")
+    objs = await _ok(ipc, "project.find_objects", {"pattern": "FB_*"})
+    assert [o["name"] for o in objs["objects"]] == ["FB_Motor"]
+
+    part = await _ok(ipc, "pou.get_text", {"target": "PLC_PRG", "start_line": 2, "end_line": 2})
+    assert part["implementation"] == "fbMotor(xStart := TRUE);" and part["total_lines"] == 3
+
+    dry = await _ok(ipc, "pou.replace_text", {
+        "target": "PLC_PRG", "old_text": "iCycle + 1", "new_text": "iCycle + 2", "dry_run": True})
+    assert dry["changed_nothing"] is True
+    assert "iCycle + 1" in (await _ok(ipc, "pou.get_text", {"target": "PLC_PRG"}))["implementation"]
+    await _ok(ipc, "pou.replace_text", {
+        "target": "PLC_PRG", "old_text": "iCycle + 1", "new_text": "iCycle + 2"})
+    await _refused(ipc, "pou.replace_text", {
+        "target": "PLC_PRG", "old_text": "iCycle", "new_text": "x"}, "occurs 2 times")
+    await _refused(ipc, "pou.replace_text", {
+        "target": "PLC_PRG", "old_text": "nothere", "new_text": "x"}, "not found")
+
+    await _refused(ipc, "pou.rename", {
+        "target": "FB_Motor", "new_name": "PLC_PRG", "update_references": True}, "already used")
+    would = await _ok(ipc, "pou.rename", {
+        "target": "FB_Motor", "new_name": "FB_Drive", "update_references": True, "dry_run": True})
+    assert would["references"] == 2 and would["changed_nothing"] is True
+    done = await _ok(ipc, "pou.rename", {
+        "target": "FB_Motor", "new_name": "FB_Drive", "update_references": True})
+    assert done["renamed"] is True
+    prg = await _ok(ipc, "pou.get_text", {"target": "PLC_PRG"})
+    assert "fbMotor : FB_Drive;" in prg["declaration"]
+    assert "'FB_Motor here'" in prg["declaration"]          # a string is left alone
+    assert "// FB_Motor is called above" in prg["implementation"]   # so is a comment
+    assert prg["implementation"].startswith("iCycle := iCycle + 2;")
+    fb = await _ok(ipc, "pou.get_text", {"target": "FB_Drive"})
+    assert fb["declaration"].startswith("FUNCTION_BLOCK FB_Drive")
+    built = await _ok(ipc, "build.build", {}, timeout=180.0)
+    assert built["errors"] == 0
+    await _ok(ipc, "project.close", {"discard_changes": True})
+
+
+@pytest.mark.asyncio
+async def test_io_mapping_and_single_cycle(
+    ipc: IpcClient, scratch_project: str, templates_dir: str, tmp_path
+):
+    """I/O channels of a Modbus TCP server device: list, map, clear, CSV out
+    and in, enable and disable. Then single cycles in simulation."""
+    await _ok(ipc, "project.create_standard", {
+        "path": scratch_project, "overwrite": True, "templates_dir": templates_dir,
+        "discard_changes": True,
+    }, timeout=120.0)
+    await _ok(ipc, "device.update", {"type": 4096, "id": "0000 0004"}, timeout=180.0)
+    await _ok(ipc, "pou.create_gvl", {
+        "name": "GVL_IO", "declaration": "VAR_GLOBAL\n\twReg0 : WORD;\n\txBit : BOOL;\nEND_VAR"})
+    await _ok(ipc, "pou.set_text", {
+        "target": "PLC_PRG",
+        "declaration": "PROGRAM PLC_PRG\nVAR\n\tiCycle : INT;\nEND_VAR",
+        "implementation": "iCycle := iCycle + 1;",
+    })
+    await _ok(ipc, "device.add", {"name": "Ethernet", "type": 110, "id": "0000 0002"}, timeout=120.0)
+    await _ok(ipc, "device.add", {
+        "name": "Modbus", "parent": "Ethernet", "type": 115, "id": "0000 0002"}, timeout=120.0)
+
+    channels = await _ok(ipc, "device.io_channels", {"target": "Modbus", "limit": 5})
+    assert channels["channels_total"] > 10
+    reg0, reg1 = "Holding Registers/Holding Registers[0]", "Holding Registers/Holding Registers[1]"
+    assert any(c["channel"] == reg0 for c in channels["channels"])
+
+    # One bad entry: nothing is mapped, not even the good one before it.
+    await _refused(ipc, "device.map_io", {"target": "Modbus", "mappings": [
+        {"channel": reg0, "variable": "Application.GVL_IO.wReg0"},
+        {"channel": reg1, "variable": "Application.GVL_IO.nope"},
+    ]}, "nothing was changed")
+    assert (await _ok(ipc, "device.io_channels", {
+        "target": "Modbus", "mapped_only": True}))["channels"] == []
+
+    dry = await _ok(ipc, "device.map_io", {"target": "Modbus", "dry_run": True, "mappings": [
+        {"channel": reg0, "variable": "Application.GVL_IO.wReg0"}]})
+    assert dry["changed_nothing"] is True
+    mapped = await _ok(ipc, "device.map_io", {"target": "Modbus", "mappings": [
+        {"channel": reg0, "variable": "Application.GVL_IO.wReg0"},
+        {"channel": "Holding Registers[1]", "variable": "wNewVar"},
+        {"channel": "Holding Registers/Holding Registers[2]/Bit3",
+         "variable": "Application.GVL_IO.xBit"},
+    ]})
+    assert mapped["changed"] == 3
+    assert [m["creates_variable"] for m in mapped["mappings"]] == [False, True, False]
+
+    csv = str(tmp_path / "io.csv")
+    exported = await _ok(ipc, "device.io_export_csv", {"target": "Modbus", "path": csv})
+    assert exported["bytes"] > 100
+    cleared = await _ok(ipc, "device.map_io", {"target": "Modbus", "mappings": [
+        {"channel": reg1, "variable": ""}]})
+    assert cleared["mappings"][0]["previous"] == "wNewVar"
+    back = await _ok(ipc, "device.io_import_csv", {"target": "Modbus", "path": csv})
+    assert back["mapped_before"] == 2 and back["mapped_after"] == 3
+    built = await _ok(ipc, "build.build", {}, timeout=180.0)
+    assert built["errors"] == 0
+
+    off = await _ok(ipc, "device.set_enabled", {"target": "Modbus", "enabled": False})
+    assert off["was_enabled"] is True and off["enabled"] is False
+    await _ok(ipc, "device.set_enabled", {"target": "Modbus", "enabled": True})
+    await _refused(ipc, "device.unplug", {"target": "Modbus"}, "not a slot")
+
+    await _ok(ipc, "device.set_communication", {"simulation": True})
+    await _ok(ipc, "online.login", {}, timeout=180.0)
+    try:
+        async def cycle_count() -> str:
+            return (await _ok(ipc, "online.read", {"expression": "PLC_PRG.iCycle"}))["values"][
+                "PLC_PRG.iCycle"]
+        assert await cycle_count() == "INT#0"
+        one = await _ok(ipc, "online.single_cycle", {})
+        assert one["cycles_run"] == 1 and one["state"] == "stop"
+        assert await cycle_count() == "INT#1"
+        await _ok(ipc, "online.single_cycle", {"cycles": 5})
+        assert await cycle_count() == "INT#6"
+        await _refused(ipc, "device.set_enabled", {"target": "Modbus", "enabled": False},
+                       "logged in")
+        await _ok(ipc, "online.start", {})
+        await _refused(ipc, "online.single_cycle", {}, "is running")
+        await _ok(ipc, "online.stop", {})
+    finally:
+        await ipc.call("online.logout", {}, timeout_s=60.0)
+    await _ok(ipc, "project.close", {"discard_changes": True})

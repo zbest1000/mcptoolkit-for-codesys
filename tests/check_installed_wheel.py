@@ -24,6 +24,13 @@ for needed in ("watcher.py", "_codesys_helpers.py", "_registry.py",
     if not (scripts / needed).is_file():
         problems.append("missing from the wheel: scripts/" + needed)
 
+from mcptoolkit_for_codesys import resources
+for uri in resources.RESOURCES:
+    try:
+        resources.text(uri)
+    except OSError:
+        problems.append("missing from the wheel: resource " + uri)
+
 tools = REGISTRY.specs()
 if len(tools) < 90:
     problems.append("only %d tools registered" % len(tools))

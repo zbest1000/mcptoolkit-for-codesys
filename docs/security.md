@@ -60,6 +60,20 @@ A few more rules keep an action on the controller you meant:
 - **login** does not remove other applications from the controller unless you
   ask for that and confirm it.
 
+## Limiting which folders the tools may use
+
+By default a tool opens or writes any path it is given. Start the server with
+`--allow-dir C:\Projects` (repeat it for more folders) and every tool
+argument that names a file or folder has to be inside one of them: projects,
+exports, archives, library and device description files, CSV files. A call
+outside them is refused with `FileAccessDenied` before CODESYS sees it.
+
+With or without that setting, the tools that create files do not write into
+the Windows folder or the CODESYS installation.
+
+This covers the paths the tools are given. It is not a sandbox for CODESYS
+itself, which still reads its own repositories and settings.
+
 ## Unsaved work
 
 Closing a project throws away what was not saved. `project.close` and

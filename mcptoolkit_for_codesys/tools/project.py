@@ -672,3 +672,53 @@ REGISTRY.register(ToolSpec(
     },
     handler=lambda ctx, args: _call(ctx, "project.find_references", args, 120.0),
 ))
+
+
+REGISTRY.register(ToolSpec(
+    name="codesys.project.search",
+    description=(
+        "Search the project's code with a regular expression. Returns the "
+        "matching lines grouped by object, with line and column. Comments and "
+        "strings are searched too (use `project.find_references` for the "
+        "uses of one identifier). `target` limits the search to one object "
+        "and what is below it; `path` is a glob on object paths, e.g. "
+        "`**/FB_*` or `*/Application/**`."
+    ),
+    input_schema={
+        "type": "object",
+        "required": ["pattern"],
+        "properties": {
+            "pattern": {"type": "string", "description": "Regular expression, matched per line."},
+            "ignore_case": {"type": "boolean", "default": False},
+            "target": {"type": "string", "description": "Object name or path to search below."},
+            "path": {"type": "string", "description": "Glob on object paths."},
+            "limit": {"type": "integer", "default": 200, "minimum": 1, "maximum": 2000},
+            **_proj_arg(),
+        },
+        "additionalProperties": False,
+    },
+    handler=lambda ctx, args: _call(ctx, "project.search", args, 60.0),
+))
+
+
+REGISTRY.register(ToolSpec(
+    name="codesys.project.find_objects",
+    description=(
+        "Find objects of the project tree by a glob on their path: `*` stays "
+        "inside one level, `**` crosses levels, `?` is one character. A "
+        "pattern without `/` matches the object's name anywhere in the tree "
+        "(`FB_*`). Returns each object's full path, for use as `target` in "
+        "the other tools."
+    ),
+    input_schema={
+        "type": "object",
+        "required": ["pattern"],
+        "properties": {
+            "pattern": {"type": "string"},
+            "limit": {"type": "integer", "default": 200, "minimum": 1, "maximum": 2000},
+            **_proj_arg(),
+        },
+        "additionalProperties": False,
+    },
+    handler=lambda ctx, args: _call(ctx, "project.find_objects", args, 30.0),
+))

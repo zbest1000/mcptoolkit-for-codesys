@@ -609,3 +609,75 @@ def op_watch(args):
         "summary": dict((e, h.series_summary(columns[e])) for e in exprs),
         "samples": samples,
     }
+
+
+# The IDE's "Single Cycle" command (Debug menu). The script API has no call
+# for it, so the command itself is run. It acts on the active application.
+_SINGLE_CYCLE_NAMES = ("Single Cycle", "Einzelzyklus")
+
+
+def _single_cycle_command():
+    for cmd in h.system_obj().commands:
+        try:
+            if str(cmd.name) in _SINGLE_CYCLE_NAMES:
+                return cmd
+        except Exception:
+            continue
+    return None
+
+
+@_registry.handler("online.single_cycle")
+def op_single_cycle(args):
+    """Run the application for one cycle, then stop again."""
+    app, oapp = _online_app(args)
+    if not oapp.is_logged_in:
+        raise RuntimeError("online.single_cycle: not logged in. Log in first.")
+    state = str(getattr(oapp, "application_state", "")).lower()
+    if state.endswith("run"):
+        raise RuntimeError(
+            "online.single_cycle: the application is running. Stop it first; "
+            "a single cycle is run from the stopped state.")
+    proj = h.resolve_project(args)
+    active = getattr(proj, "active_application", None)
+    if active is None or str(active.guid) != str(app.guid):
+        raise RuntimeError(
+            "online.single_cycle: the IDE runs a single cycle on the active "
+            "application, and that is not %s. Nothing was done."
+            % _target(app)["application"])
+    cmd = _single_cycle_command()
+    if cmd is None:
+        raise RuntimeError("online.single_cycle: this CODESYS has no 'Single Cycle' command.")
+    cycles = max(1, min(int(args.get("cycles") or 1), 100))
+    done = 0
+    for _ in range(cycles):
+        cmd.execute()
+        # The command returns before the cycle has run. Wait for the
+        # application to be stopped again, or the next cycle is swallowed.
+        if not _wait_stopped(oapp, 10.0):
+            raise RuntimeError(
+                "online.single_cycle: after %d of %d cycles the application did "
+                "not return to stop (state: %s). It may be at a breakpoint or "
+                "in an endless loop." % (done, cycles,
+                                         str(getattr(oapp, "application_state", ""))))
+        done += 1
+    return {"cycles_run": done, "state": str(getattr(oapp, "application_state", "")),
+            "target": _target(app)}
+
+
+def _wait_stopped(oapp, timeout_s):
+    import time
+    system = h.system_obj()
+    end = time.time() + timeout_s
+    first = True
+    while time.time() < end:
+        # system.delay keeps the IDE's message loop running, which the state
+        # change needs; a plain sleep would block it.
+        try:
+            system.delay(50 if first else 100)
+        except Exception:
+            time.sleep(0.1)
+        first = False
+        state = str(getattr(oapp, "application_state", "")).lower()
+        if state.endswith("stop"):
+            return True
+    return False

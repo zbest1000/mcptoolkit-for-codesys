@@ -59,6 +59,10 @@ _READ_ONLY = {
     "codesys.symbol.list", "codesys.symbol.exported",
     "codesys.task.list",
     "codesys.system.list_installations",
+    "codesys.project.search", "codesys.project.find_objects",
+    "codesys.device.io_channels",
+    "codesys.library.contents", "codesys.library.search",
+    "codesys.library.declaration",
 }
 
 # Irreversible or physically-actuating tools. Mirrors online.py's confirm-gated
@@ -80,6 +84,11 @@ _DESTRUCTIVE = {
     "codesys.library.remove", "codesys.library.install_missing",
     # Restarts the IDE.
     "codesys.build.force_recompile",
+    # Runs the machine for a cycle.
+    "codesys.online.single_cycle",
+    # Remove devices, mappings or repository content.
+    "codesys.device.unplug", "codesys.device.uninstall_description",
+    "codesys.device.io_import_csv",
 }
 
 # Tools that reach an EXTERNAL entity: the live PLC (all online.*) or remote
@@ -92,6 +101,7 @@ _OPEN_WORLD = {
     "codesys.online.reset", "codesys.online.state", "codesys.online.snapshot",
     "codesys.online.create_boot", "codesys.online.source_download",
     "codesys.online.set_credentials", "codesys.online.watch",
+    "codesys.online.single_cycle",
     "codesys.device.scan_network",
     "codesys.library.install_missing", "codesys.library.resolve_missing",
 }

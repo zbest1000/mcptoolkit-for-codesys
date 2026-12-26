@@ -39,6 +39,8 @@ from .watcher_manager import (
     pick_install,
 )
 from .tools import REGISTRY, ToolContext, error_envelope
+from .file_access import FileAccess, parse_allowed
+from . import resources as _resources
 
 
 log = logging.getLogger("mcptoolkit_for_codesys")
@@ -125,6 +127,12 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--workdir", type=Path, default=_default_workdir())
     p.add_argument("--sp", type=int, default=None, help="Prefer this CODESYS SP (e.g. 22).")
     p.add_argument("--headless", action="store_true", help="Launch CODESYS with --noUI.")
+    p.add_argument(
+        "--allow-dir", action="append", default=None, metavar="FOLDER",
+        help="Limit the files the tools may open or write to this folder and "
+             "what is below it. Repeat for more folders. Default: no limit. "
+             "Also MCPTOOLKIT_ALLOWED_DIRS (separated like PATH).",
+    )
     p.add_argument(
         "--startup-timeout",
         type=_positive_float,
@@ -268,12 +276,33 @@ async def _serve(args: argparse.Namespace) -> None:
     async def list_tools() -> list[Tool]:
         return [spec.to_mcp_tool() for spec in REGISTRY.specs()]
 
+    @server.list_resources()
+    async def list_resources() -> list[Any]:
+        return _resources.listing()
+
+    @server.read_resource()
+    async def read_resource(uri: Any) -> Any:
+        return _resources.read(str(uri))
+
+    access = FileAccess(
+        parse_allowed(getattr(args, "allow_dir", None),
+                      os.environ.get("MCPTOOLKIT_ALLOWED_DIRS")),
+        protected=[install.install_dir] if install is not None else None,
+    )
+    if access.restricted:
+        log.info("file access limited to: %s", ", ".join(str(p) for p in access.allowed))
+
     @server.call_tool()
     async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
         spec = REGISTRY.get(name)
         if spec is None:
             return [TextContent(type="text", text=error_envelope(
                 "UnknownTool", f"Unknown tool: {name}",
+            ))]
+        denied = access.check(spec.name, arguments)
+        if denied:
+            return [TextContent(type="text", text=error_envelope(
+                "FileAccessDenied", denied,
             ))]
         if install_error is not None and spec.needs_install:
             # Answer every call with the configuration problem rather than

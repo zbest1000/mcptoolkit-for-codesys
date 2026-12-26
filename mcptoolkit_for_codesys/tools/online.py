@@ -574,3 +574,39 @@ REGISTRY.register(ToolSpec(
     input_schema={"type": "object", "properties": _common(), "additionalProperties": False},
     handler=lambda ctx, args: _call(ctx, "online.source_download", args, 600.0),
 ))
+
+
+async def _single_cycle(ctx: ToolContext, args: dict[str, Any]) -> str:
+    args = dict(args or {})
+    if not bool(args.pop("confirm", False)):
+        return error_envelope(
+            "ConfirmationRequired",
+            "This will RUN the PLC application for one cycle: inputs are read "
+            "and outputs are written, so controlled equipment may move. "
+            "Re-call with confirm: true to proceed.",
+            requires="confirm: true",
+        )
+    return format_result(await ctx.ipc.call("online.single_cycle", args, timeout_s=60.0))
+
+
+REGISTRY.register(ToolSpec(
+    name="codesys.online.single_cycle",
+    description=(
+        "Run the logged-in, stopped application for exactly one cycle (or "
+        "`cycles` of them, one after the other), then leave it stopped. For "
+        "stepping through logic and reading the values in between. "
+        "Physical-impact: each cycle reads inputs and writes outputs, so it "
+        "requires `confirm: true`. It works on the IDE's active application."
+    ),
+    input_schema={
+        "type": "object",
+        "properties": {
+            "cycles": {"type": "integer", "default": 1, "minimum": 1, "maximum": 100},
+            "confirm": {"type": "boolean",
+                        "description": "Must be true — acknowledges the PLC will run a cycle."},
+            **_common(),
+        },
+        "additionalProperties": False,
+    },
+    handler=_single_cycle,
+))

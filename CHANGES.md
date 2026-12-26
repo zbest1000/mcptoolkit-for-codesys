@@ -2,6 +2,59 @@
 
 ## [Unreleased]
 
+### I/O mapping, code search and edit, library browsing
+
+New tools, tested on a sandbox system with CODESYS V3.5 SP22 in simulation.
+Please check them on your own setup before relying on them.
+
+I/O and devices:
+
+- `device.io_channels` lists a device's I/O channels with address and mapped
+  variable. `device.map_io` maps variables to channels or clears mappings. It
+  checks every entry first, including that a qualified variable is declared,
+  and changes nothing if one is rejected.
+- `device.io_export_csv` and `device.io_import_csv` use the device editor's
+  CSV format.
+- `device.set_enabled`, `device.plug`, `device.unplug`.
+- `device.install_description` and `device.uninstall_description` for the
+  device repository. Uninstall needs `confirm: true`.
+
+Code:
+
+- `project.search` is a regular-expression search over all code.
+  `project.find_objects` finds objects by a glob on their path.
+- `pou.replace_text` changes one piece of a body without resending the whole
+  text. It refuses when the text occurs more or less often than expected.
+- `pou.get_text` reads a line range.
+- `pou.rename` can update the uses of the old name with
+  `update_references: true`. It is a text rename, not the compiler's
+  refactoring. It has a `dry_run`.
+
+Libraries:
+
+- `library.contents` shows what a library contains, with its documentation.
+  `library.search` finds the library that provides a block or type. Both read
+  the library repository on disk, work for compiled libraries and do not
+  start CODESYS.
+- `library.declaration` returns declarations for libraries that ship as
+  source.
+
+Online:
+
+- `online.single_cycle` runs a stopped application for one cycle. It needs
+  `confirm: true`.
+
+Server:
+
+- `--allow-dir` (or `MCPTOOLKIT_ALLOWED_DIRS`) limits the folders the tools
+  may open and write. Off by default.
+- Two MCP resources: a CODESYS Structured Text reference and a guide to
+  working safely with a controller.
+
+Not possible through the CODESYS script interface, so not here: the device
+log, fieldbus scan, step debugging with breakpoints, the IDE's current
+selection, and the declarations of compiled libraries.
+
 ### Safety review
 
 A review of the whole code base found places where a call could act on the
