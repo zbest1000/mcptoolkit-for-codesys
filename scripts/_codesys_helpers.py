@@ -145,8 +145,18 @@ def json_payload(obj):
         return bytes(text, "utf-8")
     except UnicodeEncodeError:
         # Lone surrogates (a non-BMP character that JSON split into a pair).
-        # Drop them instead of losing the whole response.
-        return bytes(text.encode("utf-8", "replace"), "utf-8")
+        # Replace them instead of losing the whole response.
+        #
+        # `text.encode` returns real `bytes` on CPython but a chars-as-bytes
+        # `str` on IronPython 2.7, so the two runtimes need different
+        # recoveries. Re-wrapping the CPython result in `bytes(..., "utf-8")`
+        # raises TypeError ("encoding without a string argument"); re-encoding
+        # the IronPython result as UTF-8 would double-encode it. Latin-1 maps
+        # those chars back to the bytes they already are.
+        cleaned = text.encode("utf-8", "replace")
+        if isinstance(cleaned, _BINARY_TYPE) and not isinstance(cleaned, _TEXT_TYPE):
+            return cleaned
+        return bytes(cleaned, "latin-1")
 
 
 def atomic_write(path, payload):
@@ -172,6 +182,10 @@ def read_json(path):
     MUST decode as UTF-8: the host writes command files as UTF-8, and
     `open(path, "r")` on IronPython decodes with the ANSI code page, which
     silently corrupts accented characters in the arguments.
+
+    A file that is not valid UTF-8 is treated like any other unreadable
+    file (None), not raised: the poll loop must survive a half-written or
+    foreign-encoded command file rather than die on it.
     """
     try:
         f = codecs.open(path, "r", "utf-8")
@@ -179,7 +193,7 @@ def read_json(path):
             raw = f.read()
         finally:
             f.close()
-    except (IOError, OSError):
+    except (IOError, OSError, UnicodeDecodeError, ValueError):
         return None
     if not raw:
         return None

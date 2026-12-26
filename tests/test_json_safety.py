@@ -118,6 +118,24 @@ class TestJsonPayload:
         payload = h.json_payload({"a": "plain"})
         assert payload == b'{"a": "plain"}'
 
+    def test_lone_surrogate_does_not_raise(self):
+        """The recovery path must return bytes, not a second exception.
+
+        A lone surrogate makes `bytes(text, "utf-8")` raise, so the fallback
+        runs. The fallback used to re-wrap an already-encoded value, which
+        raises TypeError on CPython and double-encodes on IronPython — turning
+        a degraded response into no response at all, which is the exact
+        failure this module exists to prevent.
+        """
+        payload = h.json_payload({"a": "a" + chr(0xD800) + "b"})
+        assert isinstance(payload, bytes)
+        # Still parseable, with the bad character replaced rather than fatal.
+        assert json.loads(payload.decode("utf-8"))["a"].startswith("a")
+
+    def test_lone_surrogate_keeps_the_rest_of_the_payload(self):
+        payload = h.json_payload({"bad": chr(0xD800), "good": "café"})
+        assert json.loads(payload.decode("utf-8"))["good"] == "café"
+
 
 class TestAtomicWrite:
     def test_writes_utf8_bytes_verbatim(self, tmp_path: Path):
@@ -163,6 +181,18 @@ class TestReadJson:
     def test_empty_file_returns_none(self, tmp_path: Path):
         target = tmp_path / "cmd.json"
         target.write_text("", encoding="utf-8")
+        assert h.read_json(str(target)) is None
+
+    def test_undecodable_file_returns_none(self, tmp_path: Path):
+        """A non-UTF-8 command file must not kill the poll loop.
+
+        `codecs.open(..., "utf-8")` raises UnicodeDecodeError lazily, on
+        `.read()`. Letting that escape would take the watcher down over a
+        half-written or foreign-encoded file, so it degrades to None like
+        every other unreadable file.
+        """
+        target = tmp_path / "cmd.json"
+        target.write_bytes(b'{"a": "\xff\xfe not utf-8"}')
         assert h.read_json(str(target)) is None
 
 
