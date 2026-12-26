@@ -158,18 +158,47 @@ def _resolve_install(args: argparse.Namespace):
     )
 
 
+INSTALL_ERROR_ADVICE = (
+    "The server is running, but it could not resolve a CODESYS install, so no "
+    "tool can reach the IDE. Fix the configuration and restart the server. "
+    "Set CODESYS_EXE to <install>/Common/CODESYS.exe and CODESYS_PROFILE to "
+    "the full path of the .profile.xml you want (both are required together), "
+    "or install CODESYS via APInstaller so it can be discovered. If the "
+    "profile lives under AdditionalFolders, point CODESYS_PROFILE at it there "
+    "-- the additional folder is derived from that path."
+)
+
+
 async def _serve(args: argparse.Namespace) -> None:
-    install = _resolve_install(args)
-    log.info("using CODESYS: %s @ %s", install.key, install.install_dir)
-    log.info("profile: %s", install.profile_name())
+    # A configuration failure must NOT exit the process. The MCP client reads
+    # an immediate exit as "server has no tools" and shows an empty tool list
+    # with nothing to explain it (issue #1) -- the user sees a silent failure
+    # and has no way to learn that CODESYS_EXE is what is missing. Serve the
+    # tool list regardless and put the reason in the first tool result, where
+    # the user will actually read it.
+    install = None
+    install_error: Exception | None = None
+    try:
+        install = _resolve_install(args)
+    except Exception as exc:  # noqa: BLE001 -- reported through the tool result
+        install_error = exc
+        log.error("no usable CODESYS install: %s", exc)
+        log.error("%s", INSTALL_ERROR_ADVICE)
+    else:
+        log.info("using CODESYS: %s @ %s", install.key, install.install_dir)
+        log.info("profile: %s", install.profile_name())
 
     headless = args.headless or os.environ.get("MCPTOOLKIT_HEADLESS") == "1"
-    manager = WatcherManager(
-        workdir=args.workdir,
-        watcher_script=find_watcher_script(),
-        install=install,
-        startup_timeout_s=_resolve_startup_timeout(args.startup_timeout, headless),
-        show_ide=not headless,
+    manager = (
+        WatcherManager(
+            workdir=args.workdir,
+            watcher_script=find_watcher_script(),
+            install=install,
+            startup_timeout_s=_resolve_startup_timeout(args.startup_timeout, headless),
+            show_ide=not headless,
+        )
+        if install is not None
+        else None
     )
     # Do NOT await manager.start() here. CODESYS startup takes 30-180s (a cold
     # headless start is the slowest), and the MCP client's `initialize` request
@@ -181,7 +210,11 @@ async def _serve(args: argparse.Namespace) -> None:
         workdir=args.workdir,
         timeout_scale=_resolve_timeout_scale(args.timeout_scale),
     )
-    ctx = ToolContext(ipc=ipc, install=install, manager=manager)
+    ctx = (
+        ToolContext(ipc=ipc, install=install, manager=manager)
+        if install is not None
+        else None
+    )
 
     server = Server("mcptoolkit-for-codesys")
 
@@ -194,6 +227,14 @@ async def _serve(args: argparse.Namespace) -> None:
         spec = REGISTRY.get(name)
         if spec is None:
             return [TextContent(type="text", text=f"Unknown tool: {name}")]
+        if install_error is not None:
+            # Answer every call with the configuration problem rather than
+            # failing opaquely. This is the only place the user reliably sees
+            # it: stderr from an MCP server is usually invisible in the client.
+            return [TextContent(type="text", text=error_envelope(
+                type(install_error).__name__, str(install_error),
+                advice=INSTALL_ERROR_ADVICE,
+            ))]
         try:
             await manager.ensure_started()
             payload = await spec.handler(ctx, arguments or {})
@@ -224,14 +265,16 @@ async def _serve(args: argparse.Namespace) -> None:
 
     # Background guard: auto-confirm the watcher's own modal dialogs (storage
     # upgrade, save prompts) so a scripted op never wedges waiting for a click.
-    manager.start_dialog_guard()
+    if manager is not None:
+        manager.start_dialog_guard()
 
     try:
         async with stdio_server() as (read, write):
             await server.run(read, write, server.create_initialization_options())
     finally:
-        await manager.stop_dialog_guard()
-        await manager.stop()
+        if manager is not None:
+            await manager.stop_dialog_guard()
+            await manager.stop()
 
 
 def main() -> None:
