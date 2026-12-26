@@ -37,11 +37,22 @@ class IpcClient:
             inbox.lock  optional advisory marker for the watcher (unused for now)
     """
 
-    def __init__(self, workdir: Path, poll_interval_s: float = 0.05):
+    def __init__(
+        self,
+        workdir: Path,
+        poll_interval_s: float = 0.05,
+        timeout_scale: float = 1.0,
+    ):
         self.workdir = Path(workdir).resolve()
         self.commands_dir = self.workdir / "commands"
         self.results_dir = self.workdir / "results"
         self.poll_interval_s = poll_interval_s
+        # Multiplies EVERY per-op timeout. Each op carries a default tuned on
+        # a developer workstation; CODESYS inside a VM, or driving a Keba
+        # runtime, is routinely 2-3x slower, and `project.open` timing out at
+        # its 120 s default is the first thing such a user hits (issue #4).
+        # One knob beats re-tuning 82 call sites.
+        self.timeout_scale = timeout_scale if timeout_scale > 0 else 1.0
         self.commands_dir.mkdir(parents=True, exist_ok=True)
         self.results_dir.mkdir(parents=True, exist_ok=True)
 
@@ -54,6 +65,7 @@ class IpcClient:
         args: dict | None = None,
         timeout_s: float = 120.0,
     ) -> Result:
+        timeout_s = timeout_s * self.timeout_scale
         cmd = Command(
             id=self.new_id(),
             op=op,
@@ -84,6 +96,9 @@ class IpcClient:
                     pass
             if time.monotonic() >= deadline:
                 raise IpcTimeout(
-                    f"No result for op after {timeout_s:.1f}s (id={cmd_id})"
+                    f"No result for op after {timeout_s:.1f}s (id={cmd_id}). "
+                    f"A slow machine (a VM, or a soft PLC) may just need "
+                    f"longer: scale every timeout with --timeout-scale "
+                    f"<factor> or MCPTOOLKIT_TIMEOUT_SCALE."
                 )
             await asyncio.sleep(self.poll_interval_s)

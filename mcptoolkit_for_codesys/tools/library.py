@@ -29,7 +29,7 @@ REGISTRY.register(ToolSpec(
         "Enumerate libraries installed in the system-wide CODESYS library "
         "repositories. These are libraries the IDE knows about and can "
         "add to projects. Filter with `pattern` (case-insensitive substring "
-        "match against display_name / name / namespace). Caps at 200 by "
+        "match against the display name / namespace). Caps at 200 by "
         "default — set `limit` higher for a full dump."
     ),
     input_schema={
@@ -56,8 +56,10 @@ REGISTRY.register(ToolSpec(
     name="codesys.library.list_project",
     description=(
         "List library references in the current project. Returns each "
-        "reference's name, namespace, version, placeholder status, and "
-        "resolution. The result also includes the Library Manager "
+        "reference's name, namespace, placeholder status, and the "
+        "installed library it resolves to (`resolution`, empty with "
+        "`resolved: false` when it resolves to nothing). The result also "
+        "includes the Library Manager "
         "object's GUID for follow-up calls."
     ),
     input_schema={
@@ -77,11 +79,11 @@ REGISTRY.register(ToolSpec(
 REGISTRY.register(ToolSpec(
     name="codesys.library.add",
     description=(
-        "Add a library reference to the project. By default the library "
-        "must already exist in the system repositories — pass "
-        "`allow_unresolved=true` to add it as a placeholder anyway "
-        "(useful when you know the library will be installed later, "
-        "but riskier because the project compile will fail until then)."
+        "Add a library reference to the project. `name` may be a short "
+        "name ('Util'), which is looked up among the installed libraries "
+        "and added as its newest version, or a full reference name "
+        "('Util, * (System)'). Pass `version` to pin one installed "
+        "version of a short name."
     ),
     input_schema={
         "type": "object",
@@ -90,9 +92,9 @@ REGISTRY.register(ToolSpec(
             "name": {
                 "type": "string",
                 "description": (
-                    "Library namespace/name as it appears in the IDE's "
-                    "Library Manager (e.g. 'Standard', 'Util', "
-                    "'CAA Memory Block Manager')."
+                    "Library title or namespace (e.g. 'Standard', 'Util', "
+                    "'CAA Memory Block Manager'), or a full reference "
+                    "name ('Util, * (System)')."
                 ),
             },
             "version": {
@@ -105,9 +107,8 @@ REGISTRY.register(ToolSpec(
                 "type": "boolean",
                 "default": False,
                 "description": (
-                    "Add the reference even if the library isn't currently "
-                    "installed. Compile will fail until the library is "
-                    "installed and the placeholder is resolved."
+                    "Accepted for compatibility. It has no effect: CODESYS "
+                    "decides whether the name can be added."
                 ),
             },
             "project_path": {

@@ -177,3 +177,56 @@ async def test_concurrent_calls_dont_cross_responses(tmp_path: Path):
         )
         assert r_a.data["args"]["tag"] == "A"
         assert r_b.data["args"]["tag"] == "B"
+
+
+class TestTimeoutScaling:
+    """`timeout_scale` multiplies the deadline the watcher is handed, and the
+    one the host waits on (issue #4).
+
+    The watcher never gives up on an op. It records the deadline it was handed
+    in its heartbeat, and the host judges a watcher hung once an op has run
+    past that deadline plus a grace period, then kills CODESYS on the next
+    call. Scaling only the host's wait would leave the unscaled deadline in
+    the heartbeat, so the next call to arrive would kill the IDE under a slow
+    op the host was still waiting for.
+    """
+
+    def test_scale_reaches_the_watcher_deadline(self, tmp_path: Path):
+        seen = {}
+
+        def handler(cmd):
+            seen.update(cmd)
+            return {"id": cmd["id"], "status": "ok", "data": {}}
+
+        with FakeWatcher(tmp_path, handler):
+            client = IpcClient(workdir=tmp_path, timeout_scale=3.0)
+            asyncio.run(client.call("project.open", {}, timeout_s=10.0))
+
+        assert seen["deadline_s"] == 30.0
+
+    def test_unscaled_by_default(self, tmp_path: Path):
+        seen = {}
+
+        def handler(cmd):
+            seen.update(cmd)
+            return {"id": cmd["id"], "status": "ok", "data": {}}
+
+        with FakeWatcher(tmp_path, handler):
+            client = IpcClient(workdir=tmp_path)
+            asyncio.run(client.call("project.open", {}, timeout_s=10.0))
+
+        assert seen["deadline_s"] == 10.0
+
+    def test_non_positive_scale_is_ignored(self, tmp_path: Path):
+        """A bad value must not collapse every timeout to zero."""
+        client = IpcClient(workdir=tmp_path, timeout_scale=0.0)
+        assert client.timeout_scale == 1.0
+
+    def test_scaled_wait_outlives_the_unscaled_deadline(self, tmp_path: Path):
+        """The host-side wait is scaled too, not just the watcher's copy."""
+        client = IpcClient(workdir=tmp_path, timeout_scale=4.0)
+        started = time.monotonic()
+        with pytest.raises(IpcTimeout):
+            asyncio.run(client.call("project.open", {}, timeout_s=0.1))
+        # 0.1 s unscaled would have returned almost immediately.
+        assert time.monotonic() - started >= 0.4

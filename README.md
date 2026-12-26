@@ -29,9 +29,9 @@ instance.** Everything from creating a project through the full online cycle
 (login → run → read live values → write → stop → logout) works against a running
 soft PLC, driven through the server's **82 tools**. It is covered by **199 host
 unit tests plus 6 live integration tests** — you can run the live ones yourself
-with `MCPTOOLKIT_LIVE=1 pytest tests/integration`. It should also work on SP19 and
-up wherever the scripting API matches, though only SP22 has been exercised. The
-full history is in [`CHANGES.md`](CHANGES.md).
+with `MCPTOOLKIT_LIVE=1 pytest tests/integration`. SP19 Patch 7 and SP20 Patch 1
+have been run through the same live suite and pass it; the online cycle has
+only been exercised on SP22. The full history is in [`CHANGES.md`](CHANGES.md).
 
 ## Contents
 
@@ -155,8 +155,9 @@ trip every time. The first tool call is slow; the rest are fast.
 
 Requires:
 
-- Windows + CODESYS V3.5 SP22 installed via APInstaller (any SP19+ should also
-  work; only SP22 is the stated test target).
+- Windows + CODESYS V3.5 SP22 installed via APInstaller (SP19 Patch 7 and SP20
+  Patch 1 have also been run through the live suite; SP22 is the reference
+  target).
 - Python 3.11+ on the host.
 
 ```
@@ -212,8 +213,10 @@ Add to `%APPDATA%\Claude\claude_desktop_config.json`:
 | Argument | Default | Purpose |
 |---|---|---|
 | `--workdir <dir>` | `%TEMP%\mcptoolkit-for-codesys` | The IPC mailbox folder (`commands/` + `results/`). |
-| `--sp <n>` | highest installed | Pin a CODESYS service pack, e.g. `--sp 22`. |
+| `--sp <n>` | newest that has the Scripting package | Pin a CODESYS service pack, e.g. `--sp 22`. |
 | `--headless` | off (IDE visible) | Launch CODESYS with `--noUI`. |
+| `--startup-timeout <s>` | `90` (`180` with `--headless`) | How long to wait for CODESYS to bring the watcher up. A cold headless start was measured at ~110 s. |
+| `--timeout-scale <f>` | `1.0` | Multiply every per-tool timeout, for slow machines (e.g. `2.5` in a VM). |
 | `--log-level <lvl>` | `INFO` | `DEBUG` / `INFO` / `WARNING` / `ERROR`. |
 
 **Args vs. environment variables — which wins.** Every flag above also has an
@@ -321,6 +324,8 @@ overrides its env-var equivalent (see the precedence note above).
 | `CODESYS_PROFILE` | Required when `CODESYS_EXE` is set; path to a `.profile.xml`. |
 | `MCPTOOLKIT_SP` | Prefer this CODESYS SP (e.g. `22`). |
 | `MCPTOOLKIT_HEADLESS` | `1` to launch with `--noUI`. |
+| `MCPTOOLKIT_STARTUP_TIMEOUT` | Seconds to wait for the watcher to come up. Raise it if the first CODESYS start after a reboot times out. |
+| `MCPTOOLKIT_TIMEOUT_SCALE` | Multiply every per-tool timeout, for slow machines (e.g. `2.5` in a VM). Default: `1.0`. |
 | `MCPTOOLKIT_LOG` | `DEBUG` / `INFO` / `WARNING` / `ERROR`. |
 | `MCPTOOLKIT_DEV` | Set to `1` to register the `_introspect` and `_eval` diagnostic ops in the watcher. These are NOT exposed as MCP tools — they're callable via direct file IPC into `<workdir>/commands/` — but `_eval` evaluates arbitrary IronPython in the watcher's namespace, so it's off by default. Useful for development/debugging API drift. Alternative: drop a sentinel file at `<workdir>/dev.flag` (same effect, no env-var needed). |
 
@@ -700,6 +705,33 @@ install (`C:\Program Files\CODESYS 3.5.22.10`), not mocked.
   rather than the literal path. It works — both the server and CODESYS see the
   same redirected folder — but the `commands/`/`results/` files won't be where you
   typed. Launching outside the Store app (for example over SSH) avoids the redirect.
+- **An install without the CODESYS Scripting package cannot be driven.** The
+  Script Engine ships as a separate package. Without it CODESYS cannot run
+  `--runscript`, so the watcher never comes up: with `--headless` CODESYS
+  exits with code 0, and with the IDE visible it stays open and the call fails
+  at the startup timeout. Seen on a fresh CODESYS 3.5.22.60 install. The
+  server detects this and names it in the error instead of blaming the watcher
+  path. Fix it by installing **CODESYS Scripting** into that installation with
+  the CODESYS Installer, or point `--sp` / `CODESYS_PROFILE` at one that has
+  it.
+- **With two patches of the same service pack, the newest one that has the
+  Scripting package wins.** `--sp 22` picks SP22 Patch 1 over a Patch 6 that
+  lacks the package. To drive one particular patch regardless, pass
+  `CODESYS_EXE`/`CODESYS_PROFILE`.
+- **A soft PLC with user management shows a modal login dialog.** The first
+  login of an IDE session pops a *Login* dialog asking for device credentials.
+  Nothing answers it, so `codesys.online.login` times out and the host respawns
+  CODESYS — which looks like a crash. Log in once by hand in the IDE for that
+  session, or store the device credentials in the project.
+- **Project paths with non-ASCII characters cannot be opened.** The watcher runs
+  on IronPython 2.7 inside CODESYS and cannot open a path containing non-ASCII
+  characters. Text *inside* a project (comments, declarations) round-trips
+  correctly — that was a separate bug, since fixed. Keep project paths ASCII.
+- **Tool names are advertised with underscores, not dots.** The Anthropic
+  Messages API only accepts `^[a-zA-Z0-9_-]{1,64}$`, so `codesys.project.open`
+  goes on the wire as `codesys_project_open`. This document spells the dotted
+  form throughout because that is the internal name; the server accepts either
+  when a call comes in, so both work.
 - **`_eval` / `_introspect` are off by default.** These development-only watcher
   ops run arbitrary IronPython inside the IDE process, so they are never exposed as
   MCP tools and register only when `MCPTOOLKIT_DEV=1` or a `<workdir>/dev.flag`

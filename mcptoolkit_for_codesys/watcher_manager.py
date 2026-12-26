@@ -11,7 +11,8 @@ Discovery order for the CODESYS install + profile:
   2. APInstaller.CLI.exe --getInstallations (canonical, JSON).
   3. Fallback: well-known paths under Program Files / D:\\Program Files.
 
-We always prefer the highest SP version available unless the user pins one.
+We prefer the newest install that has the Script Engine, unless the user pins
+one.
 """
 from __future__ import annotations
 
@@ -264,6 +265,25 @@ _DESTRUCTIVE_DIALOG_WORDS = (
     "discard", "factory", "wipe", "permanently",
 )
 
+# Wording that contains one of the words above without meaning it. "format" is
+# there for prompts that format something; "storage format" is the name of the
+# project file format, and the prompt about upgrading it is the very one this
+# guard exists to confirm. That prompt is a plain message box whose text can
+# be read, so the word alone made the guard skip it and the op behind it
+# blocked: creating a project from the Standard template on SP19, creating a
+# symbol configuration on SP20.
+_HARMLESS_DIALOG_PHRASES = (
+    "storage format",
+)
+
+
+def _looks_destructive(text: str) -> bool:
+    """True if a dialog's message must not be confirmed unattended."""
+    low = (text or "").lower()
+    for phrase in _HARMLESS_DIALOG_PHRASES:
+        low = low.replace(phrase, " ")
+    return any(word in low for word in _DESTRUCTIVE_DIALOG_WORDS)
+
 
 def dismiss_dialogs(pid: int, prefer: tuple[str, ...] = _SAFE_DIALOG_BUTTONS) -> list[dict]:
     """Click a safe default button on each of the watcher's modal dialogs.
@@ -282,8 +302,7 @@ def dismiss_dialogs(pid: int, prefer: tuple[str, ...] = _SAFE_DIALOG_BUTTONS) ->
     user32 = ctypes.windll.user32
     acted: list[dict] = []
     for d in _dialog_details(pid):
-        text_low = (d.get("text") or "").lower()
-        if any(w in text_low for w in _DESTRUCTIVE_DIALOG_WORDS):
+        if _looks_destructive(d.get("text") or ""):
             acted.append({"title": d["title"], "clicked": None,
                           "reason": "skipped: potentially destructive",
                           "buttons": [b["label"] for b in d["buttons"]]})
@@ -307,6 +326,23 @@ def dismiss_dialogs(pid: int, prefer: tuple[str, ...] = _SAFE_DIALOG_BUTTONS) ->
     return acted
 
 
+def _quote_value(value: str) -> str:
+    """Quote a command-line VALUE (never the whole `--flag=` token).
+
+    CODESYS parses the raw command line and expects the quoting to sit
+    around the value: `--profile="CODESYS V3.5 SP22 Patch 4"`. A value with
+    no whitespace is left alone; a value that already contains a quote is
+    rejected rather than silently mangled.
+    """
+    if '"' in value:
+        raise ValueError(f"command-line value contains a quote: {value!r}")
+    if not value:
+        return '""'
+    if any(ch in value for ch in " \t"):
+        return f'"{value}"'
+    return value
+
+
 @dataclass
 class CodesysInstall:
     key: str               # e.g. "CODESYS 3.5 SP22 (64 bit)"
@@ -316,10 +352,124 @@ class CodesysInstall:
     profile: Path          # <install_dir>\Profiles\CODESYS V3.5 SP22.profile.xml
     sp: int                # service-pack number (e.g. 22)
     patch: int             # patch number (e.g. 0)
+    additional_folder: Path | None = None
 
     def profile_name(self) -> str:
         """Name as expected by `--profile=...`. Stripped of `.profile.xml`."""
         return self.profile.stem.replace(".profile", "")
+
+
+# The CODESYS Script Engine ships as a plugin under this GUID, installed by
+# the "CODESYS Scripting" package. An installation without it cannot run
+# `--runscript`. With `--noUI` CODESYS says so on stderr and exits 0; with the
+# UI it says so in a dialog and then opens the IDE with no script running.
+# Either way the only symptom on this side is a watcher that never signals
+# ready.
+SCRIPT_ENGINE_PLUGIN_GUID = "dc937c18-e9f0-434d-85b7-1b8f499e378a"
+
+
+def _plugin_roots(install: "CodesysInstall") -> list[Path]:
+    """Directories that can hold the plugins `install` loads.
+
+    A normal install keeps them at `<install>/PlugIns`. An installation made
+    by the CODESYS Installer keeps the add-on ones, the Script Engine among
+    them, in an instance folder `<install>/AdditionalFolders/<name>`, which is
+    what `--additionalfolder` selects.
+
+    When no instance folder is known, every instance folder is searched.
+    CODESYS falls back to the `Default` instance when it is started without
+    `--additionalfolder`, so a CODESYS_PROFILE naming the base profile at
+    `<install>/Profiles` still gets its Script Engine from
+    `AdditionalFolders/Default`. Looking only at `<install>/PlugIns` there
+    would report the engine missing on an install where it works.
+    """
+    roots = [install.install_dir]
+    if install.additional_folder:
+        roots.append(install.additional_folder)
+    else:
+        try:
+            roots.extend(sorted(
+                p for p in (install.install_dir / "AdditionalFolders").iterdir()
+                if p.is_dir()
+            ))
+        except OSError:
+            pass
+    return [root / "PlugIns" for root in roots]
+
+
+def script_engine_versions(install: "CodesysInstall") -> list[str] | None:
+    """ScriptEngine plugin versions available to `install`.
+
+    An empty list means the plugin directory exists but holds no Script
+    Engine. None means no plugin directory could be inspected at all, so the
+    question is unanswered -- the caller must not turn that into a diagnosis.
+
+    Verified against four installs on one machine: 3.5.22.10 -> 4.2.0.0,
+    3.5.20.10 -> 4.1.0.0, 3.5.19.70 -> 4.1.0.0, each matching the version the
+    running watcher reports, and 3.5.22.60 -> absent, which is exactly the
+    install whose watcher never comes up.
+    """
+    looked = False
+    found: list[str] = []
+    for plugins in _plugin_roots(install):
+        try:
+            if not plugins.is_dir():
+                continue
+            looked = True
+            engine = plugins / SCRIPT_ENGINE_PLUGIN_GUID
+            if engine.is_dir():
+                found.extend(sorted(d.name for d in engine.iterdir() if d.is_dir()))
+        except OSError:
+            continue
+    if not looked:
+        return None
+    return found
+
+
+def scripting_advice(install: "CodesysInstall") -> str | None:
+    """A sentence naming the missing Script Engine, or None if that isn't it.
+
+    Returns None both when the Script Engine IS present and when the check
+    could not run, so a startup failure is never misattributed to this.
+    """
+    versions = script_engine_versions(install)
+    if versions is None or versions:
+        return None
+    return (
+        f"The CODESYS Script Engine is not installed for "
+        f"'{install.profile_name()}', so CODESYS cannot run --runscript and "
+        f"the watcher never starts. Install the 'CODESYS Scripting' package "
+        f"into this installation with the CODESYS Installer, or point --sp / "
+        f"CODESYS_PROFILE at an installation that has it."
+    )
+
+
+def _additional_folder(entry: dict, install_path: Path) -> Path | None:
+    """The `--additionalfolder` argument for this install, or None.
+
+    An installation made by the CODESYS Installer keeps each instance's
+    profile, add-on plugins and package database in a folder of its own,
+    `<root>\\AdditionalFolders\\<name>`, apart from the binaries under
+    `RootDirectory`. APInstaller reports that folder as `InstallationPath`
+    (issue #1: SP19 Patch 7), and `--additionalfolder` tells CODESYS which
+    instance to start. The Installer's own shortcuts pass the flag for these
+    installs and for no others; this does the same.
+
+    The flag is not what makes the first instance launch. CODESYS falls back
+    to `Default` when it is absent: SP19 P7 and SP20 P1 both run the watcher
+    without it, with and without the UI. The CODESYS documentation calls for
+    it once an installation has more than one instance, which could not be
+    tried here, so it is passed to name the instance rather than assume it.
+
+    Returning None for the ordinary case matters: passing the flag when
+    `InstallationPath` already IS the install root would change the command
+    line for every install that works today.
+    """
+    raw_install = entry.get("InstallationPath")
+    if not raw_install:
+        return None
+    candidate = Path(raw_install)
+    return None if candidate == install_path else candidate
 
 
 def _parse_installations(raw: str) -> list[CodesysInstall]:
@@ -336,6 +486,11 @@ def _parse_installations(raw: str) -> list[CodesysInstall]:
             continue
         install_path = Path(install_dir)
         exe = install_path / "Common" / "CODESYS.exe"
+        if not exe.exists() and entry.get("RootDirectory"):
+            root_path = Path(entry["RootDirectory"])
+            if (root_path / "Common" / "CODESYS.exe").exists():
+                install_path = root_path
+                exe = root_path / "Common" / "CODESYS.exe"
         if not exe.exists():
             continue
         # SP comes from "3.5.<sp>.<patch>" generation but the patch field there
@@ -354,6 +509,7 @@ def _parse_installations(raw: str) -> list[CodesysInstall]:
             patch = int(setup_ver.get("Patch") or 0)
         except (TypeError, ValueError):
             patch = 0
+        add_folder = _additional_folder(entry, install_path)
         out.append(
             CodesysInstall(
                 key=key,
@@ -363,6 +519,7 @@ def _parse_installations(raw: str) -> list[CodesysInstall]:
                 profile=Path(profiles[0]),
                 sp=sp,
                 patch=patch,
+                additional_folder=add_folder,
             )
         )
     return out
@@ -396,6 +553,53 @@ def discover_installs() -> list[CodesysInstall]:
     return installs
 
 
+def _explicit_additional_folder(exe: Path, profile: Path) -> Path | None:
+    """Derive `--additionalfolder` for an explicit CODESYS_EXE/_PROFILE pair.
+
+    Discovery is bypassed on this path, so the APInstaller metadata that
+    `_additional_folder` reads is not available. The layout is recoverable
+    from the profile instead: a profile under
+    `<root>\\AdditionalFolders\\<name>\\Profiles\\x.profile.xml` belongs to
+    the instance `<root>\\AdditionalFolders\\<name>`, and that is the folder
+    to pass.
+
+    A profile that already lives under the exe's install root names no
+    instance, so nothing is passed and CODESYS picks its own default.
+    """
+    folder = profile.parent.parent          # strip `Profiles/x.profile.xml`
+    install_root = exe.parent.parent        # strip `Common/CODESYS.exe`
+    if folder == install_root:
+        return None
+    if "additionalfolders" not in (part.lower() for part in folder.parts):
+        return None
+    return folder
+
+
+def _first_scriptable(candidates: list[CodesysInstall]) -> CodesysInstall:
+    """The newest of `candidates` that can run the watcher script.
+
+    `candidates` is newest-first. An install known to have no Script Engine
+    cannot host the watcher at all, so a newer one of those must not shadow an
+    older one that works: with SP22 Patch 6 installed without the CODESYS
+    Scripting package beside a working SP22 Patch 1, `--sp 22` has to mean
+    Patch 1.
+
+    An install whose plugins could not be inspected counts as usable. If none
+    is usable the newest is returned, so that the startup error names the
+    missing package.
+    """
+    for index, inst in enumerate(candidates):
+        if script_engine_versions(inst) != []:
+            for skipped in candidates[:index]:
+                log.warning(
+                    "skipping %s: it has no CODESYS Scripting package; "
+                    "using %s.",
+                    skipped.profile_name(), inst.profile_name(),
+                )
+            return inst
+    return candidates[0]
+
+
 def pick_install(
     prefer_sp: int | None = None,
     explicit_exe: Path | None = None,
@@ -417,6 +621,9 @@ def pick_install(
             profile=explicit_profile,
             sp=prefer_sp or 0,
             patch=0,
+            additional_folder=_explicit_additional_folder(
+                explicit_exe, explicit_profile
+            ),
         )
 
     installs = discover_installs()
@@ -427,15 +634,15 @@ def pick_install(
         )
 
     if prefer_sp is not None:
-        for inst in installs:
-            if inst.sp == prefer_sp:
-                return inst
-        raise RuntimeError(
-            f"No CODESYS SP{prefer_sp} install found. Available: "
-            + ", ".join(f"SP{i.sp}P{i.patch}" for i in installs)
-        )
+        matching = [inst for inst in installs if inst.sp == prefer_sp]
+        if not matching:
+            raise RuntimeError(
+                f"No CODESYS SP{prefer_sp} install found. Available: "
+                + ", ".join(f"SP{i.sp}P{i.patch}" for i in installs)
+            )
+        return _first_scriptable(matching)
 
-    return installs[0]
+    return _first_scriptable(installs)
 
 
 # ---------------------------------------------------------------------------
@@ -451,6 +658,9 @@ class WatcherProcess:
     # truth for liveness in that case.
     pid: int | None = None
     adopted: bool = False
+    # time.monotonic() at spawn, for a watcher this host started. Lets a later
+    # call tell "still starting" from "the startup timeout has come and gone".
+    spawned_at: float | None = None
 
     @property
     def ready_marker(self) -> Path:
@@ -683,17 +893,37 @@ class WatcherManager:
         except OSError:
             pass
 
-    def _build_command(self) -> list[str]:
+    def _build_command(self) -> str:
+        """Build the raw command line used to launch CODESYS.
+
+        This is a single string, NOT an argv list: CODESYS parses the raw
+        command line (GetCommandLine), so the quoting style is part of the
+        contract with the IDE.
+
+        Why not `subprocess.Popen([...])`: list2cmdline wraps a token in
+        quotes when it contains a space — so `--profile=CODESYS V3.5 SP22
+        Patch 4` becomes `"--profile=CODESYS V3.5 SP22 Patch 4"`, i.e. the
+        WHOLE token is quoted. CODESYS' profile lookup then fails, and in
+        `--noUI` mode it aborts with "it must specify a profile" (exit 1).
+        Quoting only the VALUE (`--profile="NAME"`) is what CODESYS expects.
+        """
         script_path = self._staged_watcher_script or self.watcher_script
-        cmd: list[str] = [
-            str(self.install.exe),
-            f'--profile={self.install.profile_name()}',
-            f'--runscript={script_path}',
-            f'--scriptargs={self.workdir}',
+        parts = [
+            _quote_value(str(self.install.exe)),
+            f"--profile={_quote_value(self.install.profile_name())}",
         ]
+        if self.install.additional_folder:
+            parts.append(
+                f"--additionalfolder="
+                f"{_quote_value(str(self.install.additional_folder))}"
+            )
+        parts.extend([
+            f"--runscript={_quote_value(str(script_path))}",
+            f"--scriptargs={_quote_value(str(self.workdir))}",
+        ])
         if not self.show_ide:
-            cmd.append("--noUI")
-        return cmd
+            parts.append("--noUI")
+        return " ".join(parts)
 
     def _find_existing_watcher(self) -> WatcherProcess | None:
         """Return a handle to ANY watcher already owning this workdir, whether
@@ -739,7 +969,7 @@ class WatcherManager:
             await asyncio.sleep(1.0)
         self._prepare_workdir()
         cmd = self._build_command()
-        log.info("spawning watcher: %s", " ".join(cmd))
+        log.info("spawning watcher: %s", cmd)
         proc = subprocess.Popen(
             cmd,
             stdout=subprocess.DEVNULL,
@@ -747,7 +977,10 @@ class WatcherManager:
             stdin=subprocess.DEVNULL,
             cwd=str(self.workdir),
         )
-        wp = WatcherProcess(install=self.install, workdir=self.workdir, proc=proc)
+        wp = WatcherProcess(
+            install=self.install, workdir=self.workdir, proc=proc,
+            spawned_at=time.monotonic(),
+        )
         self._process = wp
         await self._await_ready(wp)
         return wp
@@ -759,15 +992,58 @@ class WatcherManager:
                 log.info("watcher ready in %.1fs", time.monotonic() - (deadline - self.startup_timeout_s))
                 return
             if not wp.is_running():
+                # Exit code 0 with no ready marker is what a `--noUI` start
+                # without the Script Engine looks like: CODESYS accepted the
+                # command line, could not run --runscript, and shut down
+                # normally. Saying "check the watcher.py path and --profile"
+                # sends the user after two things that are already correct.
+                detail = scripting_advice(self.install) or (
+                    "Check that watcher.py path and --profile are correct."
+                )
                 raise RuntimeError(
-                    f"CODESYS exited before signaling ready (code={wp.proc.returncode}). "
-                    f"Check that watcher.py path and --profile are correct."
+                    f"CODESYS exited before signaling ready "
+                    f"(code={wp.proc.returncode}). {detail}"
                 )
             await asyncio.sleep(0.25)
-        raise TimeoutError(
+        raise TimeoutError(self._not_ready_message())
+
+    def _not_ready_message(self) -> str:
+        """Why the watcher has not signaled ready within the startup timeout."""
+        scripting = scripting_advice(self.install)
+        return (
             f"watcher did not signal ready within {self.startup_timeout_s:.0f}s. "
-            f"Is the CODESYS UI waiting on a dialog?"
+            + (
+                scripting
+                or "A cold start (especially with --headless) can take longer "
+                   "than that: raise it with --startup-timeout <seconds> or the "
+                   "MCPTOOLKIT_STARTUP_TIMEOUT environment variable. "
+                   "Is the CODESYS UI waiting on a dialog?"
+            )
         )
+
+    def startup_problem(self) -> str | None:
+        """Why the CODESYS we spawned has no watcher, or None if it has one.
+
+        With the UI, a CODESYS that cannot start the watcher stays open: there
+        is no exit to notice. `ensure_started` sees a live process and lets
+        the next call through, which can only time out, and that timeout
+        blames a slow operation for a watcher that was never there. This is
+        the explanation to give instead.
+        """
+        wp = self._process
+        if wp is None or wp.adopted or not wp.is_running():
+            return None
+        if wp.ready_marker.exists():
+            return None
+        if wp.spawned_at is not None:
+            waited = time.monotonic() - wp.spawned_at
+            if waited < self.startup_timeout_s:
+                return (
+                    f"CODESYS is still starting: the watcher has not signaled "
+                    f"ready {waited:.0f}s after launch, out of the "
+                    f"{self.startup_timeout_s:.0f}s it is given. Retry shortly."
+                )
+        return self._not_ready_message()
 
     async def stop(self, hard_kill_after_s: float = 15.0) -> None:
         if not self._process:
@@ -870,6 +1146,11 @@ class WatcherManager:
             hb = wp.heartbeat()
             if hb is not None:
                 info["heartbeat"] = hb
+        problem = self.startup_problem()
+        if problem is not None:
+            # "healthy" above only means the process is alive. It says nothing
+            # about a watcher that never came up, so say that here.
+            info["startup_problem"] = problem
         if pid is not None:
             info.update(describe_dialogs(pid))
         return info

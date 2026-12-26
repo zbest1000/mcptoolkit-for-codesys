@@ -13,6 +13,8 @@ Env vars:
     CODESYS_PROFILE       full path to .profile.xml (overrides discovery)
     MCPTOOLKIT_SP        prefer this SP number (e.g. 22)
     MCPTOOLKIT_HEADLESS  set "1" to launch CODESYS with --noUI
+    MCPTOOLKIT_STARTUP_TIMEOUT  seconds to wait for the watcher to come up
+    MCPTOOLKIT_TIMEOUT_SCALE    multiply every per-op timeout (e.g. 2.5)
 """
 from __future__ import annotations
 
@@ -48,11 +50,93 @@ def _default_workdir() -> Path:
     return Path(tmp) / "mcptoolkit-for-codesys"
 
 
+DEFAULT_STARTUP_TIMEOUT_S = 90.0
+DEFAULT_HEADLESS_STARTUP_TIMEOUT_S = 180.0
+
+
+def _positive_float(raw: str) -> float:
+    """argparse type: a strictly positive number of seconds."""
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        raise argparse.ArgumentTypeError("must be a number of seconds")
+    if value <= 0:
+        raise argparse.ArgumentTypeError("must be greater than 0")
+    return value
+
+
+def _env_timeout_scale() -> float | None:
+    """The MCPTOOLKIT_TIMEOUT_SCALE env var, if it holds a usable value."""
+    raw = os.environ.get("MCPTOOLKIT_TIMEOUT_SCALE")
+    if not raw:
+        return None
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
+
+
+def _resolve_timeout_scale(explicit: float | None) -> float:
+    """Multiplier for every per-op timeout.
+
+    Precedence matches --startup-timeout: command-line flag > environment
+    variable > 1.0 (the tuned defaults). The per-op defaults assume a local
+    workstation; a VM or a soft PLC can need 2-3x (issue #4).
+    """
+    if explicit is not None:
+        return explicit
+    env = _env_timeout_scale()
+    return env if env is not None else 1.0
+
+
+def _env_startup_timeout() -> float | None:
+    """The MCPTOOLKIT_STARTUP_TIMEOUT env var, if it holds a usable value."""
+    raw = os.environ.get("MCPTOOLKIT_STARTUP_TIMEOUT")
+    if not raw:
+        return None
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
+
+
+def _resolve_startup_timeout(explicit: float | None, headless: bool) -> float:
+    """How long to wait for CODESYS to bring the watcher up.
+
+    Precedence: command-line flag > environment variable > default. The
+    default depends on the mode: a headless start is slower, because the IDE
+    rebuilds the profile's device repository before the script engine runs
+    (measured ~110 s on a cold SP22 install, vs ~15 s once warm).
+    """
+    if explicit is not None:
+        return explicit
+    env = _env_startup_timeout()
+    if env is not None:
+        return env
+    return DEFAULT_HEADLESS_STARTUP_TIMEOUT_S if headless else DEFAULT_STARTUP_TIMEOUT_S
+
+
 def _build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="mcptoolkit-for-codesys")
     p.add_argument("--workdir", type=Path, default=_default_workdir())
     p.add_argument("--sp", type=int, default=None, help="Prefer this CODESYS SP (e.g. 22).")
     p.add_argument("--headless", action="store_true", help="Launch CODESYS with --noUI.")
+    p.add_argument(
+        "--startup-timeout",
+        type=_positive_float,
+        default=None,
+        help="Seconds to wait for CODESYS to start the watcher "
+             "(default: 90, or 180 with --headless).",
+    )
+    p.add_argument(
+        "--timeout-scale",
+        type=_positive_float,
+        default=None,
+        help="Multiply every per-op timeout by this factor, for slow machines "
+             "(default: 1.0). E.g. 2.5 on a VM where project.open times out.",
+    )
     p.add_argument(
         "--log-level",
         default=os.environ.get("MCPTOOLKIT_LOG", "INFO"),
@@ -74,25 +158,97 @@ def _resolve_install(args: argparse.Namespace):
     )
 
 
+INSTALL_ERROR_ADVICE = (
+    "The server is running, but it could not resolve a CODESYS install, so no "
+    "tool can reach the IDE. Fix the configuration and restart the server. "
+    "Set CODESYS_EXE to <install>/Common/CODESYS.exe and CODESYS_PROFILE to "
+    "the full path of the .profile.xml you want (both are required together), "
+    "or install CODESYS via APInstaller so it can be discovered. If the "
+    "profile lives under AdditionalFolders, point CODESYS_PROFILE at it there "
+    "-- the additional folder is derived from that path."
+)
+
+
+def _timeout_envelope(message: str, diag: dict) -> str:
+    """The tool result for a call the watcher never answered.
+
+    Usually CODESYS is busy or blocked on a dialog, and the hang diagnosis
+    says which. But a CODESYS that is up with no watcher at all cannot answer
+    anything, and for that the op timeout is the wrong story: it suggests
+    scaling timeouts for an operation that was never picked up. That happens
+    with the UI when the Script Engine is missing, where CODESYS stays open
+    instead of exiting. The startup problem is reported then, the same one the
+    first call got.
+    """
+    startup_problem = diag.get("startup_problem")
+    if startup_problem:
+        return error_envelope(
+            "TimeoutError", startup_problem,
+            hang_diagnosis=diag,
+            advice=(
+                "The watcher is not running, so the call was never picked up. "
+                "This is a startup problem, not a slow operation. See the "
+                "message."
+            ),
+        )
+    return error_envelope(
+        "IpcTimeout", message,
+        hang_diagnosis=diag,
+        advice=(
+            "CODESYS did not respond in time. If 'dialogs' lists a "
+            "modal window, the IDE is waiting for input — the dialog "
+            "guard auto-confirms safe prompts; a hung watcher is "
+            "killed and respawned on the next call. Retry shortly."
+        ),
+    )
+
+
 async def _serve(args: argparse.Namespace) -> None:
-    install = _resolve_install(args)
-    log.info("using CODESYS: %s @ %s", install.key, install.install_dir)
-    log.info("profile: %s", install.profile_name())
+    # A configuration failure must NOT exit the process. The MCP client reads
+    # an immediate exit as "server has no tools" and shows an empty tool list
+    # with nothing to explain it (issue #1) -- the user sees a silent failure
+    # and has no way to learn that CODESYS_EXE is what is missing. Serve the
+    # tool list regardless and put the reason in the first tool result, where
+    # the user will actually read it.
+    install = None
+    install_error: Exception | None = None
+    try:
+        install = _resolve_install(args)
+    except Exception as exc:  # noqa: BLE001 -- reported through the tool result
+        install_error = exc
+        log.error("no usable CODESYS install: %s", exc)
+        log.error("%s", INSTALL_ERROR_ADVICE)
+    else:
+        log.info("using CODESYS: %s @ %s", install.key, install.install_dir)
+        log.info("profile: %s", install.profile_name())
 
     headless = args.headless or os.environ.get("MCPTOOLKIT_HEADLESS") == "1"
-    manager = WatcherManager(
-        workdir=args.workdir,
-        watcher_script=find_watcher_script(),
-        install=install,
-        show_ide=not headless,
+    manager = (
+        WatcherManager(
+            workdir=args.workdir,
+            watcher_script=find_watcher_script(),
+            install=install,
+            startup_timeout_s=_resolve_startup_timeout(args.startup_timeout, headless),
+            show_ide=not headless,
+        )
+        if install is not None
+        else None
     )
-    # Do NOT await manager.start() here. CODESYS startup takes 30-90s, and the
-    # MCP client's `initialize` request has a 60s timeout — blocking init on
+    # Do NOT await manager.start() here. CODESYS startup takes 30-180s (a cold
+    # headless start is the slowest), and the MCP client's `initialize` request
+    # has a 60s timeout — blocking init on
     # spawn would always trip the timeout. Spawn lazily on the first tool call
     # via manager.ensure_started() so initialize + list_tools return instantly.
 
-    ipc = IpcClient(workdir=args.workdir)
-    ctx = ToolContext(ipc=ipc, install=install, manager=manager)
+    ipc = IpcClient(
+        workdir=args.workdir,
+        timeout_scale=_resolve_timeout_scale(args.timeout_scale),
+    )
+    ctx = (
+        ToolContext(ipc=ipc, install=install, manager=manager)
+        if install is not None
+        else None
+    )
 
     server = Server("mcptoolkit-for-codesys")
 
@@ -105,6 +261,14 @@ async def _serve(args: argparse.Namespace) -> None:
         spec = REGISTRY.get(name)
         if spec is None:
             return [TextContent(type="text", text=f"Unknown tool: {name}")]
+        if install_error is not None:
+            # Answer every call with the configuration problem rather than
+            # failing opaquely. This is the only place the user reliably sees
+            # it: stderr from an MCP server is usually invisible in the client.
+            return [TextContent(type="text", text=error_envelope(
+                type(install_error).__name__, str(install_error),
+                advice=INSTALL_ERROR_ADVICE,
+            ))]
         try:
             await manager.ensure_started()
             payload = await spec.handler(ctx, arguments or {})
@@ -115,16 +279,9 @@ async def _serve(args: argparse.Namespace) -> None:
             # recovery on the next call.
             diag = manager.diagnose_hang()
             log.warning("tool %s timed out; hang diagnosis: %s", name, diag)
-            return [TextContent(type="text", text=error_envelope(
-                "IpcTimeout", str(exc),
-                hang_diagnosis=diag,
-                advice=(
-                    "CODESYS did not respond in time. If 'dialogs' lists a "
-                    "modal window, the IDE is waiting for input — the dialog "
-                    "guard auto-confirms safe prompts; a hung watcher is "
-                    "killed and respawned on the next call. Retry shortly."
-                ),
-            ))]
+            return [TextContent(
+                type="text", text=_timeout_envelope(str(exc), diag),
+            )]
         except Exception as exc:  # noqa: BLE001 — surface all failures to the LLM
             log.exception("tool %s failed", name)
             return [TextContent(type="text", text=error_envelope(
@@ -135,14 +292,16 @@ async def _serve(args: argparse.Namespace) -> None:
 
     # Background guard: auto-confirm the watcher's own modal dialogs (storage
     # upgrade, save prompts) so a scripted op never wedges waiting for a click.
-    manager.start_dialog_guard()
+    if manager is not None:
+        manager.start_dialog_guard()
 
     try:
         async with stdio_server() as (read, write):
             await server.run(read, write, server.create_initialization_options())
     finally:
-        await manager.stop_dialog_guard()
-        await manager.stop()
+        if manager is not None:
+            await manager.stop_dialog_guard()
+            await manager.stop()
 
 
 def main() -> None:

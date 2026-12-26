@@ -21,7 +21,12 @@ class Command(BaseModel):
     args: dict[str, Any] = Field(default_factory=dict)
     deadline_s: float = Field(
         default=120.0,
-        description="Watcher should abandon the command after this many seconds.",
+        description=(
+            "How long the host waits for this command. The watcher does not "
+            "enforce it: it records it in its heartbeat, and the host treats "
+            "a watcher still busy this long after the op began, plus a grace "
+            "period, as hung."
+        ),
     )
 
 
