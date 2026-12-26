@@ -228,9 +228,18 @@ async def test_tasks_vars_library_live(ipc: IpcClient, scratch_project: str, tem
     assert rspeed["pragma"] == "{attribute 'symbol' := 'readwrite'}"
 
     # library.update
-    await _ok(ipc, "library.add", {"name": "Util"})
+    # A short name has to end up as a reference to a real installed library
+    # (issue #10): SP19 and SP20 refuse a bare "Util", and SP22 used to add a
+    # reference that resolved to nothing.
+    added = await _ok(ipc, "library.add", {"name": "Util"})
+    assert added["added_as"].startswith("Util, ")
     upd = await _ok(ipc, "library.update", {"name": "Util"})
     assert upd["updated"] is True
+    refs = (await _ok(ipc, "library.list_project", {}))["references"]
+    util = next(r for r in refs if r["namespace"] == "Util")
+    assert util["resolved"] is True and util["resolution"].startswith("Util, ")
+    found = await _ok(ipc, "library.list_installed", {"pattern": "util, "})
+    assert any(lib["title"] == "Util" for lib in found["installed"])
 
     built = await _ok(ipc, "build.build", {}, timeout=180.0)
     assert built["errors"] == 0

@@ -561,3 +561,64 @@ def get_text_object_content(text_obj):
         if hasattr(text_obj, "get_text"):
             return text_obj.get_text()
         return ""
+
+
+# ---------------------------------------------------------------------------
+# Library names
+# ---------------------------------------------------------------------------
+
+def _version_key(version):
+    """Sort key for a dotted version string. Non-numeric parts sort lowest."""
+    key = []
+    for part in str(version or "").split("."):
+        try:
+            key.append(int(part))
+        except ValueError:
+            key.append(-1)
+    return tuple(key)
+
+
+def resolve_library_name(name, installed, version=None):
+    """Turn what a caller typed into a name `add_library` resolves.
+
+    `add_library` wants a full reference name, "Util, * (System)" or
+    "Util, 3.5.19.0 (System)". Callers type "Util". A bare name is not a
+    library to CODESYS: SP19 and SP20 refuse it ("The placeholder library
+    'Util' could not be resolved") and SP22 adds a reference that resolves to
+    nothing. So a bare name is looked up among the installed libraries here.
+
+    `installed` is a list of dicts with `title`, `version`, `company` and
+    `default_namespace`, as `library.list_installed` returns them.
+
+    Returns (resolved_name, candidates):
+      - a name that already has a comma is a full name and comes back as is;
+      - a bare name matching an installed library's title, or failing that its
+        namespace, becomes "<title>, * (<company>)", the newest one winning
+        when several companies ship the title. With `version` it becomes
+        "<title>, <version> (<company>)" and that version must be installed;
+      - no match gives (None, candidates), where candidates are the installed
+        versions of the title if only the version was wrong.
+    """
+    name = (name or "").strip()
+    if "," in name:
+        return name, []
+    wanted = name.lower()
+    matches = [lib for lib in installed
+               if str(lib.get("title") or "").strip().lower() == wanted]
+    if not matches:
+        matches = [lib for lib in installed
+                   if str(lib.get("default_namespace") or "").strip().lower() == wanted]
+    if not matches:
+        return None, []
+    matches = sorted(matches, key=lambda lib: _version_key(lib.get("version")),
+                     reverse=True)
+    candidates = ["{}, {} ({})".format(lib.get("title"), lib.get("version"),
+                                       lib.get("company")) for lib in matches]
+    if version and version != "*":
+        for lib in matches:
+            if str(lib.get("version")) == str(version):
+                return "{}, {} ({})".format(lib.get("title"), version,
+                                            lib.get("company")), candidates
+        return None, candidates
+    best = matches[0]
+    return "{}, * ({})".format(best.get("title"), best.get("company")), candidates

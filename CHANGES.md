@@ -82,6 +82,22 @@
   zero tools. 1.22 is the oldest 1.x release that still imports alongside
   current pydantic.
 
+- **`library.add` takes a short name on every version** (#10). `add_library`
+  only resolves a full reference name such as `Util, * (System)`. A bare
+  `Util` was refused on SP19 and SP20 ("The placeholder library 'Util' could
+  not be resolved") and on SP22 it added a reference that resolved to nothing.
+  A short name is now looked up among the installed libraries, by title and
+  then by namespace, and added as its newest version. `version` pins one,
+  which the tool always advertised and never did. `library.update` resolves
+  the same way and puts the old reference back if the new one cannot be
+  added.
+- **The library listings report real fields** (#10). They read attributes the
+  scripting API does not have, so `library.list_installed` returned empty rows
+  and its `pattern` matched nothing, and `library.list_project` showed "None"
+  for most fields. Installed libraries now carry `title`, `version`, `company`
+  and `namespace`; project references carry `resolution`, the installed
+  library they resolve to, and `resolved`.
+
 ### Credits
 
 This release is built on other people's reports and patches:

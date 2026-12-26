@@ -30,9 +30,8 @@ instance.** Everything from creating a project through the full online cycle
 soft PLC, driven through the server's **82 tools**. It is covered by **199 host
 unit tests plus 6 live integration tests** — you can run the live ones yourself
 with `MCPTOOLKIT_LIVE=1 pytest tests/integration`. SP19 Patch 7 and SP20 Patch 1
-have been run through the same live suite: everything passes there except one
-library step (`library.add` by short name), and the online cycle has only been
-exercised on SP22. The full history is in [`CHANGES.md`](CHANGES.md).
+have been run through the same live suite and pass it; the online cycle has
+only been exercised on SP22. The full history is in [`CHANGES.md`](CHANGES.md).
 
 ## Contents
 

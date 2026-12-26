@@ -64,33 +64,86 @@ def _find_project_libmanager(proj):
 
 
 def _summarize_lib_ref(ref):
-    """Render one library reference for the wire."""
+    """Render one library reference for the wire.
+
+    The attributes are the ones a ScriptManagedLibraryReference really has
+    (seen on Script Engine 4.1 and 4.2). `resolution` is the installed library
+    the reference resolves to, e.g. "Standard, 3.5.18.0 (System)", and is
+    empty when it resolves to nothing: reading `managed_library` raises then.
+    """
     out = {}
-    for attr in ("name", "namespace", "company", "version",
-                 "system", "container", "is_placeholder",
-                 "id", "title", "resolution"):
+    for attr in ("name", "namespace", "id"):
         try:
-            out[attr] = h._coerce(getattr(ref, attr, None)) if hasattr(h, "_coerce") else str(getattr(ref, attr, None))
+            out[attr] = str(getattr(ref, attr))
+        except Exception:
+            out[attr] = ""
+    for attr in ("is_placeholder", "is_managed", "optional",
+                 "qualified_only", "system_library"):
+        try:
+            out[attr] = bool(getattr(ref, attr))
         except Exception:
             out[attr] = None
-    # Get the resolved library (if not a placeholder)
     try:
-        out["effective_version"] = str(getattr(ref, "effective_version", ""))
+        out["resolution"] = str(ref.managed_library)
     except Exception:
-        pass
+        out["resolution"] = ""
+    out["resolved"] = bool(out["resolution"])
+    parsed = _parse_libref_display_name(out["resolution"] or out["name"])
+    out["version"] = parsed["version"]
+    out["company"] = parsed["vendor"]
     return out
 
 
 def _summarize_lib(lib):
-    """Render one installed library."""
+    """Render one installed library.
+
+    A ManagedLib has `displayname`, `title`, `version`, `company` and
+    `default_namespace`. `name` is what `library.add` accepts in full form.
+    """
     out = {}
-    for attr in ("display_name", "name", "namespace", "company",
-                 "version", "title", "library_path"):
+    for attr in ("displayname", "title", "version", "company",
+                 "default_namespace"):
         try:
-            out[attr] = str(getattr(lib, attr, ""))
+            value = getattr(lib, attr)
+            out[attr] = "" if value is None else str(value)
         except Exception:
             out[attr] = ""
+    out["name"] = out["displayname"]
+    out["namespace"] = out["default_namespace"]
     return out
+
+
+def _installed_libraries():
+    lm = _lib_manager()
+    try:
+        return [_summarize_lib(lib) for lib in lm.get_all_libraries()]
+    except Exception as e:
+        raise RuntimeError("librarymanager.get_all_libraries() failed: " + str(e))
+
+
+def _add_library_by_name(lm_obj, name, version=None):
+    """Add `name` to the project, resolving a bare name first.
+
+    Returns the name that was added. See `h.resolve_library_name`.
+    """
+    resolved, candidates = h.resolve_library_name(
+        name, _installed_libraries(), version)
+    if resolved is None and candidates:
+        raise RuntimeError(
+            "library '{}' version '{}' is not installed. Installed: {}".format(
+                name, version, "; ".join(candidates)))
+    target = resolved or name
+    try:
+        lm_obj.add_library(target)
+    except Exception as e:
+        hint = ""
+        if resolved is None:
+            hint = (" No installed library has that title or namespace: "
+                    "check codesys_library_list_installed, or pass the full "
+                    "name, e.g. 'Util, * (System)'.")
+        raise RuntimeError(
+            "add_library({!r}) failed: {}.{}".format(target, str(e), hint))
+    return target
 
 
 def _editable_repo():
@@ -496,22 +549,16 @@ def op_list_installed(args):
     """Enumerate libraries installed in the system repositories.
 
     Optional args:
-      pattern    substring filter applied to display_name / namespace
+      pattern    substring filter applied to the display name / namespace
       limit      cap result count (default 200)
     """
     pattern = (args.get("pattern") or "").strip().lower()
     limit = int(args.get("limit") or 200)
-    lm = _lib_manager()
-    try:
-        libs = list(lm.get_all_libraries())
-    except Exception as e:
-        raise RuntimeError("librarymanager.get_all_libraries() failed: " + str(e))
     out = []
-    for lib in libs:
-        summary = _summarize_lib(lib)
+    for summary in _installed_libraries():
         if pattern:
             hay = " ".join(summary.get(k, "") for k in
-                           ("display_name", "name", "namespace")).lower()
+                           ("displayname", "default_namespace")).lower()
             if pattern not in hay:
                 continue
         out.append(summary)
@@ -555,14 +602,20 @@ def op_list_project(args):
 def op_add(args):
     """Add a library reference to the project.
 
-    SP22 API (verified at runtime):
-      - `lm.add_library(name)` — exactly 1 string arg, no version pin. The
-        IDE resolves to the highest installed version matching the name.
+    Script API (verified at runtime on SP19, SP20 and SP22):
+      - `lm.add_library(name)` — exactly 1 string arg, a full reference name
+        such as "Util, * (System)" or "Util, 3.5.19.0 (System)". A bare
+        "Util" is not resolved: SP19 and SP20 refuse it and SP22 adds a
+        reference that resolves to nothing. So a bare name is looked up
+        among the installed libraries first (see h.resolve_library_name).
       - `lm.add_placeholder(placeholder_name, library_name)` — register a
         placeholder that resolves to a specific library at compile time.
 
     Args:
-      name              library name to add (required)
+      name              library to add (required): a title or namespace
+                        ("Util"), or a full name ("Util, * (System)")
+      version           optional version pin for a bare name; default is
+                        the newest installed
       placeholder       optional. If provided, adds a placeholder
                         `placeholder` -> `name` instead of a direct ref.
                         Use when a project may run against different
@@ -599,13 +652,10 @@ def op_add(args):
             )
     else:
         try:
-            lm_obj.add_library(name)
+            added_as = _add_library_by_name(lm_obj, name, args.get("version"))
             mode = "library"
-            added_as = name
         except Exception as e:
-            raise RuntimeError(
-                "library.add: add_library({!r}) failed: {}".format(name, str(e))
-            )
+            raise RuntimeError("library.add: " + str(e))
 
     return {
         "added": True,
@@ -698,8 +748,19 @@ def op_update(args):
     namespace = str(getattr(match, "namespace", "")) or name
     add_name = args.get("to") or namespace
 
+    # Resolve before removing, so a name that cannot be added again does
+    # not cost the project the reference it had.
+    resolved, _candidates = h.resolve_library_name(
+        add_name, _installed_libraries())
+    add_name = resolved or add_name
     lm_obj.remove_library(before_name)
-    lm_obj.add_library(add_name)
+    try:
+        lm_obj.add_library(add_name)
+    except Exception as e:
+        lm_obj.add_library(before_name)
+        raise RuntimeError(
+            "library.update: add_library({!r}) failed: {}. The reference was "
+            "left as it was.".format(add_name, str(e)))
 
     after = None
     for r in list(lm_obj.references):
