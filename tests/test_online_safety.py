@@ -85,3 +85,44 @@ class TestEnvCredentials:
         out, ipc = await _run("codesys.online.login", {"username": "admin", "password": "Str0ng_Pass!"})
         assert out["status"] == "ok"
         assert ipc.calls[0][1]["password"] == "Str0ng_Pass!"
+
+
+class TestDryRun:
+    """`dry_run` previews an actuating op through a read-only watcher op."""
+
+    @pytest.mark.parametrize("tool,action", [
+        ("codesys.online.start", "start"),
+        ("codesys.online.reset", "reset"),
+        ("codesys.online.write", "write"),
+        ("codesys.online.force", "force"),
+    ])
+    async def test_a_dry_run_never_reaches_the_actuating_op(self, tool, action):
+        out, ipc = await _run(tool, {"expression": "X", "value": 1, "dry_run": True})
+        assert out["status"] == "ok"
+        assert [op for op, _ in ipc.calls] == ["online.preview"]
+        args = ipc.calls[0][1]
+        assert args["action"] == action
+        assert "dry_run" not in args and "confirm" not in args
+
+    async def test_a_dry_run_wins_over_confirm(self):
+        """Both set: preview. The cautious reading of a contradictory call."""
+        out, ipc = await _run(
+            "codesys.online.write",
+            {"expression": "X", "value": 1, "dry_run": True, "confirm": True},
+        )
+        assert [op for op, _ in ipc.calls] == ["online.preview"]
+
+    async def test_dry_run_false_still_needs_confirm(self):
+        out, ipc = await _run(
+            "codesys.online.write", {"expression": "X", "value": 1, "dry_run": False}
+        )
+        assert out["error_kind"] == "ConfirmationRequired"
+        assert ipc.calls == []
+
+    async def test_dry_run_false_is_not_forwarded(self):
+        out, ipc = await _run(
+            "codesys.online.write",
+            {"expression": "X", "value": 1, "dry_run": False, "confirm": True},
+        )
+        op, args = ipc.calls[0]
+        assert op == "online.write" and "dry_run" not in args

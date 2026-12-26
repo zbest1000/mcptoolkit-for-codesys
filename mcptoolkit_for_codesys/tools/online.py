@@ -43,7 +43,15 @@ async def _online_call(ctx: ToolContext, op: str, args: dict[str, Any], timeout:
                     f"environment variable {env_key!r} (for {field}) is not set on the host",
                 )
             args[field] = val
-    # 2. Confirm-gate for actuating ops.
+    # 2. Dry run: a preview goes to a watcher op of its own, one that only
+    #    reads. The actuating op never sees the request, so a preview cannot
+    #    turn into the real thing through a lost or misread flag.
+    if op in _CONFIRM_REQUIRED and bool(args.pop("dry_run", False)):
+        args.pop("confirm", None)
+        args["action"] = op.split(".", 1)[1]
+        return format_result(await ctx.ipc.call("online.preview", args, timeout_s=timeout))
+    args.pop("dry_run", None)
+    # 3. Confirm-gate for actuating ops.
     if op in _CONFIRM_REQUIRED:
         if not bool(args.pop("confirm", False)):
             return error_envelope(
@@ -60,6 +68,16 @@ def _common() -> dict:
         "project_path": {"type": "string"},
         "application": {"type": "string", "description": "Name of the Application object."},
     }
+
+
+_DRY_RUN = {
+    "type": "boolean",
+    "description": (
+        "Preview only: report what this call would do (current value next to "
+        "the new one, the application state, what is already forced) and "
+        "change nothing on the PLC. Needs no `confirm`."
+    ),
+}
 
 
 def _cred_props() -> dict:
@@ -193,11 +211,13 @@ REGISTRY.register(ToolSpec(
     name="codesys.online.start",
     description=(
         "Start the running application (transition to RUN). Physical-impact: "
-        "controlled equipment may move/run, so this requires `confirm: true`."
+        "controlled equipment may move/run, so this requires `confirm: true`. "
+        "`dry_run: true` reports the current state instead and starts nothing."
     ),
     input_schema={
         "type": "object",
         "properties": {
+            "dry_run": _DRY_RUN,
             "confirm": {
                 "type": "boolean",
                 "description": "Must be true — acknowledges the PLC will run.",
@@ -223,13 +243,16 @@ REGISTRY.register(ToolSpec(
     description=(
         "Reset the application: warm (keep retains), cold (clear retains), or "
         "origin/original (clear everything, like a fresh download). `force_kill` "
-        "(default true) stops the app if it's running before resetting."
+        "(default true) stops the app if it's running before resetting. "
+        "`dry_run: true` reports the state and what the reset would clear, "
+        "and resets nothing."
     ),
     input_schema={
         "type": "object",
         "properties": {
             "kind": {"type": "string", "enum": ["warm", "cold", "origin", "original"], "default": "warm"},
             "force_kill": {"type": "boolean", "default": True},
+            "dry_run": _DRY_RUN,
             "confirm": {
                 "type": "boolean",
                 "description": "Must be true — acknowledges retained state/outputs are cleared.",
@@ -278,7 +301,8 @@ REGISTRY.register(ToolSpec(
     name="codesys.online.write",
     description=(
         "Write one or more IEC expressions to the live device. Values are sent "
-        "as strings and CODESYS coerces to the declared type."
+        "as strings and CODESYS coerces to the declared type. `dry_run: true` "
+        "shows each current value next to the new one and writes nothing."
     ),
     input_schema={
         "type": "object",
@@ -290,6 +314,7 @@ REGISTRY.register(ToolSpec(
                 "additionalProperties": {"type": ["string", "number", "boolean"]},
                 "description": "Map of expression -> value for batch writes.",
             },
+            "dry_run": _DRY_RUN,
             "confirm": {
                 "type": "boolean",
                 "description": "Must be true — acknowledges this changes live PLC values.",
@@ -304,7 +329,11 @@ REGISTRY.register(ToolSpec(
 
 REGISTRY.register(ToolSpec(
     name="codesys.online.force",
-    description="Force expressions to a value (override scan-cycle writes).",
+    description=(
+        "Force expressions to a value (override scan-cycle writes). "
+        "`dry_run: true` shows each current value next to the one it would be "
+        "forced to, and what is already forced, without forcing anything."
+    ),
     input_schema={
         "type": "object",
         "properties": {
@@ -314,6 +343,7 @@ REGISTRY.register(ToolSpec(
                 "type": "object",
                 "additionalProperties": {"type": ["string", "number", "boolean"]},
             },
+            "dry_run": _DRY_RUN,
             "confirm": {
                 "type": "boolean",
                 "description": "Must be true — forcing overrides program logic on live outputs.",

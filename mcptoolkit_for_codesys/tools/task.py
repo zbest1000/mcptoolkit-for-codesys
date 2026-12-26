@@ -1,10 +1,8 @@
 """Task configuration MCP tools.
 
-Covers what the SP22 script API exposes: list tasks (with interval/priority/
-watchdog and their POU calls), set a task's interval/priority/watchdog, and
-create a new task. Assigning a POU to a task and the execution type
-(cyclic/freewheeling/event) are NOT scriptable — set those in the IDE or import
-a configured task via PLCopenXML.
+List tasks (type, interval, priority, watchdog and their POU calls), set a
+task's type and scheduling, create a task, and add or remove the POU calls of a
+task.
 """
 from __future__ import annotations
 
@@ -21,12 +19,25 @@ def _common() -> dict:
     return {"project_path": {"type": "string"}}
 
 
+_KIND = {
+    "type": "string",
+    "enum": ["cyclic", "freewheeling", "event", "external_event", "status",
+             "parent_synchron"],
+    "description": "Task type.",
+}
+_EVENT = {
+    "type": "string",
+    "description": "Trigger variable of an event or status task, e.g. 'GVL.xStart'.",
+}
+
+
 REGISTRY.register(ToolSpec(
     name="codesys.task.list",
     description=(
-        "List the project's tasks with their `interval` (IEC TIME, e.g. "
-        "`t#50ms`), `priority`, `watchdog` settings, and the POU calls assigned "
-        "to each (child task-references). The starting point for `task.set`."
+        "List the project's tasks with their `kind` (Cyclic, Freewheeling, "
+        "Event, ...), `interval` (IEC TIME, e.g. `t#50ms`), `event`, "
+        "`priority`, `watchdog` settings, and the POU calls of each in call "
+        "order. The starting point for `task.set` and `task.add_call`."
     ),
     input_schema={"type": "object", "properties": _common(), "additionalProperties": False},
     handler=lambda ctx, args: _call(ctx, "task.list", args, 30.0),
@@ -36,7 +47,9 @@ REGISTRY.register(ToolSpec(
 REGISTRY.register(ToolSpec(
     name="codesys.task.set",
     description=(
-        "Set a task's scheduling. `interval` is an IEC TIME literal "
+        "Set a task's type and scheduling. `kind` is the task type; an "
+        "`event` or `status` task is triggered by the BOOL variable named in "
+        "`event`. `interval` is an IEC TIME literal "
         "(`\"t#100ms\"`), `priority` a number 0–31 (sent as a string). "
         "`watchdog_enabled` / `watchdog_time` configure the watchdog. `name` "
         "selects the task (default the only one). Returns before/after per "
@@ -46,6 +59,8 @@ REGISTRY.register(ToolSpec(
         "type": "object",
         "properties": {
             "name": {"type": "string", "description": "Task name; default the only task."},
+            "kind": _KIND,
+            "event": _EVENT,
             "interval": {"type": "string", "description": "IEC TIME, e.g. 't#100ms'."},
             "priority": {"type": ["integer", "string"], "description": "0–31."},
             "watchdog_enabled": {"type": "boolean"},
@@ -62,13 +77,15 @@ REGISTRY.register(ToolSpec(
     name="codesys.task.create",
     description=(
         "Create a new task under the task configuration, optionally setting its "
-        "`interval` and `priority`. Note: assigning a POU to the task is not "
-        "scriptable on SP22 — do that in the IDE or via PLCopenXML import."
+        "`kind`, `event`, `interval` and `priority`. A new task calls nothing: "
+        "give it POUs with `task.add_call`."
     ),
     input_schema={
         "type": "object",
         "properties": {
             "name": {"type": "string", "description": "New task name."},
+            "kind": _KIND,
+            "event": _EVENT,
             "interval": {"type": "string", "description": "IEC TIME, e.g. 't#20ms'."},
             "priority": {"type": ["integer", "string"]},
             **_common(),
@@ -77,4 +94,53 @@ REGISTRY.register(ToolSpec(
         "additionalProperties": False,
     },
     handler=lambda ctx, args: _call(ctx, "task.create", args, 30.0),
+))
+
+
+REGISTRY.register(ToolSpec(
+    name="codesys.task.add_call",
+    description=(
+        "Have a task call a POU (a PROGRAM). Appends to the task's call list, "
+        "or inserts at `index` (0 = called first). CODESYS itself accepts any "
+        "name here, so this checks that the POU exists and is not already "
+        "called: an existing call returns `added: false, existed: true`. Pass "
+        "`allow_missing` for a program that comes from a library. Returns the "
+        "call list afterwards."
+    ),
+    input_schema={
+        "type": "object",
+        "properties": {
+            "pou": {"type": "string", "description": "POU name, e.g. 'PLC_PRG'."},
+            "task": {"type": "string", "description": "Task name; default the only task."},
+            "index": {"type": "integer", "minimum": 0, "description": "Position in the call order; default last."},
+            "comment": {"type": "string"},
+            "allow_missing": {"type": "boolean", "description": "Skip the check that the POU exists in the project."},
+            "allow_duplicate": {"type": "boolean", "description": "Add it even if the task already calls it."},
+            **_common(),
+        },
+        "required": ["pou"],
+        "additionalProperties": False,
+    },
+    handler=lambda ctx, args: _call(ctx, "task.add_call", args, 30.0),
+))
+
+
+REGISTRY.register(ToolSpec(
+    name="codesys.task.remove_call",
+    description=(
+        "Stop a task calling a POU: removes the call from the task, not the "
+        "POU from the project. Errors, listing what the task does call, if it "
+        "has no such call. Returns the call list afterwards."
+    ),
+    input_schema={
+        "type": "object",
+        "properties": {
+            "pou": {"type": "string", "description": "POU name as shown in task.list."},
+            "task": {"type": "string", "description": "Task name; default the only task."},
+            **_common(),
+        },
+        "required": ["pou"],
+        "additionalProperties": False,
+    },
+    handler=lambda ctx, args: _call(ctx, "task.remove_call", args, 30.0),
 ))

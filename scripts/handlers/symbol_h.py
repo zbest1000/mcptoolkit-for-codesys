@@ -114,3 +114,102 @@ def op_create_config(args):
                  "{attribute 'symbol' := 'readwrite'} (or 'read'/'write'/'none'), "
                  "set via pou.set_text; the config collects them at build."),
     }
+
+
+def _textual_objects(root):
+    """Every object under `root` that has a textual declaration."""
+    out = []
+
+    def visit(o, path):
+        try:
+            children = list(o.get_children(False))
+        except Exception:
+            children = []
+        for ch in children:
+            name = h._safe_name(ch)
+            here = path + "/" + name if path else name
+            try:
+                decl = getattr(ch, "textual_declaration", None)
+            except Exception:
+                decl = None
+            if decl is not None:
+                out.append((here, ch, decl))
+            visit(ch, here)
+
+    visit(root, "")
+    return out
+
+
+@_registry.handler("symbol.exported")
+def op_exported(args):
+    """Which variables the declarations mark for symbol export.
+
+    Reads the `{attribute 'symbol' := ...}` pragmas. This is what the symbol
+    configuration collects at the next build; it is not read back from the
+    configuration object, which the script API does not open up.
+    """
+    proj = h.resolve_project(args)
+    target = args.get("target")
+    if target:
+        obj = h.find_object(proj, target)
+        decl = getattr(obj, "textual_declaration", None)
+        if decl is None:
+            raise RuntimeError("'%s' has no textual declaration" % h._safe_name(obj))
+        objects = [(h._safe_name(obj), obj, decl)]
+    else:
+        objects = _textual_objects(proj)
+    rows = []
+    total = 0
+    for path, obj, decl in objects:
+        found = h.symbol_pragmas(h.get_text_object_content(decl))
+        if found["object"] is None and not found["variables"]:
+            continue
+        total += len(found["variables"])
+        rows.append({
+            "object": h._safe_name(obj), "path": path,
+            "whole_object": found["object"], "variables": found["variables"],
+        })
+    cfg_count = None
+    try:
+        cfg_count = len(_find_symbol_configs(_find_app(args)))
+    except Exception:
+        pass
+    out = {"objects": rows, "object_count": len(rows), "variable_count": total}
+    if cfg_count is not None:
+        out["symbol_configs"] = cfg_count
+        if cfg_count == 0 and rows:
+            out["note"] = ("Nothing is exported yet: the application has no "
+                           "symbol configuration. Add one with symbol.create_config.")
+    return out
+
+
+@_registry.handler("symbol.set")
+def op_set(args):
+    """Set, change or clear the symbol access of a variable or a whole object."""
+    target = args.get("target")
+    if not target:
+        raise RuntimeError("symbol.set: 'target' is required")
+    access = args.get("access", "readwrite")
+    if access is not None and str(access).strip().lower() in ("remove", "clear", ""):
+        access = None
+    proj = h.resolve_project(args)
+    obj = h.find_object(proj, target)
+    decl = getattr(obj, "textual_declaration", None)
+    if decl is None:
+        raise RuntimeError("'%s' has no textual declaration" % h._safe_name(obj))
+    names = args.get("names")
+    if not names:
+        names = [args.get("name")] if args.get("name") else [None]
+    text = h.get_text_object_content(decl) or ""
+    results = []
+    any_change = False
+    for n in names:
+        text, previous, changed = h.set_symbol_pragma(text, n, access)
+        any_change = any_change or changed
+        results.append({
+            "variable": n if n is not None else "(whole object)",
+            "before": previous, "after": access, "changed": changed,
+        })
+    if any_change:
+        h.set_text_object_content(decl, text)
+    return {"object": h._safe_name(obj), "changed": any_change, "symbols": results}

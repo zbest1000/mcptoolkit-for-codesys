@@ -1,10 +1,9 @@
 """Symbol Configuration MCP tools.
 
-SP22 scripting only lets you create the configuration object and toggle its
+The script API only lets you create the configuration object and toggle its
 top-level flags (comments export, OPC-UA support). Which variables are exported
-is controlled by the `{attribute 'symbol' := ...}` pragma in declarations, not
-by per-symbol scripting — so these tools cover create + list, and the pragma is
-written through `pou.set_text`.
+is controlled by the `{attribute 'symbol' := ...}` pragma in declarations, so
+`symbol.exported` and `symbol.set` read and edit those pragmas.
 """
 from __future__ import annotations
 
@@ -68,4 +67,57 @@ REGISTRY.register(ToolSpec(
         "additionalProperties": False,
     },
     handler=lambda ctx, args: _call(ctx, "symbol.list", args, 30.0),
+))
+
+
+REGISTRY.register(ToolSpec(
+    name="codesys.symbol.exported",
+    description=(
+        "List the variables marked for symbol export (OPC UA / comms) and "
+        "their access (read / write / readwrite / none), per POU or GVL, "
+        "across the project or for one `target`. Reads the "
+        "`{attribute 'symbol' := ...}` pragmas in the declarations, which is "
+        "what the symbol configuration collects at the next build. "
+        "`whole_object` is a pragma that exports every variable of the object."
+    ),
+    input_schema={
+        "type": "object",
+        "properties": {
+            "target": {"type": "string", "description": "One POU/GVL; default the whole project."},
+            **_common(),
+        },
+        "additionalProperties": False,
+    },
+    handler=lambda ctx, args: _call(ctx, "symbol.exported", args, 60.0),
+))
+
+
+REGISTRY.register(ToolSpec(
+    name="codesys.symbol.set",
+    description=(
+        "Set, change or clear the symbol export of variables in one POU/GVL "
+        "without rewriting its declaration. `access` is read / write / "
+        "readwrite (default) / none, or `remove` to take the pragma away. "
+        "Give `name` or `names` for variables; give neither to mark the whole "
+        "object. An existing pragma is replaced, never doubled. Returns "
+        "before/after per symbol. Needs a symbol configuration "
+        "(`symbol.create_config`) and a build to take effect."
+    ),
+    input_schema={
+        "type": "object",
+        "properties": {
+            "target": {"type": "string", "description": "POU or GVL name."},
+            "name": {"type": "string", "description": "One variable."},
+            "names": {"type": "array", "items": {"type": "string"}, "description": "Several variables."},
+            "access": {
+                "type": "string",
+                "enum": ["read", "write", "readwrite", "none", "remove"],
+                "default": "readwrite",
+            },
+            "project_path": {"type": "string"},
+        },
+        "required": ["target"],
+        "additionalProperties": False,
+    },
+    handler=lambda ctx, args: _call(ctx, "symbol.set", args, 30.0),
 ))

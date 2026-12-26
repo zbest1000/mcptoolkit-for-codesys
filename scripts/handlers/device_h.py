@@ -643,3 +643,141 @@ def op_update(args):
             "version": chosen["version"],
         },
     }
+
+
+# ---------------------------------------------------------------------------
+# Communication path and simulation
+#
+# A device node carries the gateway and the address online.login connects to:
+# get_gateway() / get_address() / set_gateway_and_address(), and
+# set_simulation_mode() to run the application inside CODESYS with no PLC.
+# Gateways come from online.gateways (name, guid, perform_network_scan()).
+# Seen on SP22 P1.
+# ---------------------------------------------------------------------------
+
+def _gateways():
+    return list(h.online_obj().gateways)
+
+
+def _gateway_summary(gw):
+    out = {"name": str(getattr(gw, "name", "")), "guid": str(getattr(gw, "guid", ""))}
+    try:
+        params = gw.config_params
+        out["config"] = [str(params[k]) for k in params]
+    except Exception:
+        pass
+    return out
+
+
+def _resolve_gateway(name):
+    gws = _gateways()
+    if not gws:
+        raise RuntimeError("CODESYS has no gateway configured.")
+    if name:
+        for gw in gws:
+            if str(gw.name) == name or str(gw.guid).lower() == str(name).lower():
+                return gw
+        raise RuntimeError(
+            "No gateway named '" + str(name) + "'. Configured: "
+            + ", ".join(str(g.name) for g in gws) + "."
+        )
+    if len(gws) > 1:
+        raise RuntimeError(
+            "Several gateways (" + ", ".join(str(g.name) for g in gws)
+            + "); pass 'gateway'."
+        )
+    return gws[0]
+
+
+def _communication(dev):
+    out = {"device": h._safe_name(dev)}
+    try:
+        guid = str(dev.get_gateway())
+        out["gateway_guid"] = guid
+        out["gateway"] = None
+        for gw in _gateways():
+            if str(gw.guid).lower() == guid.lower():
+                out["gateway"] = str(gw.name)
+    except Exception as exc:  # noqa: BLE001
+        out["gateway_error"] = str(exc)[:200]
+    try:
+        out["address"] = str(dev.get_address())
+    except Exception as exc:  # noqa: BLE001
+        out["address_error"] = str(exc)[:200]
+    try:
+        out["simulation"] = bool(dev.get_simulation_mode())
+    except Exception:
+        out["simulation"] = None
+    return out
+
+
+@_registry.handler("device.communication")
+def op_communication(args):
+    """Where online.login will connect: gateway, address, simulation mode."""
+    proj = h.resolve_project(args)
+    dev = _resolve_device(proj, args)
+    out = _communication(dev)
+    out["gateways"] = [_gateway_summary(g) for g in _gateways()]
+    if out.get("gateway_guid") and out.get("gateway") is None:
+        out["note"] = ("The gateway stored in the project is not configured in "
+                       "this CODESYS. Set one with device.set_communication.")
+    return out
+
+
+@_registry.handler("device.set_communication")
+def op_set_communication(args):
+    proj = h.resolve_project(args)
+    dev = _resolve_device(proj, args)
+    before = _communication(dev)
+    address = args.get("address")
+    ip = args.get("ip")
+    did = False
+    if address and ip:
+        raise RuntimeError("device.set_communication: give 'address' or 'ip', not both.")
+    if address or ip:
+        gw = _resolve_gateway(args.get("gateway"))
+        if address:
+            dev.set_gateway_and_address(gw.guid, str(address))
+        else:
+            port = args.get("port")
+            if port is None:
+                dev.set_gateway_and_ip_address(gw, str(ip))
+            else:
+                from System import UInt16
+                dev.set_gateway_and_ip_address(gw, str(ip), UInt16(int(port)))
+        did = True
+    elif args.get("gateway"):
+        raise RuntimeError(
+            "device.set_communication: 'gateway' needs an 'address' or an 'ip'.")
+    if args.get("simulation") is not None:
+        dev.set_simulation_mode(bool(args["simulation"]))
+        did = True
+    if not did:
+        raise RuntimeError(
+            "device.set_communication: provide 'address' or 'ip' (with an "
+            "optional 'gateway'), and/or 'simulation'."
+        )
+    after = _communication(dev)
+    return {"device": h._safe_name(dev), "before": before, "after": after,
+            "changed": before != after}
+
+
+@_registry.handler("device.scan_network")
+def op_scan_network(args):
+    """Ask a gateway which PLCs it can see. Touches no project."""
+    gw = _resolve_gateway(args.get("gateway"))
+    targets = []
+    for t in gw.perform_network_scan():
+        row = {}
+        for a in dir(t):
+            if a.startswith("_"):
+                continue
+            try:
+                v = getattr(t, a)
+            except Exception:
+                continue
+            if callable(v):
+                continue
+            row[a] = str(v)[:200]
+        targets.append(row)
+    return {"gateway": str(gw.name), "count": len(targets), "targets": targets}

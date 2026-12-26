@@ -622,3 +622,172 @@ def resolve_library_name(name, installed, version=None):
         return None, candidates
     best = matches[0]
     return "{}, * ({})".format(best.get("title"), best.get("company")), candidates
+
+
+# CLR enum member names of _3S.CoDeSys.TaskConfig.KindOfTask, keyed by the
+# spelling a caller may use.
+_TASK_KINDS = {
+    "cyclic": "Cyclic",
+    "freewheeling": "Freewheeling",
+    "event": "Event",
+    "externalevent": "ExternalEvent",
+    "status": "Status",
+    "parentsynchron": "ParentSynchron",
+}
+
+
+def task_kind_member(kind):
+    """Map a task type as a caller writes it to the KindOfTask member name.
+
+    Case, spaces, "-" and "_" are ignored, so "external_event",
+    "External Event" and "ExternalEvent" are the same. Raises RuntimeError
+    naming the valid choices otherwise.
+    """
+    key = str(kind or "").lower()
+    for ch in (" ", "_", "-"):
+        key = key.replace(ch, "")
+    if key in _TASK_KINDS:
+        return _TASK_KINDS[key]
+    raise RuntimeError(
+        "Unknown task type '" + str(kind) + "'. Use one of: cyclic, "
+        "freewheeling, event, external_event, status, parent_synchron."
+    )
+
+
+# ---------------------------------------------------------------------------
+# Symbol pragmas
+# ---------------------------------------------------------------------------
+import re as _re_sym
+
+SYMBOL_ACCESS = ("read", "write", "readwrite", "none")
+
+_SYM_PRAGMA_RE = _re_sym.compile(
+    r"^\s*\{\s*attribute\s+'symbol'\s*:=\s*'([A-Za-z]+)'\s*\}\s*$", _re_sym.I)
+_ANY_PRAGMA_RE = _re_sym.compile(r"^\s*\{.*\}\s*$")
+_VAR_DECL_RE = _re_sym.compile(
+    r"^(\s*)([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)\s*(?:AT\s+%\S+\s*)?:(?!=)", _re_sym.I)
+_HEADER_RE = _re_sym.compile(
+    r"^(\s*)(PROGRAM|FUNCTION_BLOCK|FUNCTION|VAR_GLOBAL|TYPE|INTERFACE|METHOD|"
+    r"PROPERTY)\b", _re_sym.I)
+
+
+def _decl_names(line):
+    m = _VAR_DECL_RE.match(line)
+    if not m:
+        return []
+    return [n.strip() for n in m.group(2).split(",")]
+
+
+def _pragma_above(lines, index):
+    """Index of the symbol pragma among the pragma lines directly above
+    lines[index], or None."""
+    i = index - 1
+    while i >= 0 and _ANY_PRAGMA_RE.match(lines[i]):
+        if _SYM_PRAGMA_RE.match(lines[i]):
+            return i
+        i -= 1
+    return None
+
+
+def _header_index(lines):
+    for i in range(len(lines)):
+        if _HEADER_RE.match(lines[i]):
+            return i
+    return None
+
+
+def symbol_pragmas(decl_text):
+    """Which symbols a declaration exports.
+
+    Returns {"object": access-or-None, "variables": {name: access}}. "object"
+    is the pragma above the PROGRAM / VAR_GLOBAL / ... line, which exports
+    every variable of the object; a variable's own pragma overrides it.
+    """
+    lines = (decl_text or "").replace("\r\n", "\n").split("\n")
+    out = {"object": None, "variables": {}}
+    head = _header_index(lines)
+    if head is not None:
+        at = _pragma_above(lines, head)
+        if at is not None:
+            out["object"] = _SYM_PRAGMA_RE.match(lines[at]).group(1).lower()
+    for i in range(len(lines)):
+        names = _decl_names(lines[i])
+        if not names:
+            continue
+        at = _pragma_above(lines, i)
+        if at is None:
+            continue
+        access = _SYM_PRAGMA_RE.match(lines[at]).group(1).lower()
+        for n in names:
+            out["variables"][n] = access
+    return out
+
+
+def set_symbol_pragma(decl_text, name, access):
+    """Set, change or clear a symbol pragma in a declaration.
+
+    `name` is a variable, or None for the whole object (the pragma goes above
+    its PROGRAM / VAR_GLOBAL / ... line). `access` is one of SYMBOL_ACCESS, or
+    None to take the pragma away. An existing pragma is replaced, never
+    doubled. Returns (new_text, previous_access_or_None, changed).
+    Raises RuntimeError if the variable or the header line is not there.
+    """
+    if access is not None:
+        access = str(access).strip().lower()
+        if access not in SYMBOL_ACCESS:
+            raise RuntimeError("access must be one of: " + ", ".join(SYMBOL_ACCESS))
+    text = decl_text or ""
+    newline = "\r\n" if "\r\n" in text else "\n"
+    lines = text.replace("\r\n", "\n").split("\n")
+    target = None
+    if name is None:
+        target = _header_index(lines)
+        if target is None:
+            raise RuntimeError("no PROGRAM / VAR_GLOBAL / ... line found in the declaration")
+    else:
+        for i in range(len(lines)):
+            if name in _decl_names(lines[i]):
+                target = i
+                break
+        if target is None:
+            raise RuntimeError("variable '" + str(name) + "' is not declared here")
+    at = _pragma_above(lines, target)
+    previous = None
+    if at is not None:
+        previous = _SYM_PRAGMA_RE.match(lines[at]).group(1).lower()
+    if previous == access:
+        return text, previous, False
+    indent = _re_sym.match(r"^(\s*)", lines[target]).group(1)
+    if access is None:
+        del lines[at]
+    else:
+        pragma = indent + "{attribute 'symbol' := '" + access + "'}"
+        if at is not None:
+            lines[at] = pragma
+        else:
+            lines.insert(target, pragma)
+    return newline.join(lines), previous, True
+
+
+def same_iec_value(current, new):
+    """True if writing `new` would leave `current` as it is.
+
+    CODESYS reads values back typed ("INT#1", "TRUE", "REAL#1.5"); callers
+    write them plain ("1", "true", 1.5). Compares numbers as numbers and
+    everything else as case-insensitive text, ignoring the type prefix.
+    When unsure it answers False: a preview should not promise "no change".
+    """
+    def strip(v):
+        s = str(v).strip()
+        if "#" in s and not s.startswith("'") and not s.startswith('"'):
+            head, tail = s.split("#", 1)
+            # T#1s, TIME#1s, 16#FF keep their prefix: it is part of the value.
+            if head.upper() not in ("T", "TIME", "LTIME", "D", "DATE", "DT", "TOD",
+                                    "DATE_AND_TIME", "TIME_OF_DAY", "2", "8", "16"):
+                s = tail
+        return s
+    a, b = strip(current), strip(new)
+    try:
+        return float(a) == float(b)
+    except (TypeError, ValueError):
+        return a.lower() == b.lower()

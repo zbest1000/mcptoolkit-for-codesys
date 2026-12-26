@@ -350,6 +350,80 @@ def op_force(args):
     return {"forced": list(forces.keys())}
 
 
+_RESET_EFFECT = {
+    "warm": "re-initialises all variables except RETAIN and PERSISTENT ones",
+    "cold": "re-initialises all variables including RETAIN ones; PERSISTENT ones are kept",
+    "origin": "removes the application from the PLC and clears all variables, RETAIN and PERSISTENT included",
+}
+
+
+def _targets(args, plural):
+    targets = args.get(plural)
+    if not targets:
+        expr = args.get("expression")
+        val = args.get("value")
+        if expr is None or val is None:
+            raise RuntimeError(
+                "provide '" + plural + "' or both 'expression' and 'value'")
+        targets = {expr: val}
+    return targets
+
+
+@_registry.handler("online.preview")
+def op_preview(args):
+    """What an actuating op would do, without doing it. Only reads.
+
+    The host sends a `dry_run` here instead of to online.write / force /
+    reset / start, so nothing in this op may change the PLC.
+    """
+    action = (args.get("action") or "").strip().lower()
+    _, oapp = _online_app(args)
+    state = str(getattr(oapp, "application_state", ""))
+    out = {"dry_run": True, "action": action, "application_state": state,
+           "changed_nothing": True}
+    if action in ("write", "force"):
+        targets = _targets(args, "writes" if action == "write" else "forces")
+        exprs = list(targets.keys())
+        rows = []
+        for expr in exprs:
+            row = {"expression": expr, "new": str(targets[expr])}
+            try:
+                row["current"] = _value_to_jsonable(oapp.read_value(expr))
+                row["would_change"] = not h.same_iec_value(row["current"], row["new"])
+            except Exception as exc:  # noqa: BLE001
+                # Read one by one so a single bad expression is named
+                # instead of failing the whole preview.
+                row["error"] = str(exc)[:200]
+            rows.append(row)
+        out["would_" + action] = rows
+        out["unreadable"] = [r["expression"] for r in rows if "error" in r]
+        try:
+            out["already_forced"] = [str(x) for x in oapp.get_forced_expressions()]
+        except Exception:
+            out["already_forced"] = []
+        if action == "write":
+            overridden = [e for e in exprs if e in out["already_forced"]]
+            if overridden:
+                out["note"] = ("Forced, so a write will not stick: "
+                               + ", ".join(overridden))
+    elif action == "reset":
+        kind = (args.get("kind") or "warm").strip().lower()
+        if kind == "original":
+            kind = "origin"
+        if kind not in _RESET_EFFECT:
+            raise RuntimeError("Unknown reset kind: " + repr(kind))
+        out["kind"] = kind
+        out["would"] = "A " + kind + " reset " + _RESET_EFFECT[kind] + "."
+        out["stops_running_application"] = bool(args.get("force_kill", True)) and state.lower() == "run"
+    elif action == "start":
+        out["would"] = ("Nothing: the application is already running."
+                        if state.lower() == "run"
+                        else "Start the application (now: " + state + ").")
+    else:
+        raise RuntimeError("online.preview: unknown action " + repr(action))
+    return out
+
+
 @_registry.handler("online.snapshot")
 def op_snapshot(args):
     """Read several IEC expressions at one instant and stamp the result with a

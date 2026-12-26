@@ -11,6 +11,8 @@ Run with:  MCPTOOLKIT_LIVE=1 pytest tests/integration -v
 """
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from mcptoolkit_for_codesys.ipc import IpcClient
@@ -167,6 +169,33 @@ async def test_symbol_config_live(ipc: IpcClient, scratch_project: str, template
     assert again.get("existed") is True  # idempotent
     after = await _ok(ipc, "symbol.list", {})
     assert after["count"] == 1
+
+    # Reading and editing which symbols are exported
+    exported = await _ok(ipc, "symbol.exported", {})
+    prg = next(o for o in exported["objects"] if o["object"] == "PLC_PRG")
+    assert prg["variables"] == {"gCount": "readwrite"} and prg["whole_object"] is None
+    await _ok(ipc, "pou.add_variable", {"target": "PLC_PRG", "name": "rTemp", "type": "REAL"})
+    changed = await _ok(ipc, "symbol.set", {
+        "target": "PLC_PRG", "names": ["gCount", "rTemp"], "access": "read",
+    })
+    assert changed["changed"] is True
+    assert {r["variable"]: (r["before"], r["after"]) for r in changed["symbols"]} == {
+        "gCount": ("readwrite", "read"), "rTemp": (None, "read"),
+    }
+    same = await _ok(ipc, "symbol.set", {"target": "PLC_PRG", "name": "rTemp", "access": "read"})
+    assert same["changed"] is False
+    # The older tool no longer stacks a second pragma on the variable.
+    await _ok(ipc, "pou.add_symbol_pragma", {"target": "PLC_PRG", "name": "rTemp", "access": "read"})
+    decl = (await _ok(ipc, "pou.get_text", {"target": "PLC_PRG"}))["declaration"]
+    assert decl.count("'symbol'") == 2
+    cleared = await _ok(ipc, "symbol.set", {"target": "PLC_PRG", "name": "rTemp", "access": "remove"})
+    assert cleared["symbols"][0]["before"] == "read" and cleared["changed"] is True
+    one = await _ok(ipc, "symbol.exported", {"target": "PLC_PRG"})
+    assert one["objects"][0]["variables"] == {"gCount": "read"}
+    assert one["symbol_configs"] == 1
+    unknown = await ipc.call("symbol.set", {"target": "PLC_PRG", "name": "nope"})
+    assert unknown.status == "error" and "nope" in (unknown.error or "")
+
     built = await _ok(ipc, "build.build", {}, timeout=180.0)
     assert built["errors"] == 0
 
@@ -212,6 +241,46 @@ async def test_tasks_vars_library_live(ipc: IpcClient, scratch_project: str, tem
     assert setres["changed"]["interval"]["after"] == "t#20ms"
     assert setres["changed"]["priority"]["after"] == "5"
 
+    # POU calls of a task, and the task type
+    await _ok(ipc, "pou.create", {"name": "Second", "type": "program"})
+    added = await _ok(ipc, "task.add_call", {"task": "MainTask", "pou": "Second"})
+    assert added["added"] is True
+    assert added["pou_calls"] == ["PLC_PRG", "Second"]
+    again = await _ok(ipc, "task.add_call", {"task": "MainTask", "pou": "Second"})
+    assert again["added"] is False and again["existed"] is True
+    assert again["pou_calls"] == ["PLC_PRG", "Second"]
+    missing = await ipc.call("task.add_call", {"task": "MainTask", "pou": "NoSuchProgram"})
+    assert missing.status == "error" and "NoSuchProgram" in (missing.error or "")
+    first = await _ok(ipc, "pou.create", {"name": "First", "type": "program"})
+    assert first["name"] == "First"
+    inserted = await _ok(ipc, "task.add_call", {"task": "MainTask", "pou": "First", "index": 0})
+    assert inserted["pou_calls"] == ["First", "PLC_PRG", "Second"]
+    removed = await _ok(ipc, "task.remove_call", {"task": "MainTask", "pou": "First"})
+    assert removed["removed"] == 1
+    assert removed["pou_calls"] == ["PLC_PRG", "Second"]
+    not_called = await ipc.call("task.remove_call", {"task": "MainTask", "pou": "First"})
+    assert not_called.status == "error" and "PLC_PRG" in (not_called.error or "")
+    # The POU itself is untouched by removing its call.
+    assert (await _ok(ipc, "pou.get_text", {"target": "First"})) is not None
+
+    kind = await _ok(ipc, "task.set", {"name": "MainTask", "kind": "freewheeling"})
+    assert kind["changed"]["kind"] == {"before": "Cyclic", "after": "Freewheeling"}
+    bad_kind = await ipc.call("task.set", {"name": "MainTask", "kind": "sometimes"})
+    assert bad_kind.status == "error" and "cyclic" in (bad_kind.error or "")
+    await _ok(ipc, "task.set", {"name": "MainTask", "kind": "cyclic"})
+    made = await _ok(ipc, "task.create", {
+        "name": "OnStart", "kind": "event", "event": "PLC_PRG.xGo", "priority": "3",
+    })
+    assert made["kind"] == "Event" and made["event"] == "PLC_PRG.xGo"
+    await _ok(ipc, "task.add_call", {"task": "OnStart", "pou": "Second", "allow_duplicate": True})
+    listed = await _ok(ipc, "task.list", {})
+    on_start = next(t for t in listed["tasks"] if t["name"] == "OnStart")
+    assert on_start["kind"] == "Event" and on_start["pou_calls"] == ["Second"]
+    await _ok(ipc, "task.remove_call", {"task": "MainTask", "pou": "Second"})
+    # Leave a project that builds: an event task needs a real trigger variable,
+    # so turn it into an ordinary cyclic task that still calls Second.
+    await _ok(ipc, "task.set", {"name": "OnStart", "kind": "cyclic", "interval": "t#100ms"})
+
     # Variable-level POU editing
     await _ok(ipc, "pou.set_text", {
         "target": "PLC_PRG",
@@ -243,3 +312,100 @@ async def test_tasks_vars_library_live(ipc: IpcClient, scratch_project: str, tem
 
     built = await _ok(ipc, "build.build", {}, timeout=180.0)
     assert built["errors"] == 0
+
+
+@pytest.mark.asyncio
+async def test_online_cycle_in_simulation(ipc: IpcClient, scratch_project: str, templates_dir: str):
+    """The whole online path with no PLC: simulation mode, login, run, read,
+    write, force, the dry runs, reset, logout."""
+    await _ok(ipc, "project.create_standard", {
+        "path": scratch_project, "overwrite": True, "templates_dir": templates_dir,
+    }, timeout=120.0)
+    await _ok(ipc, "device.update", {"type": 4096, "id": "0000 0004"}, timeout=180.0)
+    await _ok(ipc, "pou.set_text", {
+        "target": "PLC_PRG",
+        "declaration": ("PROGRAM PLC_PRG\nVAR\n\tiCount : INT;\n\tiStep : INT := 1;\n"
+                        "\txFlag : BOOL;\nEND_VAR"),
+        "implementation": "iCount := iCount + iStep;",
+    })
+    built = await _ok(ipc, "build.build", {}, timeout=180.0)
+    assert built["errors"] == 0
+
+    # Communication path
+    comm = await _ok(ipc, "device.communication", {})
+    assert comm["simulation"] is False
+    if comm["gateways"]:
+        gateway = comm["gateways"][0]["name"]
+        path = await _ok(ipc, "device.set_communication", {"gateway": gateway, "address": "0301.A05B"})
+        assert path["after"]["address"] == "0301.A05B" and path["after"]["gateway"] == gateway
+        no_gw = await ipc.call("device.set_communication", {"gateway": "NoSuchGateway", "address": "0301"})
+        assert no_gw.status == "error" and gateway in (no_gw.error or "")
+    else:
+        # An install where no gateway was ever configured: say so, do not guess.
+        no_gw = await ipc.call("device.set_communication", {"address": "0301"})
+        assert no_gw.status == "error" and "no gateway" in (no_gw.error or "").lower()
+    sim = await _ok(ipc, "device.set_communication", {"simulation": True})
+    assert sim["after"]["simulation"] is True and sim["changed"] is True
+
+    try:
+        login = await _ok(ipc, "online.login", {}, timeout=180.0)
+        assert login["logged_in"] is True
+
+        # A dry run of start changes nothing.
+        would_start = await _ok(ipc, "online.preview", {"action": "start"})
+        assert would_start["changed_nothing"] is True
+        assert (await _ok(ipc, "online.state", {}))["application_state"] == "stop"
+
+        await _ok(ipc, "online.start", {})
+        assert (await _ok(ipc, "online.state", {}))["application_state"] == "run"
+        first = (await _ok(ipc, "online.read", {"expression": "PLC_PRG.iCount"}))["values"]["PLC_PRG.iCount"]
+        await asyncio.sleep(1.0)
+        second = (await _ok(ipc, "online.read", {"expression": "PLC_PRG.iCount"}))["values"]["PLC_PRG.iCount"]
+        assert first != second, "the counter should be running"
+
+        # A dry run of a write shows current next to new, names a bad
+        # expression, and writes nothing.
+        preview = await _ok(ipc, "online.preview", {
+            "action": "write",
+            "writes": {"PLC_PRG.iStep": 0, "PLC_PRG.xFlag": "FALSE", "PLC_PRG.nope": 1},
+        })
+        rows = {r["expression"]: r for r in preview["would_write"]}
+        assert rows["PLC_PRG.iStep"]["current"] == "INT#1"
+        assert rows["PLC_PRG.iStep"]["would_change"] is True
+        assert rows["PLC_PRG.xFlag"]["would_change"] is False
+        assert preview["unreadable"] == ["PLC_PRG.nope"]
+        still = (await _ok(ipc, "online.read", {"expression": "PLC_PRG.iStep"}))["values"]["PLC_PRG.iStep"]
+        assert still == "INT#1"
+
+        # The real write changes the program's behaviour: the counter stops.
+        await _ok(ipc, "online.write", {"expression": "PLC_PRG.iStep", "value": 0})
+        await asyncio.sleep(0.5)
+        a = (await _ok(ipc, "online.read", {"expression": "PLC_PRG.iCount"}))["values"]["PLC_PRG.iCount"]
+        await asyncio.sleep(1.0)
+        b = (await _ok(ipc, "online.read", {"expression": "PLC_PRG.iCount"}))["values"]["PLC_PRG.iCount"]
+        assert a == b, "the counter should have stopped"
+
+        # Force, and what the dry runs say about a forced variable.
+        await _ok(ipc, "online.force", {"expression": "PLC_PRG.xFlag", "value": "TRUE"})
+        assert (await _ok(ipc, "online.forced", {}))["forced"] == ["PLC_PRG.xFlag"]
+        would_write = await _ok(ipc, "online.preview", {
+            "action": "write", "expression": "PLC_PRG.xFlag", "value": "FALSE",
+        })
+        assert would_write["already_forced"] == ["PLC_PRG.xFlag"] and "note" in would_write
+        would_reset = await _ok(ipc, "online.preview", {"action": "reset", "kind": "cold"})
+        assert would_reset["stops_running_application"] is True
+        assert (await _ok(ipc, "online.state", {}))["application_state"] == "run"
+        await _ok(ipc, "online.unforce_all", {})
+        assert (await _ok(ipc, "online.forced", {}))["forced"] == []
+
+        await _ok(ipc, "online.stop", {})
+        await _ok(ipc, "online.reset", {"kind": "cold"})
+        after = (await _ok(ipc, "online.read", {
+            "expressions": ["PLC_PRG.iCount", "PLC_PRG.iStep"],
+        }))["values"]
+        assert after == {"PLC_PRG.iCount": "INT#0", "PLC_PRG.iStep": "INT#1"}
+    finally:
+        await ipc.call("online.logout", {}, timeout_s=60.0)
+    assert (await _ok(ipc, "online.state", {}))["is_logged_in"] is False
+    back = await _ok(ipc, "device.set_communication", {"simulation": False})
+    assert back["after"]["simulation"] is False
