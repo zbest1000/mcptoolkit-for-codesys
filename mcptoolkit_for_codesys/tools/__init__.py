@@ -96,6 +96,21 @@ def annotations_for(name: str) -> ToolAnnotations:
     )
 
 
+def wire_name(name: str) -> str:
+    """The name this tool is advertised and called by over MCP.
+
+    The Anthropic Messages API validates tool names against
+    `^[a-zA-Z0-9_-]{1,64}$`, which excludes the dot. A client that forwards
+    MCP tool names straight through -- claude.ai's remote connector, for one
+    -- gets the whole request rejected before any tool is called, so the
+    server is unusable there (issue #2).
+
+    Dots become underscores. The longest name is well inside 64 characters,
+    and `_normalized_collisions()` keeps the mapping injective.
+    """
+    return name.replace(".", "_")
+
+
 @dataclass
 class ToolSpec:
     name: str
@@ -105,7 +120,7 @@ class ToolSpec:
 
     def to_mcp_tool(self) -> Tool:
         return Tool(
-            name=self.name,
+            name=wire_name(self.name),
             description=self.description,
             inputSchema=self.input_schema,
             annotations=annotations_for(self.name),
@@ -117,12 +132,27 @@ class _Registry:
         self._tools: dict[str, ToolSpec] = {}
 
     def register(self, spec: ToolSpec) -> None:
-        if spec.name in self._tools:
-            raise ValueError(f"Tool already registered: {spec.name}")
-        self._tools[spec.name] = spec
+        key = wire_name(spec.name)
+        existing = self._tools.get(key)
+        if existing is not None:
+            # Either a true duplicate, or two dotted names that collapse onto
+            # the same wire name. The second would silently shadow a tool, so
+            # it is a hard error either way.
+            raise ValueError(
+                f"Tool already registered: {spec.name}"
+                if existing.name == spec.name
+                else f"Tool name collides on the wire: {spec.name} and "
+                     f"{existing.name} both normalize to {key}"
+            )
+        self._tools[key] = spec
 
     def get(self, name: str) -> ToolSpec | None:
-        return self._tools.get(name)
+        """Look a tool up by wire name, or by its dotted internal name.
+
+        Accepting both keeps older clients -- and every existing test and
+        doc that spells tools `codesys.project.open` -- working unchanged.
+        """
+        return self._tools.get(wire_name(name))
 
     def specs(self) -> list[ToolSpec]:
         return list(self._tools.values())

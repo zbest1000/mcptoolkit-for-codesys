@@ -8,10 +8,11 @@ down the whole tool surface.
 from __future__ import annotations
 
 import inspect
+import re
 
 import pytest
 
-from mcptoolkit_for_codesys.tools import REGISTRY, ToolSpec
+from mcptoolkit_for_codesys.tools import REGISTRY, ToolSpec, wire_name
 
 
 def all_specs() -> list[ToolSpec]:
@@ -91,7 +92,7 @@ class TestInputSchemas:
         """to_mcp_tool() shouldn't raise — the Tool model is what MCP serves."""
         for s in all_specs():
             tool = s.to_mcp_tool()
-            assert tool.name == s.name
+            assert tool.name == wire_name(s.name)
             assert tool.description == s.description
 
 
@@ -189,3 +190,82 @@ class TestHandlerSignature:
                 "tool '" + s.name + "' handler should accept (ctx, args); got "
                 + str([p.name for p in params])
             )
+
+
+class TestWireNames:
+    """Tool names as the Anthropic Messages API will accept them (issue #2).
+
+    The API validates tool names against `^[a-zA-Z0-9_-]{1,64}$`. A client
+    that forwards MCP names straight through -- claude.ai's remote connector
+    -- has the WHOLE request rejected if any name carries a dot, so not one
+    tool call is attempted. Dotted names stay the internal identity; the wire
+    name is what `list_tools` advertises and `call_tool` resolves.
+    """
+
+    WIRE_PATTERN = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
+
+    def test_every_advertised_name_is_api_valid(self):
+        offenders = [
+            s.to_mcp_tool().name
+            for s in all_specs()
+            if not self.WIRE_PATTERN.match(s.to_mcp_tool().name)
+        ]
+        assert offenders == []
+
+    def test_no_advertised_name_exceeds_the_length_cap(self):
+        assert all(len(s.to_mcp_tool().name) <= 64 for s in all_specs())
+
+    def test_dispatch_resolves_the_advertised_name(self):
+        """The half of the fix that matters most.
+
+        Renaming only the advertised name would turn "rejected by the API"
+        into "connects, and every tool call returns Unknown tool".
+        """
+        for s in all_specs():
+            assert REGISTRY.get(s.to_mcp_tool().name) is s
+
+    def test_dispatch_still_resolves_the_dotted_name(self):
+        """Back-compat: clients, docs and tests that spell the dotted form."""
+        for s in all_specs():
+            assert REGISTRY.get(s.name) is s
+
+    def test_unknown_name_still_resolves_to_nothing(self):
+        assert REGISTRY.get("codesys_definitely_not_a_tool") is None
+
+    def test_wire_names_are_unique(self):
+        wire = [s.to_mcp_tool().name for s in all_specs()]
+        assert len(wire) == len(set(wire))
+
+    def test_a_wire_collision_is_rejected_at_registration(self):
+        """Two dotted names that collapse onto one wire name must not
+        silently shadow each other."""
+        from mcptoolkit_for_codesys.tools import _Registry
+
+        reg = _Registry()
+        reg.register(ToolSpec(
+            name="codesys.a.b",
+            description="d",
+            input_schema={"type": "object"},
+            handler=lambda ctx, args: None,
+        ))
+        with pytest.raises(ValueError, match="collides on the wire"):
+            reg.register(ToolSpec(
+                name="codesys.a_b",
+                description="d",
+                input_schema={"type": "object"},
+                handler=lambda ctx, args: None,
+            ))
+
+    def test_a_true_duplicate_is_still_rejected(self):
+        from mcptoolkit_for_codesys.tools import _Registry
+
+        reg = _Registry()
+        spec = ToolSpec(
+            name="codesys.a.b",
+            description="d",
+            input_schema={"type": "object"},
+            handler=lambda ctx, args: None,
+        )
+        reg.register(spec)
+        with pytest.raises(ValueError, match="already registered"):
+            reg.register(spec)
