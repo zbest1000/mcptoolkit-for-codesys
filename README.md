@@ -323,6 +323,7 @@ overrides its env-var equivalent (see the precedence note above).
 | `MCPTOOLKIT_SP` | Prefer this CODESYS SP (e.g. `22`). |
 | `MCPTOOLKIT_HEADLESS` | `1` to launch with `--noUI`. |
 | `MCPTOOLKIT_STARTUP_TIMEOUT` | Seconds to wait for the watcher to come up. Raise it if the first CODESYS start after a reboot times out. |
+| `MCPTOOLKIT_TIMEOUT_SCALE` | Multiply every per-tool timeout, for slow machines (e.g. `2.5` in a VM). Default: `1.0`. |
 | `MCPTOOLKIT_LOG` | `DEBUG` / `INFO` / `WARNING` / `ERROR`. |
 | `MCPTOOLKIT_DEV` | Set to `1` to register the `_introspect` and `_eval` diagnostic ops in the watcher. These are NOT exposed as MCP tools — they're callable via direct file IPC into `<workdir>/commands/` — but `_eval` evaluates arbitrary IronPython in the watcher's namespace, so it's off by default. Useful for development/debugging API drift. Alternative: drop a sentinel file at `<workdir>/dev.flag` (same effect, no env-var needed). |
 
@@ -702,6 +703,20 @@ install (`C:\Program Files\CODESYS 3.5.22.10`), not mocked.
   rather than the literal path. It works — both the server and CODESYS see the
   same redirected folder — but the `commands/`/`results/` files won't be where you
   typed. Launching outside the Store app (for example over SSH) avoids the redirect.
+- **A soft PLC with user management shows a modal login dialog.** The first
+  login of an IDE session pops a *Login* dialog asking for device credentials.
+  Nothing answers it, so `codesys.online.login` times out and the host respawns
+  CODESYS — which looks like a crash. Log in once by hand in the IDE for that
+  session, or store the device credentials in the project.
+- **Project paths with non-ASCII characters cannot be opened.** The watcher runs
+  on IronPython 2.7 inside CODESYS and cannot open a path containing non-ASCII
+  characters. Text *inside* a project (comments, declarations) round-trips
+  correctly — that was a separate bug, since fixed. Keep project paths ASCII.
+- **Tool names are advertised with underscores, not dots.** The Anthropic
+  Messages API only accepts `^[a-zA-Z0-9_-]{1,64}$`, so `codesys.project.open`
+  goes on the wire as `codesys_project_open`. This document spells the dotted
+  form throughout because that is the internal name; the server accepts either
+  when a call comes in, so both work.
 - **`_eval` / `_introspect` are off by default.** These development-only watcher
   ops run arbitrary IronPython inside the IDE process, so they are never exposed as
   MCP tools and register only when `MCPTOOLKIT_DEV=1` or a `<workdir>/dev.flag`

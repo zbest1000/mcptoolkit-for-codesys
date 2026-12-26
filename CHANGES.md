@@ -22,6 +22,34 @@
   CODESYS to bring the watcher up. The default is 90 s, or 180 s with
   `--headless` - a cold headless start was measured at ~110 s, because the IDE
   rebuilds the profile's device repository before the script engine runs.
+- **Tool names are accepted by the Anthropic API** (#2). The API validates tool
+  names against `^[a-zA-Z0-9_-]{1,64}$`, which excludes the dot, so every
+  `codesys.<area>.<verb>` name was rejected and a client forwarding MCP names
+  straight through - claude.ai's remote connector - had the whole request
+  refused before any tool ran. Tools now go on the wire with underscores
+  (`codesys_project_open`). The dotted form is still the internal name and is
+  still accepted on the way in, so existing clients and docs keep working.
+- **The server stays up when it cannot find CODESYS** (#1). A failure to resolve
+  an install used to raise during startup; the MCP client read the exit as
+  "no tools" and showed an empty list with nothing to explain it. The server now
+  serves the full tool list regardless and answers every call with the
+  resolution failure and what to set - stderr from an MCP server is usually
+  invisible in the client, so a tool result is the only place a user reads it.
+- **Installs whose profile lives under `AdditionalFolders`** (#1). When
+  APInstaller reports an `InstallationPath` of `<root>/AdditionalFolders/Default`
+  while the binaries sit under `RootDirectory` (seen on SP19 Patch 7), discovery
+  skipped the install entirely. It now falls back to `RootDirectory` for the
+  executable and passes `--additionalfolder` so CODESYS can resolve the profile.
+  Derived for the `CODESYS_EXE`/`CODESYS_PROFILE` path too, and omitted for
+  ordinary installs so their command line is unchanged.
+- **`--timeout-scale` / `MCPTOOLKIT_TIMEOUT_SCALE`** (#4). Multiplies every
+  per-tool timeout. The defaults assume a local workstation; CODESYS in a VM or
+  driving a soft PLC is routinely 2-3x slower, and `project.open` giving up at
+  its 120 s default is the first wall such a user hits. The factor reaches the
+  deadline handed to the watcher as well as the host's own wait.
+- Documented three findings from the field (#8): the modal device-login dialog
+  on a soft PLC with user management, non-ASCII project *paths* (as opposed to
+  project *content*, fixed above), and the wire-name change.
 
 ## 0.2.2
 
