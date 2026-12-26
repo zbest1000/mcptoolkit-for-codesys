@@ -17,6 +17,8 @@ from mcptoolkit_for_codesys.watcher_manager import (
     WatcherManager,
     _parse_installations,
     pick_install,
+    script_engine_versions,
+    scripting_advice,
 )
 
 
@@ -362,3 +364,87 @@ class TestExplicitAdditionalFolder:
         exe, profile, _ = self._pair(tmp_path, profile_under_additional=False)
         install = pick_install(explicit_exe=exe, explicit_profile=profile)
         assert install.additional_folder is None
+
+
+class TestScriptEngineDetection:
+    """A profile with no Script Engine accepts `--runscript` and ignores it.
+
+    CODESYS starts, runs nothing and exits 0, so the only symptom is a watcher
+    that never signals ready. The old message ("check that watcher.py path and
+    --profile are correct") sent the user after two things that were already
+    right.
+
+    An earlier attempt at this read the profile XML for a "script" hint. That
+    was wrong and these tests exist partly to stop it coming back: a profile
+    lists only EXCLUDED and version-PINNED plugins, so absence means "use the
+    default", not "absent". It reported missing for an SP19 P7 install whose
+    Script Engine works. The check is now what is on disk.
+    """
+
+    GUID = "dc937c18-e9f0-434d-85b7-1b8f499e378a"
+
+    def _install(self, root: Path, additional: Path | None = None) -> CodesysInstall:
+        return CodesysInstall(
+            key="CODESYS 3.5 SP22 (64 bit)",
+            version="Patch 6",
+            install_dir=root,
+            exe=root / "Common" / "CODESYS.exe",
+            profile=(additional or root) / "Profiles" / "CODESYS V3.5 SP22 Patch 6.profile.xml",
+            sp=22,
+            patch=6,
+            additional_folder=additional,
+        )
+
+    def _plant(self, plugins: Path, version: str) -> None:
+        (plugins / self.GUID / version).mkdir(parents=True)
+
+    def test_finds_the_engine_in_a_normal_install(self, tmp_path: Path):
+        self._plant(tmp_path / "PlugIns", "4.2.0.0")
+        install = self._install(tmp_path)
+        assert script_engine_versions(install) == ["4.2.0.0"]
+        assert scripting_advice(install) is None
+
+    def test_finds_the_engine_under_the_additional_folder(self, tmp_path: Path):
+        """The split layout keeps plugins beside the profile, not at the root."""
+        additional = tmp_path / "AdditionalFolders" / "Default"
+        self._plant(additional / "PlugIns", "4.1.0.0")
+        install = self._install(tmp_path, additional=additional)
+        assert script_engine_versions(install) == ["4.1.0.0"]
+        assert scripting_advice(install) is None
+
+    def test_plugin_dir_without_the_engine_is_a_definite_no(self, tmp_path: Path):
+        (tmp_path / "PlugIns" / "some-other-plugin" / "1.0.0.0").mkdir(parents=True)
+        install = self._install(tmp_path)
+        assert script_engine_versions(install) == []
+        advice = scripting_advice(install)
+        assert advice is not None
+        assert "CODESYS Scripting" in advice
+        assert "CODESYS V3.5 SP22 Patch 6" in advice
+
+    def test_no_plugin_dir_at_all_is_unknown(self, tmp_path: Path):
+        """Never diagnose from a check that could not run."""
+        install = self._install(tmp_path)
+        assert script_engine_versions(install) is None
+        assert scripting_advice(install) is None
+
+    def test_engine_in_either_root_is_enough(self, tmp_path: Path):
+        additional = tmp_path / "AdditionalFolders" / "Default"
+        (additional / "PlugIns").mkdir(parents=True)        # present, empty
+        self._plant(tmp_path / "PlugIns", "4.2.0.0")        # engine at the root
+        install = self._install(tmp_path, additional=additional)
+        assert script_engine_versions(install) == ["4.2.0.0"]
+        assert scripting_advice(install) is None
+
+    def test_multiple_versions_are_all_reported(self, tmp_path: Path):
+        self._plant(tmp_path / "PlugIns", "4.1.0.0")
+        self._plant(tmp_path / "PlugIns", "4.2.0.0")
+        assert script_engine_versions(self._install(tmp_path)) == ["4.1.0.0", "4.2.0.0"]
+
+    def test_a_file_named_like_the_engine_is_not_a_plugin(self, tmp_path: Path):
+        """Only directories count; iterdir would otherwise pick up stray files."""
+        plugins = tmp_path / "PlugIns" / self.GUID
+        plugins.mkdir(parents=True)
+        (plugins / "readme.txt").write_text("x", encoding="utf-8")
+        install = self._install(tmp_path)
+        assert script_engine_versions(install) == []
+        assert scripting_advice(install) is not None

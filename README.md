@@ -703,6 +703,16 @@ install (`C:\Program Files\CODESYS 3.5.22.10`), not mocked.
   rather than the literal path. It works — both the server and CODESYS see the
   same redirected folder — but the `commands/`/`results/` files won't be where you
   typed. Launching outside the Store app (for example over SSH) avoids the redirect.
+- **An install without the CODESYS Scripting package does nothing.** The
+  Script Engine ships as a separate package. Without it CODESYS accepts
+  `--runscript`, ignores it, and exits with code 0, so the watcher never comes
+  up. Seen on a fresh CODESYS 3.5.22.60 install. The server now detects this
+  and names it in the error instead of blaming the watcher path. Fix it by
+  installing **CODESYS Scripting** into that installation with the CODESYS
+  Installer, or point `--sp` / `CODESYS_PROFILE` at one that has it.
+- **With two patches of the same service pack, the newer one wins.** `--sp 22`
+  picks SP22 Patch 6 over Patch 1. If only the older one has the Scripting
+  package, pass `CODESYS_EXE`/`CODESYS_PROFILE` to pin the one you want.
 - **A soft PLC with user management shows a modal login dialog.** The first
   login of an IDE session pops a *Login* dialog asking for device credentials.
   Nothing answers it, so `codesys.online.login` times out and the host respawns

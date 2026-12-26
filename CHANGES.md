@@ -50,6 +50,14 @@
 - Documented three findings from the field (#8): the modal device-login dialog
   on a soft PLC with user management, non-ASCII project *paths* (as opposed to
   project *content*, fixed above), and the wire-name change.
+- **A missing Script Engine is now named instead of guessed at.** An
+  installation without the CODESYS Scripting package accepts `--runscript`,
+  ignores it, and exits with code 0, so the watcher never signals ready. The
+  error said "check that watcher.py path and --profile are correct", which are
+  the two things most likely to be right. The startup failure and timeout paths
+  now check whether the Script Engine plugin is present for that installation
+  and, when it is demonstrably absent, say so and name the package to install.
+  A check that cannot run reports nothing rather than guessing.
 
 ## 0.2.2
 

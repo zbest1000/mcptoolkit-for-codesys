@@ -340,6 +340,73 @@ class CodesysInstall:
         return self.profile.stem.replace(".profile", "")
 
 
+# The CODESYS Script Engine ships as a plugin under this GUID. A profile that
+# cannot see it accepts `--runscript` and silently ignores it: CODESYS starts,
+# runs nothing, and exits 0, so the only symptom is a watcher that never
+# signals ready.
+SCRIPT_ENGINE_PLUGIN_GUID = "dc937c18-e9f0-434d-85b7-1b8f499e378a"
+
+
+def _plugin_roots(install: "CodesysInstall") -> list[Path]:
+    """Directories that can hold this install's plugins.
+
+    A normal install keeps them at `<install>/PlugIns`; a split install (the
+    `AdditionalFolders` layout) keeps them under the additional folder, which
+    is where its profile lives too.
+    """
+    roots = [install.install_dir]
+    if install.additional_folder:
+        roots.append(install.additional_folder)
+    return [root / "PlugIns" for root in roots]
+
+
+def script_engine_versions(install: "CodesysInstall") -> list[str] | None:
+    """ScriptEngine plugin versions available to `install`.
+
+    An empty list means the plugin directory exists but holds no Script
+    Engine. None means no plugin directory could be inspected at all, so the
+    question is unanswered -- the caller must not turn that into a diagnosis.
+
+    Verified against four installs on one machine: 3.5.22.10 -> 4.2.0.0,
+    3.5.20.10 -> 4.1.0.0, 3.5.19.70 -> 4.1.0.0, each matching the version the
+    running watcher reports, and 3.5.22.60 -> absent, which is exactly the
+    install whose watcher never comes up.
+    """
+    looked = False
+    found: list[str] = []
+    for plugins in _plugin_roots(install):
+        try:
+            if not plugins.is_dir():
+                continue
+            looked = True
+            engine = plugins / SCRIPT_ENGINE_PLUGIN_GUID
+            if engine.is_dir():
+                found.extend(sorted(d.name for d in engine.iterdir() if d.is_dir()))
+        except OSError:
+            continue
+    if not looked:
+        return None
+    return found
+
+
+def scripting_advice(install: "CodesysInstall") -> str | None:
+    """A sentence naming the missing Script Engine, or None if that isn't it.
+
+    Returns None both when the Script Engine IS present and when the check
+    could not run, so a startup failure is never misattributed to this.
+    """
+    versions = script_engine_versions(install)
+    if versions is None or versions:
+        return None
+    return (
+        f"The CODESYS Script Engine is not installed for "
+        f"'{install.profile_name()}', so CODESYS ignores --runscript and exits "
+        f"without starting the watcher. Install the 'CODESYS Scripting' "
+        f"package into this installation with the CODESYS Installer, or point "
+        f"--sp / CODESYS_PROFILE at an installation that has it."
+    )
+
+
 def _additional_folder(entry: dict, install_path: Path) -> Path | None:
     """The `--additionalfolder` argument for this install, or None.
 
@@ -848,17 +915,30 @@ class WatcherManager:
                 log.info("watcher ready in %.1fs", time.monotonic() - (deadline - self.startup_timeout_s))
                 return
             if not wp.is_running():
+                # Exit code 0 with no ready marker is the signature of a
+                # profile with no Script Engine: CODESYS accepted the command
+                # line, ignored --runscript, and shut down normally. Saying
+                # "check the watcher.py path and --profile" sends the user
+                # after two things that are already correct.
+                detail = scripting_advice(self.install) or (
+                    "Check that watcher.py path and --profile are correct."
+                )
                 raise RuntimeError(
-                    f"CODESYS exited before signaling ready (code={wp.proc.returncode}). "
-                    f"Check that watcher.py path and --profile are correct."
+                    f"CODESYS exited before signaling ready "
+                    f"(code={wp.proc.returncode}). {detail}"
                 )
             await asyncio.sleep(0.25)
+        scripting = scripting_advice(self.install)
         raise TimeoutError(
             f"watcher did not signal ready within {self.startup_timeout_s:.0f}s. "
-            f"A cold start (especially with --headless) can take longer than "
-            f"that: raise it with --startup-timeout <seconds> or the "
-            f"MCPTOOLKIT_STARTUP_TIMEOUT environment variable. "
-            f"Is the CODESYS UI waiting on a dialog?"
+            + (
+                f"{scripting} "
+                if scripting
+                else f"A cold start (especially with --headless) can take longer "
+                     f"than that: raise it with --startup-timeout <seconds> or the "
+                     f"MCPTOOLKIT_STARTUP_TIMEOUT environment variable. "
+                     f"Is the CODESYS UI waiting on a dialog?"
+            )
         )
 
     async def stop(self, hard_kill_after_s: float = 15.0) -> None:
