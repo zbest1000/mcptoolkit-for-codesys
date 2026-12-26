@@ -7,7 +7,9 @@
   `--profile=CODESYS V3.5 SP22 Patch 4` token in quotes; CODESYS could not
   resolve the profile and, in `--noUI` mode, aborted with "it must specify a
   profile" (exit 1). The command line is now built by hand, quoting only the
-  value (`--profile="..."`).
+  value (`--profile="..."`). The old quoting also broke a visible start on
+  SP19, where CODESYS stopped at its Select Profile window and never ran the
+  watcher; SP22 tolerated it there.
 - **Non-ASCII characters no longer break the IPC.** In IronPython 2.7 `str` and
   `unicode` are the same type and `json.dumps` decodes every string as UTF-8
   before escaping it, so the first non-ASCII character (a Spanish device
@@ -39,25 +41,63 @@
   APInstaller reports an `InstallationPath` of `<root>/AdditionalFolders/Default`
   while the binaries sit under `RootDirectory` (seen on SP19 Patch 7), discovery
   skipped the install entirely. It now falls back to `RootDirectory` for the
-  executable and passes `--additionalfolder` so CODESYS can resolve the profile.
-  Derived for the `CODESYS_EXE`/`CODESYS_PROFILE` path too, and omitted for
-  ordinary installs so their command line is unchanged.
+  executable, and passes `--additionalfolder` to name that instance, the way
+  the CODESYS Installer's own shortcuts do for these installs. Derived for the
+  `CODESYS_EXE`/`CODESYS_PROFILE` path too, and omitted for ordinary installs
+  so their command line is unchanged.
 - **`--timeout-scale` / `MCPTOOLKIT_TIMEOUT_SCALE`** (#4). Multiplies every
   per-tool timeout. The defaults assume a local workstation; CODESYS in a VM or
   driving a soft PLC is routinely 2-3x slower, and `project.open` giving up at
-  its 120 s default is the first wall such a user hits. The factor reaches the
-  deadline handed to the watcher as well as the host's own wait.
+  its 120 s default is the first wall such a user hits. The factor applies to
+  the host's wait and to the deadline the watcher records in its heartbeat,
+  which is what the host uses to tell a long operation from a hung watcher.
 - Documented three findings from the field (#8): the modal device-login dialog
   on a soft PLC with user management, non-ASCII project *paths* (as opposed to
   project *content*, fixed above), and the wire-name change.
 - **A missing Script Engine is now named instead of guessed at.** An
-  installation without the CODESYS Scripting package accepts `--runscript`,
-  ignores it, and exits with code 0, so the watcher never signals ready. The
-  error said "check that watcher.py path and --profile are correct", which are
-  the two things most likely to be right. The startup failure and timeout paths
+  installation without the CODESYS Scripting package cannot run `--runscript`,
+  so the watcher never signals ready: with `--headless` CODESYS exits with
+  code 0, and with the IDE visible it stays open with no watcher. The error
+  said "check that watcher.py path and --profile are correct", which are the
+  two things most likely to be right. The startup failure and timeout paths
   now check whether the Script Engine plugin is present for that installation
   and, when it is demonstrably absent, say so and name the package to install.
-  A check that cannot run reports nothing rather than guessing.
+  A check that cannot run reports nothing rather than guessing. With the IDE
+  visible, the calls after the first report the same startup problem rather
+  than an op timeout.
+- **`--sp` picks the newest install that can run the watcher.** With two
+  patches of one service pack installed and the Scripting package only in the
+  older one (seen: SP22 Patch 6 beside Patch 1), newest-first chose the one
+  install that could never work. An install known to lack the Script Engine is
+  now passed over while another candidate has it.
+- **The dialog guard confirms the storage-format upgrade prompt on SP19 and
+  SP20.** The guard leaves alone any dialog whose text contains a destructive
+  word, and "format" is one of them, so it skipped the "upgrade the storage
+  format" prompt it exists to answer. With the IDE visible,
+  `project.create_standard` on SP19 and `symbol.create_config` on SP20 blocked
+  on it until they timed out.
+- **The MCP SDK dependency is capped: `mcp>=1.22,<2`.** SDK 2.x dropped the
+  decorator API this server is built on. With no upper bound a fresh install
+  pulled 2.x and the server crashed while starting, which a client shows as
+  zero tools. 1.22 is the oldest 1.x release that still imports alongside
+  current pydantic.
+
+### Credits
+
+This release is built on other people's reports and patches:
+
+- ahegde-crossmsi reported the install that discovery skipped and the silent
+  zero-tools startup (#1). Their SP19 Patch 7 layout is the one the live
+  checks were run against.
+- lishan148 reported the tool names the API rejects and predicted the fix
+  (#2). webbrain-one wrote the first patch for it (#3).
+- CasperBPA reported the timeouts that are too tight on a slow machine (#4).
+- Zhgong found the `RootDirectory` fallback and added `--additionalfolder`
+  (#5).
+- DADANINIELEL diagnosed the `--profile` quoting and rewrote the IPC encoding
+  (#6).
+- MoonSigh99 found the root cause of the non-ASCII mojibake (#7) and
+  contributed the field findings now in the docs (#8).
 
 ## 0.2.2
 

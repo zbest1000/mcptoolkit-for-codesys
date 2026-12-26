@@ -169,6 +169,40 @@ INSTALL_ERROR_ADVICE = (
 )
 
 
+def _timeout_envelope(message: str, diag: dict) -> str:
+    """The tool result for a call the watcher never answered.
+
+    Usually CODESYS is busy or blocked on a dialog, and the hang diagnosis
+    says which. But a CODESYS that is up with no watcher at all cannot answer
+    anything, and for that the op timeout is the wrong story: it suggests
+    scaling timeouts for an operation that was never picked up. That happens
+    with the UI when the Script Engine is missing, where CODESYS stays open
+    instead of exiting. The startup problem is reported then, the same one the
+    first call got.
+    """
+    startup_problem = diag.get("startup_problem")
+    if startup_problem:
+        return error_envelope(
+            "TimeoutError", startup_problem,
+            hang_diagnosis=diag,
+            advice=(
+                "The watcher is not running, so the call was never picked up. "
+                "This is a startup problem, not a slow operation. See the "
+                "message."
+            ),
+        )
+    return error_envelope(
+        "IpcTimeout", message,
+        hang_diagnosis=diag,
+        advice=(
+            "CODESYS did not respond in time. If 'dialogs' lists a "
+            "modal window, the IDE is waiting for input — the dialog "
+            "guard auto-confirms safe prompts; a hung watcher is "
+            "killed and respawned on the next call. Retry shortly."
+        ),
+    )
+
+
 async def _serve(args: argparse.Namespace) -> None:
     # A configuration failure must NOT exit the process. The MCP client reads
     # an immediate exit as "server has no tools" and shows an empty tool list
@@ -245,16 +279,9 @@ async def _serve(args: argparse.Namespace) -> None:
             # recovery on the next call.
             diag = manager.diagnose_hang()
             log.warning("tool %s timed out; hang diagnosis: %s", name, diag)
-            return [TextContent(type="text", text=error_envelope(
-                "IpcTimeout", str(exc),
-                hang_diagnosis=diag,
-                advice=(
-                    "CODESYS did not respond in time. If 'dialogs' lists a "
-                    "modal window, the IDE is waiting for input — the dialog "
-                    "guard auto-confirms safe prompts; a hung watcher is "
-                    "killed and respawned on the next call. Retry shortly."
-                ),
-            ))]
+            return [TextContent(
+                type="text", text=_timeout_envelope(str(exc), diag),
+            )]
         except Exception as exc:  # noqa: BLE001 — surface all failures to the LLM
             log.exception("tool %s failed", name)
             return [TextContent(type="text", text=error_envelope(

@@ -183,9 +183,12 @@ class TestTimeoutScaling:
     """`timeout_scale` multiplies the deadline the watcher is handed, and the
     one the host waits on (issue #4).
 
-    Scaling only the host's wait would be worse than useless: the watcher
-    would still abandon the op at its unscaled deadline, so a slow machine
-    would wait longer only to be told the same thing.
+    The watcher never gives up on an op. It records the deadline it was handed
+    in its heartbeat, and the host judges a watcher hung once an op has run
+    past that deadline plus a grace period, then kills CODESYS on the next
+    call. Scaling only the host's wait would leave the unscaled deadline in
+    the heartbeat, so the next call to arrive would kill the IDE under a slow
+    op the host was still waiting for.
     """
 
     def test_scale_reaches_the_watcher_deadline(self, tmp_path: Path):

@@ -29,9 +29,10 @@ instance.** Everything from creating a project through the full online cycle
 (login → run → read live values → write → stop → logout) works against a running
 soft PLC, driven through the server's **82 tools**. It is covered by **199 host
 unit tests plus 6 live integration tests** — you can run the live ones yourself
-with `MCPTOOLKIT_LIVE=1 pytest tests/integration`. It should also work on SP19 and
-up wherever the scripting API matches, though only SP22 has been exercised. The
-full history is in [`CHANGES.md`](CHANGES.md).
+with `MCPTOOLKIT_LIVE=1 pytest tests/integration`. SP19 Patch 7 and SP20 Patch 1
+have been run through the same live suite: everything passes there except one
+library step (`library.add` by short name), and the online cycle has only been
+exercised on SP22. The full history is in [`CHANGES.md`](CHANGES.md).
 
 ## Contents
 
@@ -155,8 +156,9 @@ trip every time. The first tool call is slow; the rest are fast.
 
 Requires:
 
-- Windows + CODESYS V3.5 SP22 installed via APInstaller (any SP19+ should also
-  work; only SP22 is the stated test target).
+- Windows + CODESYS V3.5 SP22 installed via APInstaller (SP19 Patch 7 and SP20
+  Patch 1 have also been run through the live suite; SP22 is the reference
+  target).
 - Python 3.11+ on the host.
 
 ```
@@ -212,9 +214,10 @@ Add to `%APPDATA%\Claude\claude_desktop_config.json`:
 | Argument | Default | Purpose |
 |---|---|---|
 | `--workdir <dir>` | `%TEMP%\mcptoolkit-for-codesys` | The IPC mailbox folder (`commands/` + `results/`). |
-| `--sp <n>` | highest installed | Pin a CODESYS service pack, e.g. `--sp 22`. |
+| `--sp <n>` | newest that has the Scripting package | Pin a CODESYS service pack, e.g. `--sp 22`. |
 | `--headless` | off (IDE visible) | Launch CODESYS with `--noUI`. |
 | `--startup-timeout <s>` | `90` (`180` with `--headless`) | How long to wait for CODESYS to bring the watcher up. A cold headless start was measured at ~110 s. |
+| `--timeout-scale <f>` | `1.0` | Multiply every per-tool timeout, for slow machines (e.g. `2.5` in a VM). |
 | `--log-level <lvl>` | `INFO` | `DEBUG` / `INFO` / `WARNING` / `ERROR`. |
 
 **Args vs. environment variables — which wins.** Every flag above also has an
@@ -703,16 +706,19 @@ install (`C:\Program Files\CODESYS 3.5.22.10`), not mocked.
   rather than the literal path. It works — both the server and CODESYS see the
   same redirected folder — but the `commands/`/`results/` files won't be where you
   typed. Launching outside the Store app (for example over SSH) avoids the redirect.
-- **An install without the CODESYS Scripting package does nothing.** The
-  Script Engine ships as a separate package. Without it CODESYS accepts
-  `--runscript`, ignores it, and exits with code 0, so the watcher never comes
-  up. Seen on a fresh CODESYS 3.5.22.60 install. The server now detects this
-  and names it in the error instead of blaming the watcher path. Fix it by
-  installing **CODESYS Scripting** into that installation with the CODESYS
-  Installer, or point `--sp` / `CODESYS_PROFILE` at one that has it.
-- **With two patches of the same service pack, the newer one wins.** `--sp 22`
-  picks SP22 Patch 6 over Patch 1. If only the older one has the Scripting
-  package, pass `CODESYS_EXE`/`CODESYS_PROFILE` to pin the one you want.
+- **An install without the CODESYS Scripting package cannot be driven.** The
+  Script Engine ships as a separate package. Without it CODESYS cannot run
+  `--runscript`, so the watcher never comes up: with `--headless` CODESYS
+  exits with code 0, and with the IDE visible it stays open and the call fails
+  at the startup timeout. Seen on a fresh CODESYS 3.5.22.60 install. The
+  server detects this and names it in the error instead of blaming the watcher
+  path. Fix it by installing **CODESYS Scripting** into that installation with
+  the CODESYS Installer, or point `--sp` / `CODESYS_PROFILE` at one that has
+  it.
+- **With two patches of the same service pack, the newest one that has the
+  Scripting package wins.** `--sp 22` picks SP22 Patch 1 over a Patch 6 that
+  lacks the package. To drive one particular patch regardless, pass
+  `CODESYS_EXE`/`CODESYS_PROFILE`.
 - **A soft PLC with user management shows a modal login dialog.** The first
   login of an IDE session pops a *Login* dialog asking for device credentials.
   Nothing answers it, so `codesys.online.login` times out and the host respawns

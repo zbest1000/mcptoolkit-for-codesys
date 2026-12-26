@@ -7,6 +7,7 @@ can't silently change how a deployment is configured.
 from __future__ import annotations
 
 import argparse
+import json
 
 import pytest
 
@@ -17,6 +18,7 @@ from mcptoolkit_for_codesys.server import (
     _env_startup_timeout,
     _resolve_startup_timeout,
     _resolve_timeout_scale,
+    _timeout_envelope,
 )
 
 
@@ -132,3 +134,38 @@ class TestTimeoutScale:
     def test_flag_is_parsed_as_a_float(self):
         args = _build_parser().parse_args(["--timeout-scale", "2.5"])
         assert args.timeout_scale == 2.5
+
+
+class TestTimeoutEnvelope:
+    """What a tool call is told when the watcher never answered it."""
+
+    def test_an_ordinary_timeout_stays_an_ipc_timeout(self):
+        diag = {"watcher_pid": 1, "liveness": "healthy", "dialogs": []}
+        envelope = json.loads(_timeout_envelope("No result for op after 15.0s", diag))
+        assert envelope["status"] == "error"
+        assert envelope["error_kind"] == "IpcTimeout"
+        assert envelope["error"] == "No result for op after 15.0s"
+        assert envelope["hang_diagnosis"] == diag
+
+    def test_a_watcher_that_never_started_is_reported_as_that(self):
+        """Not as a slow operation.
+
+        With the UI and no Script Engine, CODESYS stays open, so the calls
+        after the first are let through and time out. The op timeout message
+        suggests --timeout-scale, which cannot help: nothing was listening.
+        """
+        diag = {
+            "watcher_pid": 1,
+            "liveness": "healthy",
+            "startup_problem": "watcher did not signal ready within 90s. The "
+                               "CODESYS Script Engine is not installed.",
+        }
+        envelope = json.loads(_timeout_envelope(
+            "No result for op after 15.0s. Scale every timeout with "
+            "--timeout-scale.", diag,
+        ))
+        assert envelope["status"] == "error"
+        assert envelope["error"] == diag["startup_problem"]
+        assert "--timeout-scale" not in envelope["error"]
+        assert "startup problem" in envelope["advice"]
+        assert envelope["hang_diagnosis"] == diag

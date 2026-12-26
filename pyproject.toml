@@ -20,7 +20,7 @@ classifiers = [
     "Topic :: Software Development :: Embedded Systems",
 ]
 dependencies = [
-    "mcp>=1.2.0",
+    "mcp>=1.22,<2",
     "pydantic>=2.6",
 ]
 

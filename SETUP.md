@@ -14,8 +14,8 @@ project and build it"* and watch it happen in CODESYS.
 You need three things installed on the **same Windows PC**:
 
 1. **CODESYS V3.5 SP22** — the PLC programming software this server controls.
-   Install it from the [CODESYS Installer](https://store.codesys.com/). (Other
-   versions from SP19 up may work, but SP22 is the tested one.)
+   Install it from the [CODESYS Installer](https://store.codesys.com/). (SP19
+   and SP20 have been tested too. SP22 is the one tested most.)
 2. **Python 3.11 or newer** — the language the server is written in.
    Download it from [python.org/downloads](https://www.python.org/downloads/).
    **Important:** on the first installer screen, tick the box that says

@@ -11,7 +11,8 @@ Discovery order for the CODESYS install + profile:
   2. APInstaller.CLI.exe --getInstallations (canonical, JSON).
   3. Fallback: well-known paths under Program Files / D:\\Program Files.
 
-We always prefer the highest SP version available unless the user pins one.
+We prefer the newest install that has the Script Engine, unless the user pins
+one.
 """
 from __future__ import annotations
 
@@ -264,6 +265,25 @@ _DESTRUCTIVE_DIALOG_WORDS = (
     "discard", "factory", "wipe", "permanently",
 )
 
+# Wording that contains one of the words above without meaning it. "format" is
+# there for prompts that format something; "storage format" is the name of the
+# project file format, and the prompt about upgrading it is the very one this
+# guard exists to confirm. That prompt is a plain message box whose text can
+# be read, so the word alone made the guard skip it and the op behind it
+# blocked: creating a project from the Standard template on SP19, creating a
+# symbol configuration on SP20.
+_HARMLESS_DIALOG_PHRASES = (
+    "storage format",
+)
+
+
+def _looks_destructive(text: str) -> bool:
+    """True if a dialog's message must not be confirmed unattended."""
+    low = (text or "").lower()
+    for phrase in _HARMLESS_DIALOG_PHRASES:
+        low = low.replace(phrase, " ")
+    return any(word in low for word in _DESTRUCTIVE_DIALOG_WORDS)
+
 
 def dismiss_dialogs(pid: int, prefer: tuple[str, ...] = _SAFE_DIALOG_BUTTONS) -> list[dict]:
     """Click a safe default button on each of the watcher's modal dialogs.
@@ -282,8 +302,7 @@ def dismiss_dialogs(pid: int, prefer: tuple[str, ...] = _SAFE_DIALOG_BUTTONS) ->
     user32 = ctypes.windll.user32
     acted: list[dict] = []
     for d in _dialog_details(pid):
-        text_low = (d.get("text") or "").lower()
-        if any(w in text_low for w in _DESTRUCTIVE_DIALOG_WORDS):
+        if _looks_destructive(d.get("text") or ""):
             acted.append({"title": d["title"], "clicked": None,
                           "reason": "skipped: potentially destructive",
                           "buttons": [b["label"] for b in d["buttons"]]})
@@ -340,23 +359,41 @@ class CodesysInstall:
         return self.profile.stem.replace(".profile", "")
 
 
-# The CODESYS Script Engine ships as a plugin under this GUID. A profile that
-# cannot see it accepts `--runscript` and silently ignores it: CODESYS starts,
-# runs nothing, and exits 0, so the only symptom is a watcher that never
-# signals ready.
+# The CODESYS Script Engine ships as a plugin under this GUID, installed by
+# the "CODESYS Scripting" package. An installation without it cannot run
+# `--runscript`. With `--noUI` CODESYS says so on stderr and exits 0; with the
+# UI it says so in a dialog and then opens the IDE with no script running.
+# Either way the only symptom on this side is a watcher that never signals
+# ready.
 SCRIPT_ENGINE_PLUGIN_GUID = "dc937c18-e9f0-434d-85b7-1b8f499e378a"
 
 
 def _plugin_roots(install: "CodesysInstall") -> list[Path]:
-    """Directories that can hold this install's plugins.
+    """Directories that can hold the plugins `install` loads.
 
-    A normal install keeps them at `<install>/PlugIns`; a split install (the
-    `AdditionalFolders` layout) keeps them under the additional folder, which
-    is where its profile lives too.
+    A normal install keeps them at `<install>/PlugIns`. An installation made
+    by the CODESYS Installer keeps the add-on ones, the Script Engine among
+    them, in an instance folder `<install>/AdditionalFolders/<name>`, which is
+    what `--additionalfolder` selects.
+
+    When no instance folder is known, every instance folder is searched.
+    CODESYS falls back to the `Default` instance when it is started without
+    `--additionalfolder`, so a CODESYS_PROFILE naming the base profile at
+    `<install>/Profiles` still gets its Script Engine from
+    `AdditionalFolders/Default`. Looking only at `<install>/PlugIns` there
+    would report the engine missing on an install where it works.
     """
     roots = [install.install_dir]
     if install.additional_folder:
         roots.append(install.additional_folder)
+    else:
+        try:
+            roots.extend(sorted(
+                p for p in (install.install_dir / "AdditionalFolders").iterdir()
+                if p.is_dir()
+            ))
+        except OSError:
+            pass
     return [root / "PlugIns" for root in roots]
 
 
@@ -400,22 +437,29 @@ def scripting_advice(install: "CodesysInstall") -> str | None:
         return None
     return (
         f"The CODESYS Script Engine is not installed for "
-        f"'{install.profile_name()}', so CODESYS ignores --runscript and exits "
-        f"without starting the watcher. Install the 'CODESYS Scripting' "
-        f"package into this installation with the CODESYS Installer, or point "
-        f"--sp / CODESYS_PROFILE at an installation that has it."
+        f"'{install.profile_name()}', so CODESYS cannot run --runscript and "
+        f"the watcher never starts. Install the 'CODESYS Scripting' package "
+        f"into this installation with the CODESYS Installer, or point --sp / "
+        f"CODESYS_PROFILE at an installation that has it."
     )
 
 
 def _additional_folder(entry: dict, install_path: Path) -> Path | None:
     """The `--additionalfolder` argument for this install, or None.
 
-    CODESYS only needs it when the profile does NOT live under the directory
-    holding `Common\\CODESYS.exe`. That happens on installs whose
-    `InstallationPath` points at `<root>\\AdditionalFolders\\Default` while the
-    binaries sit under `RootDirectory` (issue #1: SP19 Patch 7). Without the
-    flag CODESYS cannot resolve the profile and exits, so the client shows
-    zero tools.
+    An installation made by the CODESYS Installer keeps each instance's
+    profile, add-on plugins and package database in a folder of its own,
+    `<root>\\AdditionalFolders\\<name>`, apart from the binaries under
+    `RootDirectory`. APInstaller reports that folder as `InstallationPath`
+    (issue #1: SP19 Patch 7), and `--additionalfolder` tells CODESYS which
+    instance to start. The Installer's own shortcuts pass the flag for these
+    installs and for no others; this does the same.
+
+    The flag is not what makes the first instance launch. CODESYS falls back
+    to `Default` when it is absent: SP19 P7 and SP20 P1 both run the watcher
+    without it, with and without the UI. The CODESYS documentation calls for
+    it once an installation has more than one instance, which could not be
+    tried here, so it is passed to name the instance rather than assume it.
 
     Returning None for the ordinary case matters: passing the flag when
     `InstallationPath` already IS the install root would change the command
@@ -515,10 +559,12 @@ def _explicit_additional_folder(exe: Path, profile: Path) -> Path | None:
     Discovery is bypassed on this path, so the APInstaller metadata that
     `_additional_folder` reads is not available. The layout is recoverable
     from the profile instead: a profile under
-    `<root>\\AdditionalFolders\\<name>\\Profiles\\x.profile.xml` needs
-    `<root>\\AdditionalFolders\\<name>` passed as the additional folder.
+    `<root>\\AdditionalFolders\\<name>\\Profiles\\x.profile.xml` belongs to
+    the instance `<root>\\AdditionalFolders\\<name>`, and that is the folder
+    to pass.
 
-    A profile that already lives under the exe's install root needs nothing.
+    A profile that already lives under the exe's install root names no
+    instance, so nothing is passed and CODESYS picks its own default.
     """
     folder = profile.parent.parent          # strip `Profiles/x.profile.xml`
     install_root = exe.parent.parent        # strip `Common/CODESYS.exe`
@@ -527,6 +573,31 @@ def _explicit_additional_folder(exe: Path, profile: Path) -> Path | None:
     if "additionalfolders" not in (part.lower() for part in folder.parts):
         return None
     return folder
+
+
+def _first_scriptable(candidates: list[CodesysInstall]) -> CodesysInstall:
+    """The newest of `candidates` that can run the watcher script.
+
+    `candidates` is newest-first. An install known to have no Script Engine
+    cannot host the watcher at all, so a newer one of those must not shadow an
+    older one that works: with SP22 Patch 6 installed without the CODESYS
+    Scripting package beside a working SP22 Patch 1, `--sp 22` has to mean
+    Patch 1.
+
+    An install whose plugins could not be inspected counts as usable. If none
+    is usable the newest is returned, so that the startup error names the
+    missing package.
+    """
+    for index, inst in enumerate(candidates):
+        if script_engine_versions(inst) != []:
+            for skipped in candidates[:index]:
+                log.warning(
+                    "skipping %s: it has no CODESYS Scripting package; "
+                    "using %s.",
+                    skipped.profile_name(), inst.profile_name(),
+                )
+            return inst
+    return candidates[0]
 
 
 def pick_install(
@@ -563,15 +634,15 @@ def pick_install(
         )
 
     if prefer_sp is not None:
-        for inst in installs:
-            if inst.sp == prefer_sp:
-                return inst
-        raise RuntimeError(
-            f"No CODESYS SP{prefer_sp} install found. Available: "
-            + ", ".join(f"SP{i.sp}P{i.patch}" for i in installs)
-        )
+        matching = [inst for inst in installs if inst.sp == prefer_sp]
+        if not matching:
+            raise RuntimeError(
+                f"No CODESYS SP{prefer_sp} install found. Available: "
+                + ", ".join(f"SP{i.sp}P{i.patch}" for i in installs)
+            )
+        return _first_scriptable(matching)
 
-    return installs[0]
+    return _first_scriptable(installs)
 
 
 # ---------------------------------------------------------------------------
@@ -587,6 +658,9 @@ class WatcherProcess:
     # truth for liveness in that case.
     pid: int | None = None
     adopted: bool = False
+    # time.monotonic() at spawn, for a watcher this host started. Lets a later
+    # call tell "still starting" from "the startup timeout has come and gone".
+    spawned_at: float | None = None
 
     @property
     def ready_marker(self) -> Path:
@@ -903,7 +977,10 @@ class WatcherManager:
             stdin=subprocess.DEVNULL,
             cwd=str(self.workdir),
         )
-        wp = WatcherProcess(install=self.install, workdir=self.workdir, proc=proc)
+        wp = WatcherProcess(
+            install=self.install, workdir=self.workdir, proc=proc,
+            spawned_at=time.monotonic(),
+        )
         self._process = wp
         await self._await_ready(wp)
         return wp
@@ -915,11 +992,11 @@ class WatcherManager:
                 log.info("watcher ready in %.1fs", time.monotonic() - (deadline - self.startup_timeout_s))
                 return
             if not wp.is_running():
-                # Exit code 0 with no ready marker is the signature of a
-                # profile with no Script Engine: CODESYS accepted the command
-                # line, ignored --runscript, and shut down normally. Saying
-                # "check the watcher.py path and --profile" sends the user
-                # after two things that are already correct.
+                # Exit code 0 with no ready marker is what a `--noUI` start
+                # without the Script Engine looks like: CODESYS accepted the
+                # command line, could not run --runscript, and shut down
+                # normally. Saying "check the watcher.py path and --profile"
+                # sends the user after two things that are already correct.
                 detail = scripting_advice(self.install) or (
                     "Check that watcher.py path and --profile are correct."
                 )
@@ -928,18 +1005,45 @@ class WatcherManager:
                     f"(code={wp.proc.returncode}). {detail}"
                 )
             await asyncio.sleep(0.25)
+        raise TimeoutError(self._not_ready_message())
+
+    def _not_ready_message(self) -> str:
+        """Why the watcher has not signaled ready within the startup timeout."""
         scripting = scripting_advice(self.install)
-        raise TimeoutError(
+        return (
             f"watcher did not signal ready within {self.startup_timeout_s:.0f}s. "
             + (
-                f"{scripting} "
-                if scripting
-                else f"A cold start (especially with --headless) can take longer "
-                     f"than that: raise it with --startup-timeout <seconds> or the "
-                     f"MCPTOOLKIT_STARTUP_TIMEOUT environment variable. "
-                     f"Is the CODESYS UI waiting on a dialog?"
+                scripting
+                or "A cold start (especially with --headless) can take longer "
+                   "than that: raise it with --startup-timeout <seconds> or the "
+                   "MCPTOOLKIT_STARTUP_TIMEOUT environment variable. "
+                   "Is the CODESYS UI waiting on a dialog?"
             )
         )
+
+    def startup_problem(self) -> str | None:
+        """Why the CODESYS we spawned has no watcher, or None if it has one.
+
+        With the UI, a CODESYS that cannot start the watcher stays open: there
+        is no exit to notice. `ensure_started` sees a live process and lets
+        the next call through, which can only time out, and that timeout
+        blames a slow operation for a watcher that was never there. This is
+        the explanation to give instead.
+        """
+        wp = self._process
+        if wp is None or wp.adopted or not wp.is_running():
+            return None
+        if wp.ready_marker.exists():
+            return None
+        if wp.spawned_at is not None:
+            waited = time.monotonic() - wp.spawned_at
+            if waited < self.startup_timeout_s:
+                return (
+                    f"CODESYS is still starting: the watcher has not signaled "
+                    f"ready {waited:.0f}s after launch, out of the "
+                    f"{self.startup_timeout_s:.0f}s it is given. Retry shortly."
+                )
+        return self._not_ready_message()
 
     async def stop(self, hard_kill_after_s: float = 15.0) -> None:
         if not self._process:
@@ -1042,6 +1146,11 @@ class WatcherManager:
             hb = wp.heartbeat()
             if hb is not None:
                 info["heartbeat"] = hb
+        problem = self.startup_problem()
+        if problem is not None:
+            # "healthy" above only means the process is alive. It says nothing
+            # about a watcher that never came up, so say that here.
+            info["startup_problem"] = problem
         if pid is not None:
             info.update(describe_dialogs(pid))
         return info
