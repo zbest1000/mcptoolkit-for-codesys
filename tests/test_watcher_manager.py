@@ -232,3 +232,133 @@ class TestBuildCommand:
     def test_command_is_a_single_string(self, tmp_path: Path):
         cmd = self._manager(tmp_path)._build_command()
         assert isinstance(cmd, str)
+
+
+class TestAdditionalFolder:
+    """Installs whose profile lives under `AdditionalFolders/<name>` while the
+    binaries live under `RootDirectory` (issue #1: CODESYS SP19 Patch 7).
+
+    CODESYS cannot resolve a profile outside its install root without
+    `--additionalfolder`. It exits, the watcher never comes up, and the MCP
+    client shows zero tools with no error to explain it.
+    """
+
+    def _split_layout(self, tmp_path: Path) -> dict:
+        """An APInstaller entry whose InstallationPath is NOT where the exe is."""
+        root = tmp_path / "CODESYS 3.5.19.70" / "CODESYS"
+        exe = root / "Common" / "CODESYS.exe"
+        exe.parent.mkdir(parents=True)
+        exe.write_text("fake")
+        extra = root / "AdditionalFolders" / "Default"
+        (extra / "Profiles").mkdir(parents=True)
+
+        entry = _make_entry(sp=19, patch=7)
+        entry["InstallationPath"] = str(extra)
+        entry["RootDirectory"] = str(root)
+        entry["ProfileFiles"] = [
+            str(extra / "Profiles" / "CODESYS V3.5 SP19 Patch 7.profile.xml")
+        ]
+        return entry
+
+    def test_falls_back_to_root_directory_for_the_exe(self, tmp_path: Path):
+        import json as _json
+
+        entry = self._split_layout(tmp_path)
+        installs = _parse_installations(_json.dumps([entry]))
+        # Before the fix this entry was skipped outright: the exe is not under
+        # InstallationPath, so discovery reported "No CODESYS installations".
+        assert len(installs) == 1
+        assert installs[0].exe.exists()
+        assert installs[0].sp == 19
+
+    def test_additional_folder_is_the_installation_path(self, tmp_path: Path):
+        import json as _json
+
+        entry = self._split_layout(tmp_path)
+        installs = _parse_installations(_json.dumps([entry]))
+        assert installs[0].additional_folder == Path(entry["InstallationPath"])
+
+    def test_ordinary_install_gets_no_additional_folder(self, tmp_path: Path):
+        """The regression guard: a normal install must not grow a new flag.
+
+        When InstallationPath already IS the install root, passing
+        `--additionalfolder` would change the command line for every install
+        that works today.
+        """
+        import json as _json
+
+        install_root = tmp_path / "fake"
+        (install_root / "CODESYS" / "Common").mkdir(parents=True)
+        (install_root / "CODESYS" / "Common" / "CODESYS.exe").write_text("x")
+
+        entry = _make_entry(install_root=str(install_root))
+        installs = _parse_installations(_json.dumps([entry]))
+        assert len(installs) == 1
+        assert installs[0].additional_folder is None
+
+
+class TestAdditionalFolderOnTheCommandLine:
+    def _manager(self, tmp_path: Path, additional: Path | None) -> WatcherManager:
+        install = CodesysInstall(
+            key="CODESYS 3.5 SP19 (64 bit)",
+            version="Patch 7",
+            install_dir=tmp_path,
+            exe=tmp_path / "Common" / "CODESYS.exe",
+            profile=tmp_path / "Profiles" / "CODESYS V3.5 SP19 Patch 7.profile.xml",
+            sp=19,
+            patch=7,
+            additional_folder=additional,
+        )
+        return WatcherManager(
+            workdir=tmp_path,
+            watcher_script=tmp_path / "watcher.py",
+            install=install,
+        )
+
+    def test_flag_is_absent_when_not_needed(self, tmp_path: Path):
+        cmd = self._manager(tmp_path, None)._build_command()
+        assert "--additionalfolder" not in cmd
+
+    def test_flag_is_present_when_needed(self, tmp_path: Path):
+        extra = tmp_path / "AdditionalFolders" / "Default"
+        cmd = self._manager(tmp_path, extra)._build_command()
+        assert "--additionalfolder=" in cmd
+
+    def test_only_the_value_is_quoted(self, tmp_path: Path):
+        """Same contract as --profile: CODESYS parses the raw command line."""
+        extra = tmp_path / "Program Files" / "AdditionalFolders" / "Default"
+        cmd = self._manager(tmp_path, extra)._build_command()
+        assert '--additionalfolder="' in cmd
+        assert '"--additionalfolder=' not in cmd
+
+
+class TestExplicitAdditionalFolder:
+    """CODESYS_EXE / CODESYS_PROFILE bypass discovery entirely.
+
+    That is the configuration issue #1 ended up using, so the fix has to reach
+    this path too — otherwise setting the env vars still yields zero tools.
+    """
+
+    def _pair(self, tmp_path: Path, profile_under_additional: bool):
+        root = tmp_path / "CODESYS"
+        exe = root / "Common" / "CODESYS.exe"
+        exe.parent.mkdir(parents=True)
+        exe.write_text("fake")
+        if profile_under_additional:
+            holder = root / "AdditionalFolders" / "Default"
+        else:
+            holder = root
+        profile = holder / "Profiles" / "CODESYS V3.5 SP19 Patch 7.profile.xml"
+        profile.parent.mkdir(parents=True)
+        profile.write_text("<xml/>")
+        return exe, profile, holder
+
+    def test_derives_the_folder_from_the_profile_layout(self, tmp_path: Path):
+        exe, profile, holder = self._pair(tmp_path, profile_under_additional=True)
+        install = pick_install(explicit_exe=exe, explicit_profile=profile)
+        assert install.additional_folder == holder
+
+    def test_no_folder_for_a_profile_in_the_install_root(self, tmp_path: Path):
+        exe, profile, _ = self._pair(tmp_path, profile_under_additional=False)
+        install = pick_install(explicit_exe=exe, explicit_profile=profile)
+        assert install.additional_folder is None

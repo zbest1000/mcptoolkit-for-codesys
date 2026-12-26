@@ -340,6 +340,27 @@ class CodesysInstall:
         return self.profile.stem.replace(".profile", "")
 
 
+def _additional_folder(entry: dict, install_path: Path) -> Path | None:
+    """The `--additionalfolder` argument for this install, or None.
+
+    CODESYS only needs it when the profile does NOT live under the directory
+    holding `Common\\CODESYS.exe`. That happens on installs whose
+    `InstallationPath` points at `<root>\\AdditionalFolders\\Default` while the
+    binaries sit under `RootDirectory` (issue #1: SP19 Patch 7). Without the
+    flag CODESYS cannot resolve the profile and exits, so the client shows
+    zero tools.
+
+    Returning None for the ordinary case matters: passing the flag when
+    `InstallationPath` already IS the install root would change the command
+    line for every install that works today.
+    """
+    raw_install = entry.get("InstallationPath")
+    if not raw_install:
+        return None
+    candidate = Path(raw_install)
+    return None if candidate == install_path else candidate
+
+
 def _parse_installations(raw: str) -> list[CodesysInstall]:
     out: list[CodesysInstall] = []
     data = json.loads(raw)
@@ -377,7 +398,7 @@ def _parse_installations(raw: str) -> list[CodesysInstall]:
             patch = int(setup_ver.get("Patch") or 0)
         except (TypeError, ValueError):
             patch = 0
-        add_folder = Path(entry["InstallationPath"]) if entry.get("InstallationPath") else None
+        add_folder = _additional_folder(entry, install_path)
         out.append(
             CodesysInstall(
                 key=key,
@@ -421,6 +442,26 @@ def discover_installs() -> list[CodesysInstall]:
     return installs
 
 
+def _explicit_additional_folder(exe: Path, profile: Path) -> Path | None:
+    """Derive `--additionalfolder` for an explicit CODESYS_EXE/_PROFILE pair.
+
+    Discovery is bypassed on this path, so the APInstaller metadata that
+    `_additional_folder` reads is not available. The layout is recoverable
+    from the profile instead: a profile under
+    `<root>\\AdditionalFolders\\<name>\\Profiles\\x.profile.xml` needs
+    `<root>\\AdditionalFolders\\<name>` passed as the additional folder.
+
+    A profile that already lives under the exe's install root needs nothing.
+    """
+    folder = profile.parent.parent          # strip `Profiles/x.profile.xml`
+    install_root = exe.parent.parent        # strip `Common/CODESYS.exe`
+    if folder == install_root:
+        return None
+    if "additionalfolders" not in (part.lower() for part in folder.parts):
+        return None
+    return folder
+
+
 def pick_install(
     prefer_sp: int | None = None,
     explicit_exe: Path | None = None,
@@ -442,6 +483,9 @@ def pick_install(
             profile=explicit_profile,
             sp=prefer_sp or 0,
             patch=0,
+            additional_folder=_explicit_additional_folder(
+                explicit_exe, explicit_profile
+            ),
         )
 
     installs = discover_installs()
@@ -790,7 +834,7 @@ class WatcherManager:
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             stdin=subprocess.DEVNULL,
-            cwd=str(self.install.exe.parent),
+            cwd=str(self.workdir),
         )
         wp = WatcherProcess(install=self.install, workdir=self.workdir, proc=proc)
         self._process = wp
