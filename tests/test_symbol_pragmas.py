@@ -124,3 +124,106 @@ class TestSameIecValue:
     ])
     def test_compare(self, current, new, same):
         assert h.same_iec_value(current, new) is same
+
+
+class TestParsePosition:
+    @pytest.mark.parametrize("text,expected", [
+        ("Line 4, Column 2 (Impl)", (4, 2, "impl")),
+        ("Line 1, Column 1 (Decl)", (1, 1, "decl")),
+        ("Zeile 12, Spalte 7 (Impl)", (12, 7, "impl")),
+        ("Line 3", (3, 1, None)),
+        ("", None),
+        (None, None),
+    ])
+    def test_parse(self, text, expected):
+        assert h.parse_position(text) == expected
+
+    def test_source_line(self):
+        text = "a := 1;\r\nb := 2;\nc := 3;"
+        assert h.source_line(text, 2) == "b := 2;"
+        assert h.source_line(text, 3) == "c := 3;"
+        assert h.source_line(text, 4) is None
+        assert h.source_line(text, 0) is None
+
+
+CODE = """i := i + 1; // i is the counter
+(* i is
+   also here *)
+IF GVL.xRun THEN
+\tsText := 'i := 2';
+\tfb(i := 3, q => iOut);
+\tarr[i] := iMax;
+\tiMax := 10;
+END_IF"""
+
+
+class TestFindIdentifier:
+    def test_comments_and_strings_keep_their_place(self):
+        blanked = h.blank_comments_and_strings(CODE)
+        assert len(blanked) == len(CODE)
+        assert blanked.count("\n") == CODE.count("\n")
+        assert "counter" not in blanked and "also here" not in blanked
+        assert "'i := 2'" not in blanked
+
+    def test_nested_block_comment(self):
+        assert h.blank_comments_and_strings("a (* x (* y *) z *) b").split() == ["a", "b"]
+
+    def test_string_escape_does_not_end_the_string(self):
+        assert h.blank_comments_and_strings("s := 'a$'b'; i").strip().endswith("i")
+
+    def test_reads_and_writes_are_told_apart(self):
+        hits = h.find_identifier(CODE, "i")
+        assert [(x["line"], x["column"], x["kind"]) for x in hits] == [
+            (1, 1, "write"), (1, 6, "read"), (6, 5, "read"), (7, 6, "read"),
+        ]
+
+    def test_a_call_argument_is_not_a_write(self):
+        assert [x["kind"] for x in h.find_identifier("fb(i := 3);", "i")] == ["read"]
+
+    def test_an_array_element_assignment_is_a_write(self):
+        assert [x["kind"] for x in h.find_identifier("arr[i] := 1;", "arr")] == ["write"]
+
+    def test_whole_words_only_and_case_insensitive(self):
+        hits = h.find_identifier(CODE, "IMAX")
+        assert [(x["line"], x["kind"]) for x in hits] == [(7, "read"), (8, "write")]
+        assert h.find_identifier(CODE, "Max") == []
+
+    def test_a_qualified_name(self):
+        hits = h.find_identifier(CODE, "GVL.xRun")
+        assert [(x["line"], x["column"]) for x in hits] == [(4, 4)]
+
+    def test_a_member_of_something_else_does_not_match_the_bare_name(self):
+        assert h.find_identifier("a := GVL.xRun;", "xRun") == []
+
+    def test_declaration(self):
+        decl = "VAR\n\ti, j : INT;\n\tk : INT := i;\nEND_VAR"
+        hits = h.find_identifier(decl, "i", "decl")
+        assert [(x["line"], x["kind"]) for x in hits] == [(2, "declaration"), (3, "read")]
+
+    def test_the_line_text_is_the_original(self):
+        assert h.find_identifier(CODE, "i")[0]["text"] == "i := i + 1; // i is the counter"
+
+    def test_empty(self):
+        assert h.find_identifier("", "i") == [] and h.find_identifier(CODE, "") == []
+
+
+class TestSeries:
+    @pytest.mark.parametrize("value,number", [
+        ("INT#5", 5.0), ("REAL#1.5", 1.5), ("TRUE", 1.0), ("FALSE", 0.0),
+        ("16#FF", 255.0), ("'abc'", None), ("T#1s", None), ("-3", -3.0),
+    ])
+    def test_iec_number(self, value, number):
+        assert h.iec_number(value) == number
+
+    def test_numeric_series(self):
+        assert h.series_summary(["INT#1", "INT#1", "INT#4", "INT#2"]) == {
+            "samples": 4, "first": "INT#1", "last": "INT#2", "changes": 2,
+            "min": 1.0, "max": 4.0,
+        }
+
+    def test_text_series_has_no_min_max(self):
+        out = h.series_summary(["'a'", "'b'"])
+        assert out["changes"] == 1 and "min" not in out
+
+    def test_empty_series(self):
+        assert h.series_summary([]) == {"samples": 0}

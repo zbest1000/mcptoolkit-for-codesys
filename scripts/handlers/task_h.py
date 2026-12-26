@@ -25,6 +25,7 @@ Ops:
   task.create       create a new task under the task configuration
   task.add_call     have a task call a POU
   task.remove_call  stop a task calling a POU
+  task.delete       remove a task
 """
 import _registry
 import _codesys_helpers as h
@@ -287,4 +288,23 @@ def op_create(args):
             out["priority"] = str(task.priority)
         except Exception as exc:  # noqa: BLE001
             out["priority_error"] = str(exc)
+    return out
+
+
+@_registry.handler("task.delete")
+def op_delete(args):
+    proj = h.resolve_project(args)
+    name = args.get("name")
+    if not name:
+        # Never fall back to "the only task" for a delete.
+        raise RuntimeError("task.delete: 'name' is required.")
+    task = _resolve_task(proj, {"name": name})
+    calls = _call_names(task)
+    remaining = [h._safe_name(t) for t in _find_by_type(proj, _TASK_GUID)
+                 if h._safe_name(t) != name]
+    task.remove()
+    out = {"deleted": True, "name": name, "pou_calls_dropped": calls,
+           "remaining_tasks": remaining}
+    if not remaining:
+        out["note"] = "No task is left: nothing will run until one is created."
     return out

@@ -386,6 +386,40 @@ REGISTRY.register(ToolSpec(
 ))
 
 
+async def _watch(ctx: ToolContext, args: dict[str, Any]) -> str:
+    # The op runs for `duration_s`; the wait must outlast it.
+    try:
+        duration = float(args.get("duration_s") or 5.0)
+    except (TypeError, ValueError):
+        duration = 5.0
+    return await _call(ctx, "online.watch", args, min(max(duration, 0.1), 60.0) + 30.0)
+
+
+REGISTRY.register(ToolSpec(
+    name="codesys.online.watch",
+    description=(
+        "Watch live expressions over time: sample them every `interval_ms` "
+        "for `duration_s` (default 5 s, at most 60) and return the series "
+        "plus a per-expression `summary` (first, last, min, max, number of "
+        "changes). Use it to see a counter run, a value settle, or whether a "
+        "signal toggles. Read-only. Other tool calls wait until it ends."
+    ),
+    input_schema={
+        "type": "object",
+        "properties": {
+            "expression": {"type": "string"},
+            "expressions": {"type": "array", "items": {"type": "string"}},
+            "duration_s": {"type": "number", "minimum": 0.1, "maximum": 60, "default": 5},
+            "interval_ms": {"type": "integer", "minimum": 20, "maximum": 10000, "default": 200},
+            "max_samples": {"type": "integer", "minimum": 2, "maximum": 1000, "default": 300},
+            **_common(),
+        },
+        "additionalProperties": False,
+    },
+    handler=_watch,
+))
+
+
 REGISTRY.register(ToolSpec(
     name="codesys.online.forced",
     description=(

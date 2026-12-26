@@ -602,3 +602,31 @@ REGISTRY.register(ToolSpec(
     },
     handler=_diff_handler,
 ))
+
+
+REGISTRY.register(ToolSpec(
+    name="codesys.project.find_references",
+    description=(
+        "Find where a variable, POU or type name is used across the project: "
+        "each hit with its object, declaration or implementation, line, "
+        "column, the line of code, and `kind` (declaration / write / read). "
+        "Whole names only, case-insensitive, comments and strings skipped. "
+        "`name` may be qualified (`GVL.xRun`). `target` limits the search to "
+        "one object and its children. This is a text search, not the "
+        "compiler's cross reference: an unqualified name also matches a "
+        "same-named variable of another POU. Run it before renaming or "
+        "deleting something."
+    ),
+    input_schema={
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+            "name": {"type": "string"},
+            "target": {"type": "string", "description": "Limit to this object and its children."},
+            "limit": {"type": "integer", "minimum": 1, "maximum": 2000, "default": 200},
+            "project_path": {"type": "string"},
+        },
+        "additionalProperties": False,
+    },
+    handler=lambda ctx, args: _call(ctx, "project.find_references", args, 120.0),
+))

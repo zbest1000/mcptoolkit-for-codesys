@@ -791,3 +791,203 @@ def same_iec_value(current, new):
         return float(a) == float(b)
     except (TypeError, ValueError):
         return a.lower() == b.lower()
+
+
+# ---------------------------------------------------------------------------
+# Build message positions
+# ---------------------------------------------------------------------------
+_POS_NUM_RE = _re_sym.compile(r"\d+")
+_POS_PART_RE = _re_sym.compile(r"\(\s*(decl|impl)", _re_sym.I)
+
+
+def parse_position(position_text):
+    """"Line 4, Column 2 (Impl)" -> (4, 2, "impl"); None if it has no line.
+
+    Only the numbers and the (Decl)/(Impl) tag are read, so a localized
+    "Zeile 4, Spalte 2 (Impl)" parses the same.
+    """
+    text = str(position_text or "")
+    nums = _POS_NUM_RE.findall(text)
+    if not nums:
+        return None
+    line = int(nums[0])
+    column = int(nums[1]) if len(nums) > 1 else 1
+    m = _POS_PART_RE.search(text)
+    part = m.group(1).lower() if m else None
+    return (line, column, part)
+
+
+def source_line(text, line):
+    """Line number `line` (1-based) of `text`, without its line ending; None
+    if the text has no such line."""
+    lines = (text or "").replace("\r\n", "\n").split("\n")
+    if line < 1 or line > len(lines):
+        return None
+    return lines[line - 1]
+
+
+# ---------------------------------------------------------------------------
+# Find references
+# ---------------------------------------------------------------------------
+def blank_comments_and_strings(text):
+    """Replace comments and string literals by spaces, keeping every line
+    and column where it was. Handles // line comments, (* ... *) block
+    comments (nested), and '...' / "..." literals with $ escapes."""
+    src = text or ""
+    out = []
+    i = 0
+    n = len(src)
+    depth = 0
+    quote = None
+    line_comment = False
+    while i < n:
+        ch = src[i]
+        nxt = src[i + 1] if i + 1 < n else ""
+        if ch == "\n":
+            line_comment = False
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "\r":
+            out.append(ch)
+            i += 1
+            continue
+        if line_comment:
+            out.append(" ")
+            i += 1
+        elif depth:
+            if ch == "(" and nxt == "*":
+                depth += 1
+                out.append("  ")
+                i += 2
+            elif ch == "*" and nxt == ")":
+                depth -= 1
+                out.append("  ")
+                i += 2
+            else:
+                out.append(" ")
+                i += 1
+        elif quote:
+            if ch == "$" and nxt and nxt != "\n":
+                out.append("  ")
+                i += 2
+            else:
+                if ch == quote:
+                    quote = None
+                out.append(" ")
+                i += 1
+        elif ch == "/" and nxt == "/":
+            line_comment = True
+            out.append("  ")
+            i += 2
+        elif ch == "(" and nxt == "*":
+            depth = 1
+            out.append("  ")
+            i += 2
+        elif ch in ("'", '"'):
+            quote = ch
+            out.append(" ")
+            i += 1
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
+def find_identifier(text, name, part="impl"):
+    """Where `name` is used in a declaration or implementation text.
+
+    Whole identifiers only, case-insensitive as IEC is, comments and strings
+    skipped. `name` may be qualified ("GVL.xRun"). Returns a list of
+    {"line", "column", "text", "kind"}; kind is "declaration" (declared
+    here), "write" (assigned with := or by SET/RESET), or "read".
+    """
+    if not name:
+        return []
+    code = blank_comments_and_strings(text)
+    pattern = _re_sym.compile(
+        r"(?<![A-Za-z0-9_.])" + _re_sym.escape(name) + r"(?![A-Za-z0-9_])", _re_sym.I)
+    raw_lines = (text or "").replace("\r\n", "\n").split("\n")
+    code_lines = code.replace("\r\n", "\n").split("\n")
+    hits = []
+    for idx in range(len(code_lines)):
+        line = code_lines[idx]
+        for m in pattern.finditer(line):
+            after = line[m.end():]
+            before = line[:m.start()]
+            kind = "read"
+            if part == "decl" and name.lower() in [x.lower() for x in _decl_names(line)]:
+                kind = "declaration"
+            elif _re_sym.match(r"\s*(?:\[[^\]]*\]\s*)?(?::=|S=|R=)", after) and not _re_sym.search(r"\(\s*$|,\s*$", before):
+                kind = "write"
+            hits.append({
+                "line": idx + 1, "column": m.start() + 1,
+                "text": raw_lines[idx].strip(), "kind": kind,
+            })
+    return hits
+
+
+# ---------------------------------------------------------------------------
+# Watching values over time
+# ---------------------------------------------------------------------------
+def iec_number(value):
+    """A value read from the PLC as a number, or None ("INT#5" -> 5.0,
+    "TRUE" -> 1.0, "REAL#1.5" -> 1.5, "'abc'" -> None)."""
+    s = str(value).strip()
+    if s.upper() == "TRUE":
+        return 1.0
+    if s.upper() == "FALSE":
+        return 0.0
+    if "#" in s and not s.startswith("'") and not s.startswith('"'):
+        head, tail = s.split("#", 1)
+        if head in ("16", "8", "2"):
+            try:
+                return float(int(tail.replace("_", ""), int(head)))
+            except ValueError:
+                return None
+        s = tail
+    try:
+        return float(s)
+    except (TypeError, ValueError):
+        return None
+
+
+def series_summary(values):
+    """Summarise one variable's samples: first, last, how often it changed,
+    and min / max when every sample is a number."""
+    values = list(values)
+    out = {"samples": len(values)}
+    if not values:
+        return out
+    out["first"] = values[0]
+    out["last"] = values[-1]
+    changes = 0
+    for i in range(1, len(values)):
+        if values[i] != values[i - 1]:
+            changes += 1
+    out["changes"] = changes
+    numbers = [iec_number(v) for v in values]
+    if all(x is not None for x in numbers):
+        out["min"] = min(numbers)
+        out["max"] = max(numbers)
+    return out
+
+
+def walk_textual(root):
+    """Every object under `root` that carries text, as (path, object)."""
+    out = []
+
+    def visit(o, path):
+        try:
+            children = list(o.get_children(False))
+        except Exception:
+            children = []
+        for ch in children:
+            name = _safe_name(ch)
+            here = path + "/" + name if path else name
+            if _is_textual(ch):
+                out.append((here, ch))
+            visit(ch, here)
+
+    visit(root, "")
+    return out

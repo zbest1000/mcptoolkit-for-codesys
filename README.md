@@ -19,6 +19,8 @@ libraries, and log into a live PLC to read, write, and force variables.
 > **New to this?** Start with the **[Setup Guide](SETUP.md)** — a plain-English,
 > step-by-step install that assumes no programming experience.
 >
+> **Website:** <https://zbest1000.github.io/mcptoolkit-for-codesys/>
+>
 > **Want to understand how it works?** The **[`docs/`](docs/)** folder explains
 > each part in plain language: [concepts](docs/concepts.md), the
 > [watch page](docs/dashboard.md), [reliability](docs/reliability.md),
@@ -27,8 +29,8 @@ libraries, and log into a live PLC to read, write, and force variables.
 **Status — v0.2.2, verified end-to-end on a real CODESYS V3.5 SP22 Patch 1
 instance.** Everything from creating a project through the full online cycle
 (login → run → read live values → write → stop → logout) works against a running
-soft PLC, driven through the server's **89 tools**. It is covered by **399 host
-unit tests plus 7 live integration tests** — you can run the live ones yourself
+soft PLC, driven through the server's **95 tools**. It is covered by **438 host
+unit tests plus 8 live integration tests** — you can run the live ones yourself
 with `MCPTOOLKIT_LIVE=1 pytest tests/integration`. SP19 Patch 7 and SP20 Patch 1
 have been run through the same live suite and pass it; the online cycle has
 only been exercised on SP22. The full history is in [`CHANGES.md`](CHANGES.md).
@@ -94,9 +96,9 @@ service packs:
 - **Pydantic-validated wire contracts** on the host side, so a malformed call
   fails cleanly before it ever reaches CODESYS.
 - **Self-registering handler modules** — each tool group is one small Python file
-  that registers itself, which keeps the 89-tool surface easy to extend.
+  that registers itself, which keeps the 95-tool surface easy to extend.
 
-Breadth (89 tools across 10 areas), dependable unattended operation (see
+Breadth (95 tools across 10 areas), dependable unattended operation (see
 [Reliability](#reliability--modal-dialog-defense)), and a documented safety model
 (see [Security model](#security-model)) round it out — each covered in its own
 section below rather than repeated here.
@@ -272,7 +274,7 @@ window. More things you can just ask for:
 - *"Export the project as a git-friendly source tree under `.\src`."* →
   `project.mirror_export`.
 
-The full list of 89 tools is in [Tools](#tools) below.
+The full list of 95 tools is in [Tools](#tools) below.
 
 ## Remote access over SSH
 
@@ -381,12 +383,12 @@ Pair with `codesys.health` / `codesys.diagnose` for fast liveness probes:
 
 ## Tools
 
-89 tools across 10 areas. Each is namespaced `codesys.<area>.<verb>`. Tool
+95 tools across 10 areas. Each is namespaced `codesys.<area>.<verb>`. Tool
 descriptions (returned by `list_tools`) carry the per-argument detail; this is
 the map.
 
 <details>
-<summary><b>Browse all 89 tools by area</b></summary>
+<summary><b>Browse all 95 tools by area</b></summary>
 <br>
 
 ### Meta
@@ -411,6 +413,11 @@ the map.
 - `codesys.project.diff` — diff two `mirror_export` snapshots into a
   structured change report (added/removed/changed + per-file line deltas).
   Pure host-side; `include_diff=true` for unified-diff text.
+- `codesys.project.find_references` — where a variable, POU or type name is
+  declared, written and read across the project, each hit with its object,
+  line and the line of code. Whole names, case-insensitive, comments and
+  strings skipped. A text search, not the compiler's cross reference: an
+  unqualified name also matches a same-named variable of another POU.
 
 ### POU / DUT / GVL
 - `codesys.pou.create` — Program / Function Block / Function, any IEC language.
@@ -429,6 +436,7 @@ the map.
 - `codesys.pou.add_symbol_pragma` — mark a variable for symbol export
   with `{attribute 'symbol' := '<access>'}`.
 - `codesys.pou.delete` / `rename` / `find`
+- `codesys.pou.move` — move a POU, DUT, GVL or folder under another parent.
 
 **Path syntax** for `target=...` arguments: a bare name (recursive search
 across the project, with task-reference shadows filtered out), a
@@ -436,7 +444,9 @@ across the project, with task-reference shadows filtered out), a
 rest walked as direct children), or `/leading/slash/forces/root/relative`.
 
 ### Build
-- `codesys.build.build` / `rebuild` / `clean` / `clean_all` / `generate_code` / `messages`
+- `codesys.build.build` / `rebuild` / `clean` / `clean_all` / `generate_code` / `messages`.
+  An error or warning that points into code carries `line`, `column`, `part`
+  (declaration or implementation) and `code`, the line it points at.
 - `codesys.build.validate` — build + lint report: a `verdict`, errors
   grouped by source/number, detected `missing_libraries`, and `flags` for
   common root causes (device_not_installed, missing_library, task_limit) each
@@ -469,6 +479,9 @@ rest walked as direct children), or `/leading/slash/forces/root/relative`.
   (`st.member`, `arr[1]`) — SP22 can't read a whole struct/array in one go.
 - `codesys.online.forced` — list currently forced/prepared expressions
   (read-only safety check).
+- `codesys.online.watch` — sample expressions every `interval_ms` for
+  `duration_s` (at most 60 s) and return the series with a per-expression
+  summary: first, last, min, max, number of changes. Read-only.
 - `codesys.online.create_boot` / `source_download`
 - **`dry_run: true`** on `start`, `reset`, `write` and `force` previews the
   call and changes nothing: each current value next to the new one, the
@@ -530,6 +543,10 @@ rest walked as direct children), or `/leading/slash/forces/root/relative`.
 - `codesys.device.set_communication` — set the gateway and device `address`
   (or `ip`), and switch `simulation` mode on or off. Returns before/after.
 - `codesys.device.scan_network` — the PLCs a gateway can reach.
+- `codesys.device.add_gateway` / `remove_gateway` — register or remove a
+  gateway in the CODESYS installation. A fresh install has none, and without
+  one no device address can be set. Defaults to the local gateway service
+  (`localhost:1217`).
 - `codesys.project.import_xml` — import a PLCopenXML file (devices,
   POU trees, GVLs, whole subsystems). The clean alternative to the
   interactive `Add Device...` wizard. Pass `parent=<path>` to scope.
@@ -563,6 +580,8 @@ rest walked as direct children), or `/leading/slash/forces/root/relative`.
   `index`. Checks that the POU exists and is not already called, which CODESYS
   itself does not.
 - `codesys.task.remove_call` — stop a task calling a POU. The POU stays.
+- `codesys.task.delete` — delete a task. Lists the calls it dropped and the
+  tasks that remain.
 
 ### System / installer
 - `codesys.system.list_installations` — wraps `APInstaller.CLI

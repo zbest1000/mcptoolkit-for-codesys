@@ -120,7 +120,7 @@ def test_tool_list_is_served_without_an_install(broken_server):
     tools = server.request(
         {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}
     )["result"]["tools"]
-    assert len(tools) == 89
+    assert len(tools) == 95
 
 
 def test_advertised_names_carry_no_dots(broken_server):

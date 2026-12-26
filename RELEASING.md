@@ -43,6 +43,31 @@ The [`release.yml`](.github/workflows/release.yml) workflow then runs the host
 tests, checks the tag matches `pyproject.toml`, builds the wheel + sdist, and
 publishes a GitHub Release with both attached. Nothing else to do.
 
+## Publishing to PyPI
+
+The same workflow can upload each release to PyPI, so that
+`pip install mcptoolkit-for-codesys` works. It uses trusted publishing: PyPI
+trusts this repository's workflow directly and no token is stored. It is off
+until you do this once:
+
+1. On pypi.org, sign in and open **Your account → Publishing → Add a new
+   pending publisher**, and enter:
+   - PyPI project name: `mcptoolkit-for-codesys`
+   - Owner: `zbest1000`
+   - Repository name: `mcptoolkit-for-codesys`
+   - Workflow name: `release.yml`
+   - Environment name: `pypi`
+2. In the GitHub repository, **Settings → Environments → New environment**,
+   name it `pypi`. Adding yourself as a required reviewer there makes every
+   upload wait for your approval.
+3. **Settings → Secrets and variables → Actions → Variables → New repository
+   variable**: name `PYPI_PUBLISH`, value `true`.
+
+From then on, pushing a version tag publishes the GitHub Release and then
+uploads the same wheel and sdist to PyPI. A version can be uploaded to PyPI
+only once: a mistake is fixed by releasing the next version, not by
+re-uploading.
+
 ## Release checklist
 
 Before tagging:

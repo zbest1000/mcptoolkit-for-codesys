@@ -37,3 +37,6 @@ watcher.ready
 watcher.heartbeat
 STOP
 dev.flag
+
+# Website build output (site/build.py)
+_site/

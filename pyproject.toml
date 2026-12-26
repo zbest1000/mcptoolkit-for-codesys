@@ -54,6 +54,7 @@ include = [
     "mcptoolkit_for_codesys",
     "scripts",
     "tests",
+    "site",
     "README.md",
     "CHANGES.md",
     "LICENSE",

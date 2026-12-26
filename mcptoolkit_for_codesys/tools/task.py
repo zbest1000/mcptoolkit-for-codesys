@@ -144,3 +144,23 @@ REGISTRY.register(ToolSpec(
     },
     handler=lambda ctx, args: _call(ctx, "task.remove_call", args, 30.0),
 ))
+
+
+REGISTRY.register(ToolSpec(
+    name="codesys.task.delete",
+    description=(
+        "Delete a task from the task configuration. `name` is required. The "
+        "POUs it called stay in the project but are no longer called by it; "
+        "the result lists them and the tasks that remain."
+    ),
+    input_schema={
+        "type": "object",
+        "properties": {
+            "name": {"type": "string", "description": "Task to delete."},
+            **_common(),
+        },
+        "required": ["name"],
+        "additionalProperties": False,
+    },
+    handler=lambda ctx, args: _call(ctx, "task.delete", args, 30.0),
+))

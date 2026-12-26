@@ -781,3 +781,39 @@ def op_scan_network(args):
             row[a] = str(v)[:200]
         targets.append(row)
     return {"gateway": str(gw.name), "count": len(targets), "targets": targets}
+
+
+@_registry.handler("device.add_gateway")
+def op_add_gateway(args):
+    """Register a gateway in CODESYS (a setting of the installation, not of
+    the project). A fresh install has none, and without one no device
+    address can be set."""
+    name = args.get("name") or "Gateway-1"
+    host = str(args.get("host") or "localhost")
+    port = int(args.get("port") or 1217)
+    for gw in _gateways():
+        if str(gw.name) == name:
+            return {"added": False, "existed": True, "gateway": _gateway_summary(gw)}
+    online = h.online_obj()
+    driver = None
+    for d in online.gateway_drivers:
+        if str(d.name) == "TCP/IP":
+            driver = d
+    if driver is None:
+        raise RuntimeError("CODESYS has no TCP/IP gateway driver.")
+    # Parameter ids as an existing TCP/IP gateway reports them:
+    # 0 = host name or IP address, 1 = port.
+    gw = online.gateways.add_new_gateway(name, {0: host, 1: port}, driver)
+    return {"added": True, "gateway": _gateway_summary(gw)}
+
+
+@_registry.handler("device.remove_gateway")
+def op_remove_gateway(args):
+    name = args.get("name")
+    if not name:
+        raise RuntimeError("device.remove_gateway: 'name' is required.")
+    gw = _resolve_gateway(name)
+    summary = _gateway_summary(gw)
+    h.online_obj().gateways.remove_gateway(gw)
+    return {"removed": True, "gateway": summary,
+            "remaining": [str(g.name) for g in _gateways()]}
