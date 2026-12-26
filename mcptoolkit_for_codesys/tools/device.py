@@ -304,3 +304,41 @@ REGISTRY.register(ToolSpec(
     },
     handler=lambda ctx, args: _call(ctx, "device.scan_network", args, 120.0),
 ))
+
+
+REGISTRY.register(ToolSpec(
+    name="codesys.device.add_gateway",
+    description=(
+        "Register a gateway in CODESYS so a device address can be set. A "
+        "fresh installation has none. Defaults to the local gateway service: "
+        "`name` Gateway-1, `host` localhost, `port` 1217. Does nothing if a "
+        "gateway of that name exists. This is a setting of the CODESYS "
+        "installation, not of the project."
+    ),
+    input_schema={
+        "type": "object",
+        "properties": {
+            "name": {"type": "string", "default": "Gateway-1"},
+            "host": {"type": "string", "default": "localhost"},
+            "port": {"type": "integer", "default": 1217},
+        },
+        "additionalProperties": False,
+    },
+    handler=lambda ctx, args: _call(ctx, "device.add_gateway", args, 60.0),
+))
+
+
+REGISTRY.register(ToolSpec(
+    name="codesys.device.remove_gateway",
+    description=(
+        "Remove a gateway from the CODESYS installation by `name`. Projects "
+        "whose device points at it will need another gateway to log in."
+    ),
+    input_schema={
+        "type": "object",
+        "properties": {"name": {"type": "string"}},
+        "required": ["name"],
+        "additionalProperties": False,
+    },
+    handler=lambda ctx, args: _call(ctx, "device.remove_gateway", args, 60.0),
+))

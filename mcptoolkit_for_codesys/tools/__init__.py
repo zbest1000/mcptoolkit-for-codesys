@@ -48,13 +48,15 @@ _READ_ONLY = {
     "codesys.build.messages",
     "codesys.pou.find", "codesys.pou.get_text", "codesys.pou.list_variables",
     "codesys.online.read", "codesys.online.state", "codesys.online.snapshot",
-    "codesys.online.forced",
+    "codesys.online.forced", "codesys.online.watch",
+    "codesys.project.find_references",
     "codesys.library.list_installed", "codesys.library.list_project",
     "codesys.library.find_on_disk", "codesys.library.repositories",
     "codesys.library.diagnose",
     "codesys.device.list_installed", "codesys.device.categories",
     "codesys.device.tree", "codesys.device.parameters",
-    "codesys.symbol.list",
+    "codesys.device.communication", "codesys.device.scan_network",
+    "codesys.symbol.list", "codesys.symbol.exported",
     "codesys.task.list",
     "codesys.system.list_installations",
 }
@@ -65,7 +67,8 @@ _READ_ONLY = {
 _DESTRUCTIVE = {
     "codesys.online.start", "codesys.online.reset",
     "codesys.online.write", "codesys.online.force",
-    "codesys.pou.delete",
+    "codesys.pou.delete", "codesys.task.delete",
+    "codesys.device.remove_gateway",
 }
 
 # Tools that reach an EXTERNAL entity: the live PLC (all online.*) or remote
@@ -77,7 +80,8 @@ _OPEN_WORLD = {
     "codesys.online.unforce_all", "codesys.online.start", "codesys.online.stop",
     "codesys.online.reset", "codesys.online.state", "codesys.online.snapshot",
     "codesys.online.create_boot", "codesys.online.source_download",
-    "codesys.online.set_credentials",
+    "codesys.online.set_credentials", "codesys.online.watch",
+    "codesys.device.scan_network",
     "codesys.library.install_missing", "codesys.library.resolve_missing",
 }
 

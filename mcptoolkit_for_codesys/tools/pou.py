@@ -401,3 +401,28 @@ REGISTRY.register(ToolSpec(
     },
     handler=_validated("pou.add_symbol_pragma", "target", timeout=20.0),
 ))
+
+
+REGISTRY.register(ToolSpec(
+    name="codesys.pou.move",
+    description=(
+        "Move a POU, DUT, GVL or folder under another parent, e.g. into a "
+        "folder made with `pou.create_folder`. `target` is the object, "
+        "`parent` the new parent (name or '/'-path). `index` is only for a parent with an "
+        "explicit order; leave it out otherwise, as most parents sort their "
+        "children themselves. Returns the parent "
+        "before and after."
+    ),
+    input_schema={
+        "type": "object",
+        "required": ["target", "parent"],
+        "properties": {
+            "target": {"type": "string"},
+            "parent": {"type": "string", "description": "New parent: a folder or the application."},
+            "index": {"type": "integer", "minimum": 0},
+            **_proj_arg(),
+        },
+        "additionalProperties": False,
+    },
+    handler=_validated("pou.move", "target", "parent", timeout=30.0),
+))

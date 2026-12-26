@@ -1,7 +1,8 @@
 name: release
 
 # Publishes a GitHub Release with the built wheel + sdist when a version tag is
-# pushed. See RELEASING.md for the full process.
+# pushed, and uploads the same files to PyPI once that is switched on.
+# See RELEASING.md for the full process.
 on:
   push:
     tags: ["v*"]
@@ -46,8 +47,33 @@ jobs:
       - name: Validate distributions
         run: twine check dist/*
 
+      - name: Keep the built files for the PyPI job
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
         with:
           files: dist/*
           generate_release_notes: true
+
+  pypi:
+    # Uploads to PyPI by trusted publishing: no token is stored anywhere.
+    # Off until the repository variable PYPI_PUBLISH is "true", so a release
+    # does not fail before the PyPI side is set up. See RELEASING.md.
+    needs: release
+    if: vars.PYPI_PUBLISH == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/mcptoolkit-for-codesys/
+    permissions:
+      id-token: write   # the only permission trusted publishing needs
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1

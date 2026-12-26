@@ -447,3 +447,72 @@ def op_add_symbol_pragma(args):
     if changed:
         h.set_text_object_content(decl_obj, new_text)
     return {"name": h._safe_name(obj), "variable": name, "pragma": pragma}
+
+
+def _parent_name(obj):
+    try:
+        return h._safe_name(obj.parent)
+    except Exception:
+        return None
+
+
+@_registry.handler("pou.move")
+def op_move(args):
+    """Move a tree object under another parent (a folder, the application)."""
+    target = args.get("target")
+    parent = args.get("parent")
+    if not target or not parent:
+        raise RuntimeError("pou.move: 'target' and 'parent' are required")
+    proj = h.resolve_project(args)
+    obj = h.find_object(proj, target)
+    new_parent = h.find_object(proj, parent)
+    before = _parent_name(obj)
+    # -1 lets CODESYS place it. Most parents sort their children themselves
+    # and refuse any other index; only ordered ones (a task's calls) take one.
+    index = args.get("index")
+    obj.move(new_parent, -1 if index is None else int(index))
+    after = _parent_name(obj)
+    return {"moved": before != after, "name": h._safe_name(obj),
+            "from": before, "to": after}
+
+
+@_registry.handler("project.find_references")
+def op_find_references(args):
+    """Where an identifier is declared, written and read, across the texts
+    of the project. A text search that knows comments, strings and whole
+    words; it is not the compiler's cross reference."""
+    name = args.get("name")
+    if not name:
+        raise RuntimeError("project.find_references: 'name' is required")
+    proj = h.resolve_project(args)
+    limit = min(int(args.get("limit") or 200), 2000)
+    target = args.get("target")
+    if target:
+        root = h.find_object(proj, target)
+        objects = [(h._safe_name(root), root)] + [
+            (h._safe_name(root) + "/" + p, o) for p, o in h.walk_textual(root)]
+    else:
+        objects = h.walk_textual(proj)
+    hits = []
+    counts = {"declaration": 0, "write": 0, "read": 0}
+    truncated = False
+    searched = 0
+    for path, obj in objects:
+        for part, attr in (("decl", "textual_declaration"), ("impl", "textual_implementation")):
+            try:
+                text_obj = getattr(obj, attr, None)
+            except Exception:
+                text_obj = None
+            if text_obj is None:
+                continue
+            searched += 1
+            for hit in h.find_identifier(h.get_text_object_content(text_obj), name, part):
+                counts[hit["kind"]] += 1
+                if len(hits) >= limit:
+                    truncated = True
+                    continue
+                hit["object"] = path
+                hit["part"] = "declaration" if part == "decl" else "implementation"
+                hits.append(hit)
+    return {"name": name, "count": sum(counts.values()), "by_kind": counts,
+            "references": hits, "truncated": truncated, "texts_searched": searched}

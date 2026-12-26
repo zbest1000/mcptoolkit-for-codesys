@@ -277,9 +277,18 @@ async def test_tasks_vars_library_live(ipc: IpcClient, scratch_project: str, tem
     on_start = next(t for t in listed["tasks"] if t["name"] == "OnStart")
     assert on_start["kind"] == "Event" and on_start["pou_calls"] == ["Second"]
     await _ok(ipc, "task.remove_call", {"task": "MainTask", "pou": "Second"})
-    # Leave a project that builds: an event task needs a real trigger variable,
-    # so turn it into an ordinary cyclic task that still calls Second.
-    await _ok(ipc, "task.set", {"name": "OnStart", "kind": "cyclic", "interval": "t#100ms"})
+    # Deleting a task drops its calls and keeps the POUs.
+    no_name = await ipc.call("task.delete", {})
+    assert no_name.status == "error"
+    gone = await _ok(ipc, "task.delete", {"name": "OnStart"})
+    assert gone["pou_calls_dropped"] == ["Second"] and gone["remaining_tasks"] == ["MainTask"]
+    assert [t["name"] for t in (await _ok(ipc, "task.list", {}))["tasks"]] == ["MainTask"]
+
+    # Moving a POU into a folder
+    await _ok(ipc, "pou.create_folder", {"name": "Helpers"})
+    moved = await _ok(ipc, "pou.move", {"target": "Second", "parent": "Helpers"})
+    assert moved["moved"] is True and moved["to"] == "Helpers"
+    assert (await _ok(ipc, "pou.get_text", {"target": "Second"})) is not None
 
     # Variable-level POU editing
     await _ok(ipc, "pou.set_text", {
@@ -334,16 +343,27 @@ async def test_online_cycle_in_simulation(ipc: IpcClient, scratch_project: str, 
     # Communication path
     comm = await _ok(ipc, "device.communication", {})
     assert comm["simulation"] is False
-    if comm["gateways"]:
-        gateway = comm["gateways"][0]["name"]
-        path = await _ok(ipc, "device.set_communication", {"gateway": gateway, "address": "0301.A05B"})
-        assert path["after"]["address"] == "0301.A05B" and path["after"]["gateway"] == gateway
-        no_gw = await ipc.call("device.set_communication", {"gateway": "NoSuchGateway", "address": "0301"})
-        assert no_gw.status == "error" and gateway in (no_gw.error or "")
-    else:
+    if not comm["gateways"]:
         # An install where no gateway was ever configured: say so, do not guess.
         no_gw = await ipc.call("device.set_communication", {"address": "0301"})
         assert no_gw.status == "error" and "no gateway" in (no_gw.error or "").lower()
+    # Add a gateway of our own, use it, and take it away again.
+    added = await _ok(ipc, "device.add_gateway", {"name": "mcptoolkit-test", "host": "localhost", "port": 1217})
+    assert added["added"] is True and added["gateway"]["config"] == ["localhost", "1217"]
+    try:
+        twice = await _ok(ipc, "device.add_gateway", {"name": "mcptoolkit-test"})
+        assert twice["added"] is False and twice["existed"] is True
+        path = await _ok(ipc, "device.set_communication", {"gateway": "mcptoolkit-test", "address": "0301.A05B"})
+        assert path["after"]["address"] == "0301.A05B"
+        assert path["after"]["gateway"] == "mcptoolkit-test"
+        no_such = await ipc.call("device.set_communication", {"gateway": "NoSuchGateway", "address": "0301"})
+        assert no_such.status == "error" and "mcptoolkit-test" in (no_such.error or "")
+        scan = await _ok(ipc, "device.scan_network", {"gateway": "mcptoolkit-test"}, timeout=120.0)
+        assert scan["count"] == len(scan["targets"])
+    finally:
+        removed = await _ok(ipc, "device.remove_gateway", {"name": "mcptoolkit-test"})
+    assert "mcptoolkit-test" not in removed["remaining"]
+    assert len(removed["remaining"]) == len(comm["gateways"])
     sim = await _ok(ipc, "device.set_communication", {"simulation": True})
     assert sim["after"]["simulation"] is True and sim["changed"] is True
 
@@ -362,6 +382,18 @@ async def test_online_cycle_in_simulation(ipc: IpcClient, scratch_project: str, 
         await asyncio.sleep(1.0)
         second = (await _ok(ipc, "online.read", {"expression": "PLC_PRG.iCount"}))["values"]["PLC_PRG.iCount"]
         assert first != second, "the counter should be running"
+
+        # Watching a value over time
+        watch = await _ok(ipc, "online.watch", {
+            "expressions": ["PLC_PRG.iCount", "PLC_PRG.iStep"],
+            "duration_s": 2, "interval_ms": 200,
+        }, timeout=60.0)
+        assert 5 <= watch["count"] <= 12
+        assert 1.8 <= watch["duration_s"] <= 4
+        counter = watch["summary"]["PLC_PRG.iCount"]
+        assert counter["changes"] >= 3 and counter["max"] > counter["min"]
+        assert watch["summary"]["PLC_PRG.iStep"]["changes"] == 0
+        assert watch["samples"][0]["t"] == 0.0
 
         # A dry run of a write shows current next to new, names a bad
         # expression, and writes nothing.
@@ -409,3 +441,44 @@ async def test_online_cycle_in_simulation(ipc: IpcClient, scratch_project: str, 
     assert (await _ok(ipc, "online.state", {}))["is_logged_in"] is False
     back = await _ok(ipc, "device.set_communication", {"simulation": False})
     assert back["after"]["simulation"] is False
+
+
+@pytest.mark.asyncio
+async def test_errors_carry_their_code_and_references_are_found(
+    ipc: IpcClient, scratch_project: str, templates_dir: str
+):
+    """A build error comes back with the line it points at, and
+    find_references tells declarations, writes and reads apart."""
+    await _ok(ipc, "project.create_standard", {
+        "path": scratch_project, "overwrite": True, "templates_dir": templates_dir,
+    }, timeout=120.0)
+    await _ok(ipc, "device.update", {"type": 4096, "id": "0000 0004"}, timeout=180.0)
+    await _ok(ipc, "pou.create_gvl", {
+        "name": "GVL", "declaration": "VAR_GLOBAL\n\txRun : BOOL;\n\tiLimit : INT := 10;\nEND_VAR",
+    })
+    await _ok(ipc, "pou.set_text", {
+        "target": "PLC_PRG",
+        "declaration": "PROGRAM PLC_PRG\nVAR\n\tiCount : INT;\nEND_VAR",
+        "implementation": ("// iLimit stops the count\n"
+                           "IF GVL.xRun AND iCount < iLimit THEN\n"
+                           "\tiCount := iCount + 1;\n"
+                           "END_IF\n"
+                           "iMissing := 5;"),
+    })
+    built = await _ok(ipc, "build.build", {}, timeout=180.0)
+    assert built["errors"] >= 1
+    located = [m for m in built["messages"] if m["severity"] == "error" and m.get("code")]
+    assert located, "no error carried its line of code"
+    hit = next(m for m in located if "iMissing" in m["text"])
+    assert hit["code"] == "iMissing := 5;"
+    assert hit["line"] == 5 and hit["part"] == "implementation" and hit["source"] == "PLC_PRG"
+
+    refs = await _ok(ipc, "project.find_references", {"name": "iCount"})
+    assert refs["by_kind"] == {"declaration": 1, "write": 1, "read": 2}
+    assert {r["object"].split("/")[-1] for r in refs["references"]} == {"PLC_PRG"}
+    limit = await _ok(ipc, "project.find_references", {"name": "iLimit"})
+    assert limit["by_kind"] == {"declaration": 1, "write": 0, "read": 1}  # not the comment
+    assert {r["object"].split("/")[-1] for r in limit["references"]} == {"GVL", "PLC_PRG"}
+    scoped = await _ok(ipc, "project.find_references", {"name": "iLimit", "target": "PLC_PRG"})
+    assert scoped["count"] == 1
+    assert (await _ok(ipc, "project.find_references", {"name": "NoSuchName"}))["count"] == 0

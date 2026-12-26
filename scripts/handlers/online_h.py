@@ -499,3 +499,52 @@ def _value_to_jsonable(v):
         return str(v)
     except Exception:
         return repr(v)
+
+
+@_registry.handler("online.watch")
+def op_watch(args):
+    """Sample expressions repeatedly for a while and return the series.
+
+    Read-only. The watcher is single-threaded, so nothing else runs until
+    the watch ends: duration is capped at 60 s.
+    """
+    _, oapp = _online_app(args)
+    exprs = args.get("expressions")
+    if not exprs:
+        single = args.get("expression")
+        if not single:
+            raise RuntimeError("online.watch: provide 'expressions' (list) or 'expression'")
+        exprs = [single]
+    exprs = list(exprs)
+    duration = float(args.get("duration_s") or 5.0)
+    duration = max(0.1, min(duration, 60.0))
+    interval_ms = int(args.get("interval_ms") or 200)
+    interval_ms = max(20, min(interval_ms, 10000))
+    max_samples = max(2, min(int(args.get("max_samples") or 300), 1000))
+    system = h.system_obj()
+    start = None
+    samples = []
+    columns = dict((e, []) for e in exprs)
+    while True:
+        t0 = time.time()
+        if start is None:
+            start = t0          # time runs from the first sample
+        values = oapp.read_values(exprs)
+        row = {}
+        for expr, val in zip(exprs, values):
+            v = _value_to_jsonable(val)
+            row[expr] = v
+            columns[expr].append(v)
+        samples.append({"t": round(t0 - start, 3), "values": row})
+        if len(samples) >= max_samples or (time.time() - start) >= duration:
+            break
+        spent_ms = int((time.time() - t0) * 1000)
+        system.delay(max(1, interval_ms - spent_ms))
+    return {
+        "duration_s": round(time.time() - start, 3),
+        "interval_ms": interval_ms,
+        "count": len(samples),
+        "application_state": str(getattr(oapp, "application_state", "")),
+        "summary": dict((e, h.series_summary(columns[e])) for e in exprs),
+        "samples": samples,
+    }

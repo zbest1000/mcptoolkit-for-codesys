@@ -143,6 +143,26 @@
   counter, write a value that stops it, force, the dry runs, reset and logout,
   in simulation mode, so it needs no PLC.
 
+- **Build errors carry their line of code.** A message that points into a POU
+  now has `line`, `column`, `part` and `code`, so the offending line does not
+  need a second call to fetch.
+- **`project.find_references`.** Where a name is declared, written and read
+  across the project. A text search that skips comments and strings and
+  matches whole names; it is not the compiler's cross reference.
+- **`online.watch`.** Samples expressions for up to 60 s and returns the
+  series with first, last, min, max and number of changes per expression.
+- **`task.delete` and `pou.move`.**
+- **`device.add_gateway` / `device.remove_gateway`.** A fresh CODESYS
+  installation has no gateway, and without one no device address can be set.
+- **A project website**, built from the code by `site/build.py` and published
+  to GitHub Pages by the `website` workflow.
+- **PyPI publishing** is wired into the release workflow by trusted
+  publishing. It stays off until the one-time setup in RELEASING.md is done.
+- Not possible through the script API, as far as probing could tell:
+  creating visualizations, alarm configurations, traces or text lists. The
+  application object has no call for them. `project.import_xml` can still
+  bring such objects in from an export.
+
 ### Credits
 
 This release is built on other people's reports and patches:

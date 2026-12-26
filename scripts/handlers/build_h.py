@@ -185,7 +185,7 @@ def _summarize_message(m):
         src_name = h._safe_name(src_obj) if src_obj is not None else ""
     except Exception:
         src_name = ""
-    return {
+    out = {
         "severity": sev_kind,
         "severity_raw": sev_display,
         "text": str(text),
@@ -194,6 +194,34 @@ def _summarize_message(m):
         "number": _coerce_int(number),
         "source": src_name,
     }
+    if sev_kind in ("error", "warning"):
+        _attach_source_line(out, m)
+    return out
+
+
+def _attach_source_line(out, m):
+    """Add the line of code a message points at, so a caller need not fetch
+    the whole POU to see what is wrong. Best effort: left out when the
+    message has no position or its object has no text."""
+    try:
+        pos = h.parse_position(out.get("position"))
+        obj = getattr(m, "object", None)
+        if pos is None or obj is None:
+            return
+        line, column, part = pos
+        attr = "textual_declaration" if part == "decl" else "textual_implementation"
+        text_obj = getattr(obj, attr, None)
+        if text_obj is None:
+            return
+        code = h.source_line(h.get_text_object_content(text_obj), line)
+        if code is None:
+            return
+        out["line"] = line
+        out["column"] = column
+        out["part"] = "declaration" if part == "decl" else "implementation"
+        out["code"] = code
+    except Exception:
+        pass
 
 
 def _coerce_int(v):
