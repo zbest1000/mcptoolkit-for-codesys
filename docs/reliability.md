@@ -28,9 +28,16 @@ busy. The server reads it and classifies the watcher as:
 
 ## Automatic recovery
 
-If the watcher is found **hung**, the server kills it and starts a fresh one on
-the next tool call. *Why:* the system heals itself instead of needing you to
-restart anything.
+If the watcher is found **hung**, and a server started that CODESYS, the server
+kills it and starts a fresh one on the next tool call. *Why:* the system heals
+itself instead of needing you to restart anything.
+
+A CODESYS that **you** started by hand is never killed. If it stops answering,
+the tool call says so and leaves it running, because it may hold work you have
+not saved.
+
+If CODESYS exits while a call is waiting on it, the call ends within a few
+seconds with a message that says so, instead of waiting out its timeout.
 
 ## IDE adoption (no duplicate IDEs)
 
@@ -51,6 +58,10 @@ An **adopted** IDE (one the server didn't start itself) is **left running** when
 the server disconnects — the server only shuts down IDEs it launched. So a remote
 client closing never closes an IDE you opened.
 
+Before it attaches, the server checks that the process named in the workdir
+really is that CODESYS. After a reboot or a crash the old number can belong to
+a different program, and that one is left alone.
+
 ## The dialog guard
 
 A background task on the server side watches for pop-up windows on CODESYS and
@@ -59,7 +70,10 @@ A background task on the server side watches for pop-up windows on CODESYS and
 - It clicks **Yes / OK / Continue / Save** on the routine prompts that scripted
   operations legitimately trigger (like the storage-format upgrade).
 - It **never** clicks No/Cancel, and it refuses to touch any dialog whose text
-  looks destructive (contains words like *delete, overwrite, erase, reset*).
+  looks destructive (contains words like *delete, overwrite, erase, reset*) or
+  that is about the controller (*download, online change, login, force*).
+- It only acts while CODESYS is starting or a tool call is waiting. At any
+  other time a dialog in a visible CODESYS is one you opened, and it is yours.
 - A dialog it doesn't recognize is **left alone** and surfaced to you instead
   (you'll see it on the [watch page](dashboard.md)).
 
@@ -69,15 +83,18 @@ while deliberately not making risky decisions on your behalf.
 
 ## The hang-proof health checks
 
-Two tools answer **instantly even when everything else is stuck**, because they
-read only the server-side signals (process ID, heartbeat, the IDE's visible
-windows) and never wait on the watcher:
+**`codesys.diagnose`** answers **even when everything else is stuck**, because
+it reads only the server-side signals (process ID, heartbeat, the IDE's visible
+windows) and never waits on the watcher. It does not start CODESYS and does
+not restart a hung one. It is the first thing to call when something looks
+frozen: it reports liveness and, crucially, **names the pop-up dialog** that's
+blocking the IDE, if any.
 
-- **`codesys.diagnose`** — the first thing to call when something looks frozen.
-  It reports liveness and, crucially, **names the pop-up dialog** that's blocking
-  the IDE, if any.
-- **`codesys.health`** — a fuller snapshot of both the server and watcher sides.
+**`codesys.health`** is a fuller snapshot of both the server and watcher
+sides. Its server half always answers. Its watcher half is asked with a short
+timeout, so on a stuck watcher it comes back after a few seconds and says the
+watcher did not answer.
 
 *Why:* if a health check had to go *through* the stuck watcher to report status,
-it would hang too. These deliberately don't, so you can always find out what's
-wrong.
+it would hang too. `diagnose` deliberately doesn't, so you can always find out
+what's wrong.

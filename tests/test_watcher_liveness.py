@@ -102,6 +102,14 @@ class TestLiveness:
 
 
 class TestAdoption:
+    @pytest.fixture(autouse=True)
+    def _this_process_stands_in_for_codesys(self, monkeypatch):
+        # The marker's PID is checked to really be CODESYS before it is
+        # adopted (see test_safety_review.py). These tests use the test
+        # process as the live watcher, so let it pass for one.
+        monkeypatch.setattr(wm, "_pid_image", lambda pid: _install().exe.name.lower())
+        monkeypatch.setattr(wm, "_pid_started_at", lambda pid: None)
+
     def _manager(self, workdir: Path) -> wm.WatcherManager:
         # watcher_script path doesn't need to exist for _try_adopt.
         return wm.WatcherManager(

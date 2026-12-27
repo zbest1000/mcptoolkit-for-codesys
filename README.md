@@ -6,7 +6,7 @@
 
 [![tests](https://github.com/zbest1000/mcptoolkit-for-codesys/actions/workflows/test.yml/badge.svg)](https://github.com/zbest1000/mcptoolkit-for-codesys/actions/workflows/test.yml)
 [![release](https://img.shields.io/github/v/release/zbest1000/mcptoolkit-for-codesys)](https://github.com/zbest1000/mcptoolkit-for-codesys/releases)
-[![license](https://img.shields.io/github/license/zbest1000/mcptoolkit-for-codesys)](LICENSE)
+[![license](https://img.shields.io/github/license/zbest1000/mcptoolkit-for-codesys)](https://github.com/zbest1000/mcptoolkit-for-codesys/blob/main/LICENSE)
 ![python](https://img.shields.io/badge/python-3.11%2B-blue)
 
 </div>
@@ -16,24 +16,24 @@ its Python ScriptEngine. It lets Claude (or any MCP client) open projects, creat
 POUs/DUTs/GVLs with methods and properties, build, add and version devices, manage
 libraries, and log into a live PLC to read, write, and force variables.
 
-> **New to this?** Start with the **[Setup Guide](SETUP.md)** — a plain-English,
+> **New to this?** Start with the **[Setup Guide](https://github.com/zbest1000/mcptoolkit-for-codesys/blob/main/SETUP.md)** — a plain-English,
 > step-by-step install that assumes no programming experience.
 >
 > **Website:** <https://zbest1000.github.io/mcptoolkit-for-codesys/>
 >
-> **Want to understand how it works?** The **[`docs/`](docs/)** folder explains
-> each part in plain language: [concepts](docs/concepts.md), the
-> [watch page](docs/dashboard.md), [reliability](docs/reliability.md),
-> [configuration](docs/configuration.md), and [security](docs/security.md).
+> **Want to understand how it works?** The **[`docs/`](https://github.com/zbest1000/mcptoolkit-for-codesys/tree/main/docs/)** folder explains
+> each part in plain language: [concepts](https://github.com/zbest1000/mcptoolkit-for-codesys/blob/main/docs/concepts.md), the
+> [watch page](https://github.com/zbest1000/mcptoolkit-for-codesys/blob/main/docs/dashboard.md), [reliability](https://github.com/zbest1000/mcptoolkit-for-codesys/blob/main/docs/reliability.md),
+> [configuration](https://github.com/zbest1000/mcptoolkit-for-codesys/blob/main/docs/configuration.md), and [security](https://github.com/zbest1000/mcptoolkit-for-codesys/blob/main/docs/security.md).
 
 **Status — v0.2.2, verified end-to-end on a real CODESYS V3.5 SP22 Patch 1
 instance.** Everything from creating a project through the full online cycle
 (login → run → read live values → write → stop → logout) works against a running
-soft PLC, driven through the server's **95 tools**. It is covered by **438 host
-unit tests plus 8 live integration tests** — you can run the live ones yourself
-with `MCPTOOLKIT_LIVE=1 pytest tests/integration`. SP19 Patch 7 and SP20 Patch 1
-have been run through the same live suite and pass it; the online cycle has
-only been exercised on SP22. The full history is in [`CHANGES.md`](CHANGES.md).
+soft PLC, driven through the server's **95 tools**. It is covered by a host
+unit test suite and a live integration suite. You can run the live one yourself
+(see [Install](#install)). SP19 Patch 7 and SP20 Patch 1 have been run through
+the same live suite and pass it, the online cycle included (in simulation
+mode). The full history is in [`CHANGES.md`](https://github.com/zbest1000/mcptoolkit-for-codesys/blob/main/CHANGES.md).
 
 ## Contents
 
@@ -164,10 +164,14 @@ Requires:
 
 ```
 cd "C:\path\to\mcptoolkit-for-codesys"
-py -3.11 -m venv .venv
+py -3 -m venv .venv
 .venv\Scripts\activate
 pip install -e .
 ```
+
+The CODESYS install also needs the **CODESYS Scripting** package (the script
+engine). The standard setup includes it. If it is missing, the server says so
+and names the installs that have it.
 
 For development (run the test suite):
 
@@ -176,16 +180,19 @@ pip install -e .[dev]
 pytest
 ```
 
-The host test suite (**199 tests**) covers: Pydantic schemas, install discovery
+The host test suite covers: Pydantic schemas, install discovery
 from APInstaller JSON, the full tool registry shape, end-to-end IPC against a
 fake watcher, input validation, watcher liveness/adoption, error envelopes,
 the dashboard status builder, and the online safety controls (confirm-gate +
-env-var credentials). The watcher itself is IronPython 2.7 inside CODESYS and
-isn't unit-tested — it's exercised by the **live integration suite** under
+env-var credentials). The watcher runs as IronPython 2.7 inside CODESYS. Its
+text helpers and the handlers' decision logic are tested on the host against
+stand-in objects, and its source is checked for Python 3 only syntax. The real
+thing is exercised by the **live integration suite** under
 `tests/integration/` (gated by `MCPTOOLKIT_LIVE=1`):
 
 ```
-MCPTOOLKIT_LIVE=1 pytest tests/integration -v
+# PowerShell
+$env:MCPTOOLKIT_LIVE = "1"; pytest tests/integration -v
 ```
 
 That suite spawns/adopts a watcher, builds a full project, asserts
@@ -194,7 +201,10 @@ surface. It's off by default so the normal `pytest` run stays CODESYS-free.
 
 ## Configure Claude Desktop
 
-Add to `%APPDATA%\Claude\claude_desktop_config.json`:
+Add to `%APPDATA%\Claude\claude_desktop_config.json` (with Claude installed
+from the Microsoft Store the file may instead be under
+`%LOCALAPPDATA%\Packages\Claude_pzs8sxrjxfjjc\LocalCache\Roaming\Claude\`;
+**Settings → Developer → Edit Config** in Claude Desktop opens the right one):
 
 ```json
 {
@@ -236,7 +246,7 @@ once, not per launch), the `MCPTOOLKIT_DEV` debug gate, and credential
 *references* (`username_env` / `password_env`) that keep secrets out of `args`,
 which are recorded in the conversation transcript. Full reference:
 [Environment variables](#environment-variables) and
-[docs/configuration.md](docs/configuration.md).
+[docs/configuration.md](https://github.com/zbest1000/mcptoolkit-for-codesys/blob/main/docs/configuration.md).
 
 The first call from Claude spawns the IDE (visible by default; pass
 `--headless` to launch with `--noUI`).
@@ -310,9 +320,9 @@ deliberately lacks. Three things to know:
   private network or VPN, behind key auth.
 
 Editable launcher templates are in
-[`examples/remote-ssh/`](examples/remote-ssh/), and the full walkthrough —
+[`examples/remote-ssh/`](https://github.com/zbest1000/mcptoolkit-for-codesys/tree/main/examples/remote-ssh/), and the full walkthrough —
 enabling OpenSSH, key setup, the day-to-day flow, and troubleshooting — is in
-**[REMOTE.md](REMOTE.md)**.
+**[REMOTE.md](https://github.com/zbest1000/mcptoolkit-for-codesys/blob/main/REMOTE.md)**.
 
 ## Environment variables
 
@@ -336,19 +346,27 @@ overrides its env-var equivalent (see the precedence note above).
 The watcher runs single-threaded on the CODESYS UI thread, so a modal
 dialog freezes it. Three layers keep the server drivable unattended:
 
-1. **Prevention** — the watcher sets `system.prompt_handling =
-   ForwardSimplePrompts | LogSimplePrompts | LogMessageKeys` at startup, so
-   simple prompts are auto-answered rather than shown as modals.
+1. **Prompts are shown, not silently answered** — the watcher sets
+   `system.prompt_handling = ForwardSimplePrompts | LogSimplePrompts |
+   LogMessageKeys` at startup. CODESYS then shows a simple prompt as a dialog
+   and logs it, instead of answering it with its default. The dialog guard
+   (layer 3) decides whether it is safe to confirm.
 2. **Heartbeat + liveness** — the watcher writes `<workdir>/watcher.heartbeat`
    each loop tick (idle) and at each op boundary (busy + op + deadline). The
    host classifies it healthy / **hung** (idle-stale >30s, or busy past the
-   op's deadline + grace) / **dead** (PID gone). A hung watcher is killed and
-   respawned on the next call; a restarted host **adopts** an already-running
-   watcher instead of spawning a duplicate.
+   op's deadline + grace) / **dead** (PID gone). A hung watcher that a server
+   started is killed and respawned on the next call. A hung CODESYS that you
+   started by hand is reported and left running. A restarted host **adopts**
+   an already-running watcher instead of spawning a duplicate, after checking
+   that the recorded PID really is that CODESYS. A call that is waiting when
+   CODESYS exits ends at once instead of waiting out its timeout.
 3. **Dialog guard** — a host-side background task auto-confirms the watcher's
    own safe dialogs (storage-format upgrade, save prompts) by clicking
    Yes/OK/Continue. It never clicks No/Cancel; an unrecognized dialog is left
-   alone and surfaced.
+   alone and surfaced. It only acts while CODESYS is starting or a tool call
+   is waiting, so a dialog you opened yourself in a visible IDE is yours. It
+   never confirms a dialog that mentions a download, an online change, a
+   login or the controller, or one whose text it cannot read.
 
 `codesys.diagnose` is the **hang-proof** health check: it reads only host-side
 state (PID, heartbeat, the IDE's visible windows) and returns instantly even
@@ -452,9 +470,11 @@ rest walked as direct children), or `/leading/slash/forces/root/relative`.
   common root causes (device_not_installed, missing_library, task_limit) each
   naming the fix tool. One call instead of build + manual triage.
 - `codesys.build.force_recompile` (power-user escape hatch) —
-  kill+respawn CODESYS, reopen the project, then build. Useful if you
-  suspect in-memory state is stuck. Costs ~30-60s; not needed in
-  normal use since regular `build.build` runs cleanly now.
+  restart CODESYS, reopen the project, then build. Use it after installing a
+  package, or if you suspect in-memory state is stuck. It saves first and
+  does not restart if the save fails. With no project open it only restarts.
+  It is refused for a CODESYS you started by hand. Costs the CODESYS startup
+  time; not needed in normal use.
 
 ### Online / runtime
 - `codesys.online.login` — `mode` maps to OnlineChangeOption:
@@ -636,11 +656,15 @@ rest walked as direct children), or `/leading/slash/forces/root/relative`.
 
 ## Version control
 
-CODESYS's Git/SVN integration is a UI add-on and is **not exposed by the script
-API** (no VCS commands among the 900+ system commands). The supported path is
-the **mirror export + your own VCS**: `project.mirror_export` writes one diffable
-`.st` per code object (folder hierarchy preserved, FB bodies as `__self__.st`,
-property Get/Set as separate files), which you commit with plain git/svn.
+CODESYS Git and CODESYS SVN are paid add-ons. Each adds its own script
+interface, but this server has no tools for them yet. The path that works on
+every install is the **mirror export + your own VCS**: `project.mirror_export`
+writes one diffable `.st` per code object (folder hierarchy preserved, FB
+bodies as `__self__.st`, property Get/Set as separate files), which you commit
+with plain git/svn. With `clean: true` it removes the `.st` files of the last
+export and nothing else, so a `.git` folder or a README in the same folder
+stays. Two objects that would map to the same file (the same name on two
+PLCs) each get their own file.
 
 ```
 # after editing the project via the MCP tools:
@@ -796,10 +820,13 @@ Remaining / wishlist:
   in simulation mode; a run against a soft PLC, with login credentials, is not
   automated.
 
-Not feasible in the script API (documented, not TODO): native Git/SVN VCS
-hooks (use the mirror-export workflow), per-channel I/O binding without
-configured process-data, online method calls, and whole-struct/array online
-reads (read members).
+Possible through the script API but not built yet: I/O mapping (binding a
+variable to a channel, CSV import and export), text lists, image pools, trace
+objects, and the Git/SVN add-on interfaces.
+
+Not available in the script API, as far as probing and the API stubs show:
+online method calls, whole-struct/array online reads (read members), the PLC
+log, task cycle times, alarm configuration, and graphical editor content.
 
 ## Security model
 
@@ -829,9 +856,24 @@ treat it accordingly:
 - **Physical-impact online ops require `confirm: true`.** `online.start`,
   `reset`, `write`, and `force` actuate real equipment, so they're gated at the
   MCP boundary and return `ConfirmationRequired` unless explicitly confirmed.
+  `online.login` is gated the same way unless it only attaches
+  (`mode: "keep"`), because every other mode can download the program. Each of
+  them has a `dry_run`.
+- **Login no longer removes other applications by default.**
+  `delete_foreign_apps` now defaults to false and needs `confirm: true`.
+- **A name that fits two controllers is refused.** In a project with more
+  than one PLC, `application` must name one of them, as `Device/Application`
+  or by the device name. The result of login, write and force names the
+  controller that was used.
+- **`write` and `force` commit only what the call named.** If values are
+  already prepared (by an earlier failed call or by hand in the IDE), the call
+  stops and lists them. `discard_prepared: true` drops them first.
+- **Closing a project with unsaved changes is refused** (`project.close`,
+  `project.create_standard`) unless the call says `discard_changes: true`.
 - **The dialog guard won't auto-confirm destructive prompts.** It clicks
   Yes/OK on the watcher's own benign modals (storage-format upgrade, save) but
-  skips any dialog whose text looks destructive (delete/overwrite/erase/…),
+  skips any dialog whose text looks destructive (delete/overwrite/erase/…) or
+  that mentions a download, an online change, a login or the controller,
   surfacing those via `codesys.diagnose` instead.
 - **Dashboard is read-only and localhost-bound.** `mcptoolkit-for-codesys-dashboard`
   defaults to `127.0.0.1` and exposes log/heartbeat/dialog state; it warns
@@ -869,5 +911,5 @@ reaching the watcher.
 
 ## License
 
-MIT — see [`LICENSE`](LICENSE). Declared in `pyproject.toml` via
+MIT — see [`LICENSE`](https://github.com/zbest1000/mcptoolkit-for-codesys/blob/main/LICENSE). Declared in `pyproject.toml` via
 `license = { file = "LICENSE" }`.

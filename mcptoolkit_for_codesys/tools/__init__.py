@@ -69,6 +69,17 @@ _DESTRUCTIVE = {
     "codesys.online.write", "codesys.online.force",
     "codesys.pou.delete", "codesys.task.delete",
     "codesys.device.remove_gateway",
+    # Login can download: it replaces the program on the controller and, when
+    # asked to, removes the other applications there.
+    "codesys.online.login",
+    # These change what live equipment does.
+    "codesys.online.stop", "codesys.online.unforce_all",
+    # These can delete or replace files and project content.
+    "codesys.project.mirror_export", "codesys.project.create",
+    "codesys.project.create_standard", "codesys.project.close",
+    "codesys.library.remove", "codesys.library.install_missing",
+    # Restarts the IDE.
+    "codesys.build.force_recompile",
 }
 
 # Tools that reach an EXTERNAL entity: the live PLC (all online.*) or remote
@@ -121,6 +132,13 @@ class ToolSpec:
     description: str
     input_schema: dict[str, Any]
     handler: ToolHandler
+    # False for a tool that answers from the host alone. The server then does
+    # not start CODESYS for it, and does not restart a hung one first: a tool
+    # that reports on a hang must not remove the hang before it looks.
+    needs_watcher: bool = True
+    # False for a tool that works without a resolved CODESYS install, so it
+    # still answers when the configuration is what is broken.
+    needs_install: bool = True
 
     def to_mcp_tool(self) -> Tool:
         return Tool(

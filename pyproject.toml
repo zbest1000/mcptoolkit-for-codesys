@@ -29,15 +29,21 @@ dev = [
     "pytest>=8.0",
     "pytest-asyncio>=0.23",
     "build>=1.0",
-    "twine>=5.0",
+    "twine>=7.0",
 ]
+
+[project.urls]
+Homepage = "https://zbest1000.github.io/mcptoolkit-for-codesys/"
+Repository = "https://github.com/zbest1000/mcptoolkit-for-codesys"
+Issues = "https://github.com/zbest1000/mcptoolkit-for-codesys/issues"
+Changelog = "https://github.com/zbest1000/mcptoolkit-for-codesys/blob/main/CHANGES.md"
 
 [project.scripts]
 mcptoolkit-for-codesys = "mcptoolkit_for_codesys.server:main"
 mcptoolkit-for-codesys-dashboard = "mcptoolkit_for_codesys.dashboard:main"
 
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling>=1.26,<2"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
@@ -50,15 +56,20 @@ packages = ["mcptoolkit_for_codesys"]
 # wheel as mcptoolkit_for_codesys/scripts/. The sdist must ship the original
 # tree plus the project docs so a source build reproduces the wheel.
 [tool.hatch.build.targets.sdist]
+# A leading "/" anchors a pattern at the project root. Without it "README.md"
+# also matched docs/README.md and nothing else from docs/.
 include = [
-    "mcptoolkit_for_codesys",
-    "scripts",
-    "tests",
-    "site",
-    "README.md",
-    "CHANGES.md",
-    "LICENSE",
-    "pyproject.toml",
+    "/mcptoolkit_for_codesys",
+    "/scripts",
+    "/tests",
+    "/site",
+    "/docs",
+    "/README.md",
+    "/CHANGES.md",
+    "/SETUP.md",
+    "/REMOTE.md",
+    "/LICENSE",
+    "/pyproject.toml",
 ]
 
 [tool.pytest.ini_options]

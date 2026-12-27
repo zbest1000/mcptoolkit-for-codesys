@@ -19,7 +19,14 @@ async def _call(ctx: ToolContext, op: str, args: dict[str, Any], timeout: float 
 def _common() -> dict:
     return {
         "project_path": {"type": "string"},
-        "application": {"type": "string", "description": "Name of the Application object."},
+        "application": {
+            "type": "string",
+            "description": (
+                "Which application: its name, its device's name, or "
+                "`Device/Application`. Needed when the project has several; "
+                "a name that fits more than one is refused."
+            ),
+        },
     }
 
 
@@ -33,8 +40,9 @@ REGISTRY.register(ToolSpec(
         "\n"
         "Selecting WHICH variables are exported is done with the declaration "
         "pragma `{attribute 'symbol' := 'readwrite'}` (or 'read'/'write'/'none') "
-        "— write it via `pou.set_text`; the configuration collects the marked "
-        "symbols at build time. SP22 has no per-symbol scripting API."
+        "— set it with `symbol.set`, which never doubles a pragma; the "
+        "configuration collects the marked symbols at build time. SP22 has "
+        "no per-symbol scripting API."
     ),
     input_schema={
         "type": "object",

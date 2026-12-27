@@ -29,6 +29,7 @@ async def test_full_project_lifecycle(ipc: IpcClient, scratch_project: str, temp
     # [1] Bootstrap
     await _ok(ipc, "project.create_standard", {
         "path": scratch_project, "overwrite": True, "templates_dir": templates_dir,
+        "discard_changes": True,
     }, timeout=120.0)
     await _ok(ipc, "project.set_info", {
         "title": "MCP Integration", "version": "0.1.0", "author": "ci",
@@ -107,6 +108,17 @@ async def test_full_project_lifecycle(ipc: IpcClient, scratch_project: str, temp
         f"(was {errors_before} before)"
     )
 
+    # [10b] A build that names its application. This could never find one:
+    # the type GUID it looked for was the task configuration's.
+    unknown = await ipc.call("build.build", {"application": "NoSuchApp"}, timeout_s=60.0)
+    assert unknown.status == "error" and "/Application" in (unknown.error or "")
+    device = (await _ok(ipc, "task.list", {}))["tasks"][0]["path"].split("/")[0]
+    for which in ("Application", device, device + "/Application"):
+        named = await _ok(ipc, "build.build", {"application": which}, timeout=180.0)
+        assert named["errors"] == 0, which
+    tasks = (await _ok(ipc, "task.list", {"application": device}))["tasks"]
+    assert tasks and all(t["path"].startswith(device + "/") for t in tasks)
+
     # [11] Mirror export — one .st per code object.
     import tempfile, os
     mirror_dir = os.path.join(tempfile.gettempdir(), "codesys_int_mirror")
@@ -116,7 +128,11 @@ async def test_full_project_lifecycle(ipc: IpcClient, scratch_project: str, temp
     assert "PLC_PRG.st" in names
     assert any("FB_Pump" in f["path"] for f in written)
 
-    # [12] Save / close / reopen
+    # [12] Save / close / reopen. Closing throws unsaved changes away, so it
+    # is refused while there are any.
+    refused = await ipc.call("project.close", {}, timeout_s=60.0)
+    assert refused.status == "error" and "unsaved changes" in (refused.error or "")
+    assert (await _ok(ipc, "project.list_open", {}))["projects"]
     await _ok(ipc, "project.save", {}, timeout=60.0)
     await _ok(ipc, "project.close", {})
     reopened = await _ok(ipc, "project.open", {"path": scratch_project}, timeout=120.0)
@@ -142,6 +158,7 @@ async def test_online_app_resolution_and_state(ipc: IpcClient, scratch_project: 
     if not open_list.get("projects"):
         await _ok(ipc, "project.create_standard", {
             "path": scratch_project, "overwrite": True, "templates_dir": templates_dir,
+        "discard_changes": True,
         }, timeout=120.0)
     state = await _ok(ipc, "online.state", {}, timeout=20.0)
     assert "application_state" in state
@@ -154,6 +171,7 @@ async def test_symbol_config_live(ipc: IpcClient, scratch_project: str, template
     pragma-marked variable that compiles into the symbol set."""
     await _ok(ipc, "project.create_standard", {
         "path": scratch_project, "overwrite": True, "templates_dir": templates_dir,
+        "discard_changes": True,
     }, timeout=120.0)
     await _ok(ipc, "device.update", {"type": 4096, "id": "0000 0004"}, timeout=180.0)
     await _ok(ipc, "pou.set_text", {
@@ -205,6 +223,7 @@ async def test_device_parameters_live(ipc: IpcClient, scratch_project: str, temp
     """device.parameters / set_parameter against a real fieldbus device."""
     await _ok(ipc, "project.create_standard", {
         "path": scratch_project, "overwrite": True, "templates_dir": templates_dir,
+        "discard_changes": True,
     }, timeout=120.0)
     await _ok(ipc, "device.update", {"type": 4096, "id": "0000 0004"}, timeout=180.0)
     await _ok(ipc, "device.add", {
@@ -229,6 +248,7 @@ async def test_tasks_vars_library_live(ipc: IpcClient, scratch_project: str, tem
     library.update."""
     await _ok(ipc, "project.create_standard", {
         "path": scratch_project, "overwrite": True, "templates_dir": templates_dir,
+        "discard_changes": True,
     }, timeout=120.0)
     await _ok(ipc, "device.update", {"type": 4096, "id": "0000 0004"}, timeout=180.0)
 
@@ -329,6 +349,7 @@ async def test_online_cycle_in_simulation(ipc: IpcClient, scratch_project: str, 
     write, force, the dry runs, reset, logout."""
     await _ok(ipc, "project.create_standard", {
         "path": scratch_project, "overwrite": True, "templates_dir": templates_dir,
+        "discard_changes": True,
     }, timeout=120.0)
     await _ok(ipc, "device.update", {"type": 4096, "id": "0000 0004"}, timeout=180.0)
     await _ok(ipc, "pou.set_text", {
@@ -368,8 +389,19 @@ async def test_online_cycle_in_simulation(ipc: IpcClient, scratch_project: str, 
     assert sim["after"]["simulation"] is True and sim["changed"] is True
 
     try:
+        # A dry run of login says what it would do and where, and logs in nowhere.
+        would_login = await _ok(ipc, "online.preview", {"action": "login"})
+        assert would_login["changed_nothing"] is True
+        assert "Full download" in would_login["would"]
+        label = would_login["target"]["application"]
+        assert label.endswith("/Application")
+        assert would_login["target"]["simulation"] is True
+        assert (await _ok(ipc, "online.state", {}))["is_logged_in"] is False
+
         login = await _ok(ipc, "online.login", {}, timeout=180.0)
         assert login["logged_in"] is True
+        assert login["deleted_foreign_apps"] is False
+        assert login["target"]["simulation"] is True
 
         # A dry run of start changes nothing.
         would_start = await _ok(ipc, "online.preview", {"action": "start"})
@@ -410,7 +442,18 @@ async def test_online_cycle_in_simulation(ipc: IpcClient, scratch_project: str, 
         assert still == "INT#1"
 
         # The real write changes the program's behaviour: the counter stops.
-        await _ok(ipc, "online.write", {"expression": "PLC_PRG.iStep", "value": 0})
+        # One bad expression and nothing is written, nor left prepared for
+        # the next call to commit.
+        mixed = await ipc.call("online.write", {
+            "writes": {"PLC_PRG.iStep": 7, "PLC_PRG.nope": 1}}, timeout_s=60.0)
+        assert mixed.status == "error" and "nothing was changed" in (mixed.error or "")
+        assert (await _ok(ipc, "online.forced", {}))["prepared"] == []
+        still = (await _ok(ipc, "online.read", {"expression": "PLC_PRG.iStep"}))["values"]["PLC_PRG.iStep"]
+        assert still == "INT#1"
+
+        wrote = await _ok(ipc, "online.write", {"expression": "PLC_PRG.iStep", "value": 0})
+        assert wrote["values_now"] == {"PLC_PRG.iStep": "INT#0"}
+        assert wrote["target"]["application"] == label
         await asyncio.sleep(0.5)
         a = (await _ok(ipc, "online.read", {"expression": "PLC_PRG.iCount"}))["values"]["PLC_PRG.iCount"]
         await asyncio.sleep(1.0)
@@ -451,6 +494,7 @@ async def test_errors_carry_their_code_and_references_are_found(
     find_references tells declarations, writes and reads apart."""
     await _ok(ipc, "project.create_standard", {
         "path": scratch_project, "overwrite": True, "templates_dir": templates_dir,
+        "discard_changes": True,
     }, timeout=120.0)
     await _ok(ipc, "device.update", {"type": 4096, "id": "0000 0004"}, timeout=180.0)
     await _ok(ipc, "pou.create_gvl", {

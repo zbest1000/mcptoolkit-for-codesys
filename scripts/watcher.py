@@ -448,18 +448,23 @@ def _shutdown(args):
 
 
 def _install_prompt_suppression():
-    """Stop modal dialogs from freezing the primary-thread loop.
+    """Choose what CODESYS does with a prompt raised during a scripted op.
 
-    By default `system.prompt_handling` is `None`, meaning CODESYS shows simple
-    yes/no/ok prompts as MODAL DIALOGS — which wedge our single-threaded loop
-    (no thread is left to click them). Setting `ForwardSimplePrompts` makes the
-    script engine auto-answer simple prompts with their default instead of
-    blocking. The `Log*` flags record what was prompted so a surprising
-    auto-answer is at least visible in the IDE Messages window + our log.
+    What the flags mean, from the API reference (this text used to say the
+    opposite): `PromptHandling.NONE` has CODESYS answer every prompt itself,
+    silently, with the prompt's default choice. `ForwardSimplePrompts`
+    shows the prompt as a dialog instead.
 
-    Verified on SP22: `PromptHandling` is a global flags enum; assigning to
-    `system.prompt_handling` takes effect immediately and persists. Best-effort
-    — never fatal to startup.
+    Forwarding is the deliberate choice here. A silent default answer
+    would also confirm a "download now?" or "delete?" question that nobody
+    saw. Shown as a dialog, the prompt is read by the host's dialog guard,
+    which confirms the ones known to be harmless (the storage-format
+    upgrade, a save) and leaves the rest standing for `codesys.diagnose`
+    to report. With `--noUI` CODESYS confirms prompts with their defaults
+    regardless of this setting.
+
+    The `Log*` flags record what was prompted. Best-effort, never fatal to
+    startup.
     """
     try:
         system = _codesys_helpers._g("system")  # noqa: F841
@@ -582,7 +587,8 @@ def _list_pending(commands_dir):
 
 
 # Command ids become result FILENAMES, so they must be filename-safe. Legit
-# ids are uuid4 hex (optionally a short ASCII prefix + hyphen). Anything with a
+# ids are digits, hyphens and hex: a timestamp and counter, so that file-name
+# order is call order, then a random part. Anything with a
 # path separator, dot, drive letter, etc. is rejected so a crafted command
 # can't make us write `results/<id>.json` OUTSIDE the results dir (path
 # traversal -> arbitrary JSON file write as the IDE process).
@@ -644,10 +650,57 @@ def _find_non_text(obj, path="", out=None, limit=6):
     return out
 
 
+# How often each unreadable command file has been tried.
+_UNREADABLE = {}
+_UNREADABLE_LIMIT = 40      # about two seconds of polling
+
+
+def _set_aside_unreadable(path):
+    """Give up on a command file that never parses.
+
+    A file caught half-written parses on the next poll. One that is damaged
+    never does, and used to be retried every 50 ms for as long as CODESYS
+    ran. After enough tries it is renamed so the queue moves on.
+    """
+    tries = _UNREADABLE.get(path, 0) + 1
+    _UNREADABLE[path] = tries
+    if tries < _UNREADABLE_LIMIT:
+        return
+    _UNREADABLE.pop(path, None)
+    try:
+        os.rename(path, path + ".unreadable")
+        log_error("set aside a command file that is not valid JSON: " + path)
+    except (IOError, OSError):
+        try:
+            os.remove(path)
+        except (IOError, OSError):
+            pass
+
+
+def _expired(cmd):
+    """True if the caller of this command stopped waiting for it long ago.
+
+    The host waits `deadline_s` from the moment it wrote the command. One
+    still in the queue after that was left by a server that died before it
+    could withdraw it, and nobody will read the answer: running it now
+    would write to a PLC or delete an object behind everyone's back.
+    """
+    try:
+        created = float(cmd.get("created_ts") or 0)
+        deadline = float(cmd.get("deadline_s") or 0)
+    except (TypeError, ValueError):
+        return False
+    if created <= 0 or deadline <= 0:
+        return False    # an older host: no age to judge by
+    return (time.time() - created) > (deadline + 5.0)
+
+
 def _process_one(path, results_dir):
     cmd = _safe_read_json(path)
     if cmd is None:
+        _set_aside_unreadable(path)
         return
+    _UNREADABLE.pop(path, None)
     try:
         os.remove(path)
     except (IOError, OSError):
@@ -659,6 +712,18 @@ def _process_one(path, results_dir):
     result_name = _safe_result_filename(cmd_id)
     if result_name is None:
         log_error("refusing command with unsafe id: " + repr(cmd_id)[:80])
+        return
+    if _expired(cmd):
+        log_warn("dropped expired command " + str(op_name) + " id=" + str(cmd_id))
+        try:
+            _atomic_write(os.path.join(results_dir, result_name), _json_payload({
+                "id": cmd_id, "status": "error", "data": {},
+                "error": "The command waited in the queue past its deadline "
+                         "and was not run.",
+                "error_kind": "Expired", "elapsed_ms": 0,
+            }))
+        except Exception:
+            pass
         return
     # Mark busy BEFORE dispatch so a handler that hangs (modal dialog, stuck
     # build) leaves a heartbeat the host can recognize: busy + op + deadline.

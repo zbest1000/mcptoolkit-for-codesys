@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any
 
-from . import REGISTRY, ToolContext, ToolSpec, format_result
+from . import REGISTRY, ToolContext, ToolSpec, error_envelope, format_result
 
 
 async def _call(ctx: ToolContext, op: str, args: dict[str, Any], timeout: float) -> str:
@@ -184,67 +184,100 @@ REGISTRY.register(ToolSpec(
 
 
 async def _force_recompile_handler(ctx: ToolContext, args: dict[str, Any]) -> str:
-    """Kill+respawn CODESYS to guarantee a fresh compile context, then
-    rebuild. Workaround for the SP22 build-no-op-after-first-call
-    limitation (see CHANGES.md). Costs ~30-60s wall-clock per call because
-    CODESYS startup is slow; use sparingly, e.g. for CI-style verification
-    after a batch of source edits.
+    """Restart CODESYS, then reopen the project and build it.
+
+    A fresh CODESYS has a clean compile context and sees packages installed
+    since it started. With no project open it only restarts. Costs the
+    CODESYS startup time on every call.
     """
     import logging
     log = logging.getLogger("mcptoolkit_for_codesys.build.force_recompile")
 
-    # 1. Save + capture project path.
-    save = await ctx.ipc.call("project.save", {}, timeout_s=60.0)
-    proj = (save.data or {}).get("project") or {}
-    path = proj.get("path")
+    def dump(result: Any) -> Any:
+        return result.model_dump() if hasattr(result, "model_dump") else result
+
+    # A CODESYS someone started by hand is not this server's to close. It
+    # used to be "restarted" by detaching and attaching again, which changed
+    # nothing and was still reported as a success.
+    wp = ctx.manager.process
+    if wp is not None and not wp.may_be_killed:
+        return error_envelope(
+            "NotRestartable",
+            "This CODESYS was started outside the server, so the server does "
+            "not close it. Close and reopen it yourself, then build with "
+            "build.rebuild.",
+        )
+    before_pid = ctx.manager.current_pid()
+
+    # 1. Save, and learn which project to bring back.
+    path = None
+    listed = await ctx.ipc.call("project.list_open", {}, timeout_s=30.0)
+    has_project = bool((listed.data or {}).get("projects")) if listed.status == "ok" else True
+    if has_project:
+        save_args = {k: v for k, v in (args or {}).items() if k == "project_path"}
+        save = await ctx.ipc.call("project.save", save_args, timeout_s=60.0)
+        path = ((save.data or {}).get("project") or {}).get("path")
+        if save.status != "ok" or not path:
+            return format_result({
+                "status": "error",
+                "error": "force_recompile: the project could not be saved, so "
+                         "CODESYS was not restarted (unsaved changes would be lost).",
+                "save_result": dump(save),
+            })
+
+    # 2. Stop CODESYS, 3. start a new one.
+    log.info("force_recompile: restarting CODESYS")
+    await ctx.manager.stop(even_if_adopted=True)
+    await ctx.manager.ensure_started()
+    after_pid = ctx.manager.current_pid()
+    restarted = after_pid is not None and after_pid != before_pid
     if not path:
         return format_result({
-            "status": "error",
-            "error": "force_recompile: could not determine project path from project.save",
-            "save_result": save.model_dump() if hasattr(save, "model_dump") else save,
+            "status": "ok" if restarted else "error",
+            "restarted": restarted,
+            "codesys_pid": after_pid,
+            "note": "No project was open, so nothing was built.",
         })
 
-    # 2. Stop the watcher + CODESYS.
-    log.info("force_recompile: stopping watcher to drop compile context")
-    await ctx.manager.stop()
-
-    # 3. Respawn. ensure_started() acquires its internal lock; the next
-    # tool call would also lazy-spawn, but we want a deterministic
-    # sequence so we wait here.
-    log.info("force_recompile: respawning CODESYS")
-    await ctx.manager.ensure_started()
-
-    # 4. Reopen the project (fresh CODESYS has no primary).
+    # 4. Reopen the project (a fresh CODESYS has none open).
     open_result = await ctx.ipc.call("project.open", {"path": path}, timeout_s=120.0)
     if open_result.status != "ok":
         return format_result({
             "status": "error",
-            "error": "force_recompile: project.open failed after respawn",
-            "open_result": open_result.model_dump() if hasattr(open_result, "model_dump") else open_result,
+            "error": "force_recompile: project.open failed after the restart",
+            "restarted": restarted,
+            "open_result": dump(open_result),
         })
 
-    # 5. Build — first build in a fresh CODESYS session is the one that
-    # actually runs.
-    build_args = {k: v for k, v in (args or {}).items()
-                  if k in ("application", "project_path")}
+    # 5. Build.
+    build_args = {k: v for k, v in (args or {}).items() if k == "application"}
     build_result = await ctx.ipc.call("build.build", build_args, timeout_s=600.0)
+    build_data = build_result.data if isinstance(build_result.data, dict) else {}
     return format_result({
-        "status": "ok",
+        # The status is the build's: this used to say "ok" whatever it was.
+        # A build that ran and found errors is "ok" with `errors` > 0, the
+        # same as build.build.
+        "status": build_result.status if restarted else "error",
+        "errors": build_data.get("errors"),
+        "warnings": build_data.get("warnings"),
         "force_recompile": True,
+        "restarted": restarted,
+        "codesys_pid": after_pid,
         "reopened_project": path,
-        "build": build_result.model_dump() if hasattr(build_result, "model_dump") else build_result,
+        "build": dump(build_result),
     })
 
 
 REGISTRY.register(ToolSpec(
     name="codesys.build.force_recompile",
     description=(
-        "Force a real recompile by killing+respawning CODESYS to get a fresh "
-        "compile context, then reopening the current project and building. "
-        "Workaround for the SP22 'build no-op after the first call per "
-        "CODESYS session' limitation. Saves the current project first. "
-        "Costs ~30-60s wall-clock; only use for CI-style verification, "
-        "not interactive editing."
+        "Restart CODESYS, then reopen the current project and build it. Use "
+        "it after installing a package, or when a build has to start from a "
+        "clean compile context; a normal `build.build` or `build.rebuild` "
+        "is the right call otherwise. Saves the project first and does not "
+        "restart if the save fails. With no project open it only restarts. "
+        "Refused for a CODESYS that was started by hand: the server does "
+        "not close that one. Costs the CODESYS startup time (30 s or more)."
     ),
     input_schema={
         "type": "object",

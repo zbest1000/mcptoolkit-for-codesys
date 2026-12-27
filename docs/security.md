@@ -35,12 +35,36 @@ sometimes needs to poke at the live scripting API. That's the only use.
 
 ## Confirmation for anything that moves equipment
 
-Four operations can have a physical effect on a running machine —
-**start**, **reset**, **write** (a live value), and **force** (override a value).
-These refuse to run unless the call explicitly includes `confirm: true`.
+These operations can have a physical effect on a running machine —
+**start**, **reset**, **write** (a live value), **force** (override a value),
+and a **login** that can download the program (every mode except `keep`, which
+only attaches). They refuse to run unless the call explicitly includes
+`confirm: true`. Each has a `dry_run` that reports what would happen, and on
+which controller, without doing it.
 
 *Why:* it stops an AI from starting a motor or changing an output "helpfully" by
 accident. A human-meant action has to be unmistakably intended.
+
+Other operations matter to a running machine too, and are not behind
+`confirm`: **stop** halts the program and **unforce_all** releases every forced
+value. They are marked as destructive for the client, so a client that asks
+before destructive tools will ask.
+
+A few more rules keep an action on the controller you meant:
+
+- In a project with **more than one PLC**, a name that fits two of them is
+  refused. Name one as `Device/Application`. The result says which controller
+  was used.
+- **write** and **force** send only the values the call named. If other values
+  are already prepared, the call stops and lists them.
+- **login** does not remove other applications from the controller unless you
+  ask for that and confirm it.
+
+## Unsaved work
+
+Closing a project throws away what was not saved. `project.close` and
+`project.create_standard` refuse while the open project has unsaved changes,
+unless the call says `discard_changes: true`.
 
 ## Credentials are yours, and kept out of the chat log
 
@@ -58,7 +82,10 @@ use, then is removed — another reason the workdir must be private.)
 The automatic pop-up handler (see [reliability.md](reliability.md)) only clicks
 safe, routine buttons (Yes/OK on things like "save?" or "upgrade format?"). It
 refuses to touch any dialog whose wording looks destructive (delete, overwrite,
-erase, reset…), leaving those for a human to decide.
+erase, reset…) or that mentions a download, an online change, a login or the
+controller, and any dialog whose text it cannot read. Those are left for a
+human to decide. It only acts while CODESYS is starting or a tool call is
+waiting: a dialog you opened yourself in a visible CODESYS is not touched.
 
 ## The watch page is look-only and local
 
@@ -76,9 +103,13 @@ key-based login and keep it on a private network or VPN.
 
 ## Under the hood (for the curious)
 
-- The server launches programs (CODESYS, the installer) using explicit argument
-  lists, never by handing a string to a shell — so input can't sneak in extra
-  commands.
+- The server never hands a string to a shell. The installer is launched with
+  an explicit argument list. CODESYS reads its raw command line, so that one
+  line is built by the server itself, from the install's own paths and the
+  workdir, with each value quoted. Nothing from a tool call goes into it.
+- A command file records which server wrote it. Commands left behind by a
+  server that has exited are deleted before CODESYS starts, and a command that
+  is older than its own deadline is not run.
 - File names for results are validated, so a crafted request can't write outside
   the results folder.
 - Project paths and similar inputs are checked (no `..`, no null bytes, correct

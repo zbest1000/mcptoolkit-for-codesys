@@ -192,8 +192,26 @@ class TestFindIdentifier:
         hits = h.find_identifier(CODE, "GVL.xRun")
         assert [(x["line"], x["column"]) for x in hits] == [(4, 4)]
 
-    def test_a_member_of_something_else_does_not_match_the_bare_name(self):
-        assert h.find_identifier("a := GVL.xRun;", "xRun") == []
+    def test_a_qualified_use_is_found_and_marked(self):
+        # Missing these made a count of 0 look like "safe to rename".
+        hits = h.find_identifier("a := GVL.xRun;", "xRun")
+        assert [(x["kind"], x.get("qualified")) for x in hits] == [("read", True)]
+        assert "qualified" not in h.find_identifier("a := xRun;", "xRun")[0]
+
+    def test_other_ways_of_writing(self):
+        def kinds(code, name):
+            return [x["kind"] for x in h.find_identifier(code, name)]
+        assert kinds("r REF= v;", "r") == ["write"]
+        assert kinds("fb(Q => xDone);", "xDone") == ["write"]
+        assert kinds("st.a := 1;", "st") == ["write"]
+        assert kinds("a[b[1]] := 2;", "a") == ["write"]
+        assert kinds("a[b[1]] := 2;", "b") == ["read"]
+        assert kinds("p^ := 3;", "p") == ["write"]
+
+    def test_a_named_parameter_on_its_own_line_is_not_a_write(self):
+        code = "fb(\n\tIN := x,\n\tPT := T#1S);\nIN := 5;"
+        assert [(x["line"], x["kind"]) for x in h.find_identifier(code, "IN")] == [
+            (2, "read"), (4, "write")]
 
     def test_declaration(self):
         decl = "VAR\n\ti, j : INT;\n\tk : INT := i;\nEND_VAR"
@@ -227,3 +245,109 @@ class TestSeries:
 
     def test_empty_series(self):
         assert h.series_summary([]) == {"samples": 0}
+
+
+class TestPragmaPlacement:
+    def test_a_header_word_inside_a_comment_is_not_the_header(self):
+        # The pragma used to land inside the comment, the call said it had
+        # changed something, and nothing was exported.
+        text = "(*\n Program for pump control\n*)\nPROGRAM PLC_PRG\nVAR\nEND_VAR"
+        new, previous, changed = h.set_symbol_pragma(text, None, "read")
+        assert changed and previous is None
+        lines = new.split("\n")
+        assert lines[3] == "{attribute 'symbol' := 'read'}" and lines[4] == "PROGRAM PLC_PRG"
+        assert h.symbol_pragmas(new)["object"] == "read"
+
+    def test_a_commented_out_declaration_is_not_a_declaration(self):
+        text = "VAR\n\t// xOld : BOOL;\n\txNew : BOOL;\nEND_VAR"
+        with pytest.raises(RuntimeError):
+            h.set_symbol_pragma(text, "xOld", "read")
+
+    def test_a_pragma_with_a_trailing_comment_is_replaced_not_doubled(self):
+        text = "VAR\n\t{attribute 'symbol' := 'read'} // for the HMI\n\tx : BOOL;\nEND_VAR"
+        assert h.symbol_pragmas(text)["variables"] == {"x": "read"}
+        new, previous, changed = h.set_symbol_pragma(text, "x", "readwrite")
+        assert previous == "read" and changed
+        assert new.count("attribute 'symbol'") == 1
+
+
+class TestSameValue:
+    def test_strings_differ_by_case(self):
+        # A preview must not say "no change" for 'Start' -> 'START'.
+        assert not h.same_iec_value("'Start'", "'START'")
+        assert not h.same_iec_value("'Start'", "START")
+        assert h.same_iec_value("'Start'", "Start")
+        assert h.same_iec_value("'Start'", "'Start'")
+
+    def test_large_whole_numbers_are_not_rounded_together(self):
+        assert not h.same_iec_value("LINT#9007199254740993", "9007199254740992")
+        assert h.same_iec_value("LINT#9007199254740993", "9007199254740993")
+
+    def test_the_rest_is_as_before(self):
+        assert h.same_iec_value("INT#1", "1")
+        assert h.same_iec_value("TRUE", "true")
+        assert h.same_iec_value("REAL#1.5", 1.5)
+        assert h.same_iec_value("INT#1", "1.0")
+        assert not h.same_iec_value("INT#1", "2")
+
+
+DECL = """PROGRAM PLC_PRG
+VAR CONSTANT
+\tcMax : INT := 10;
+END_VAR
+VAR RETAIN
+\trTotal : REAL;
+END_VAR
+VAR
+\ta, b : INT;
+\ts AT %IX0.0 : BOOL;
+\tmsg : STRING := 'a; b';
+\t// old : INT;
+END_VAR"""
+
+
+class TestVariableDeclarations:
+    def test_every_variable_is_listed(self):
+        # `a, b : INT;` and `s AT %IX0.0 : BOOL;` used to be left out.
+        got = h.parse_var_declarations(DECL)
+        assert [v["name"] for v in got] == ["cMax", "rTotal", "a", "b", "s", "msg"]
+        by_name = dict((v["name"], v) for v in got)
+        assert by_name["cMax"]["qualifiers"] == ["CONSTANT"] and by_name["cMax"]["init"] == "10"
+        assert by_name["rTotal"]["qualifiers"] == ["RETAIN"]
+        assert "qualifiers" not in by_name["a"] and by_name["b"]["type"] == "INT"
+        assert by_name["s"]["address"] == "%IX0.0" and by_name["s"]["type"] == "BOOL"
+        assert by_name["msg"]["init"] == "'a; b'"
+
+    def test_a_plain_variable_does_not_land_in_a_constant_block(self):
+        # The first block that started with VAR was used, CONSTANT or not.
+        new, section, created = h.add_variable_to_declaration(DECL, "n", "INT")
+        assert section == "VAR" and created is False
+        lines = new.split("\n")
+        assert lines.index("\tn : INT;") > lines.index("\ta, b : INT;")
+        assert [v for v in h.parse_var_declarations(new) if v["name"] == "n"][0].get(
+            "qualifiers") is None
+
+    def test_a_qualified_section_can_be_asked_for(self):
+        new, section, _ = h.add_variable_to_declaration(DECL, "cMin", "INT", "var constant", 1)
+        assert section == "VAR CONSTANT"
+        added = [v for v in h.parse_var_declarations(new) if v["name"] == "cMin"][0]
+        assert added["qualifiers"] == ["CONSTANT"] and added["init"] == "1"
+
+    def test_a_name_that_exists_is_refused(self):
+        with pytest.raises(RuntimeError) as err:
+            h.add_variable_to_declaration(DECL, "B", "BOOL")
+        assert "already declared" in str(err.value)
+
+    def test_a_global_variable_list_defaults_to_var_global(self):
+        new, section, created = h.add_variable_to_declaration(GVL, "xNew", "BOOL")
+        assert section == "VAR_GLOBAL" and created is False
+        assert "VAR\n" not in new.replace("VAR_GLOBAL", "")
+
+    def test_a_missing_section_is_created(self):
+        new, section, created = h.add_variable_to_declaration(
+            "PROGRAM P\nVAR\nEND_VAR", "i", "INT", "VAR_INPUT", comment="in")
+        assert created and new.endswith("VAR_INPUT\n\ti : INT;  // in\nEND_VAR")
+
+    def test_an_unknown_section_is_refused(self):
+        with pytest.raises(RuntimeError):
+            h.add_variable_to_declaration(DECL, "x", "INT", "VAR NONSENSE")

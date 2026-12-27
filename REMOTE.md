@@ -97,8 +97,9 @@ Add this to your client config (for Claude Desktop,
 1. **PC-B:** run `start-codesys-visible.cmd`. CODESYS opens on screen (~60–90 s).
 2. **PC-A:** open Claude and use a CODESYS tool. The server adopts the visible
    instance; you watch it work on PC-B.
-3. **Done:** quitting Claude leaves CODESYS running. Close it yourself, or use
-   the `codesys.shutdown`-style stop, when finished.
+3. **Done:** quitting Claude leaves CODESYS running. Close it yourself when
+   finished. The server never closes a CODESYS that you started, also not
+   when it stops answering: it reports that and leaves it to you.
 
 ## Authentication
 
@@ -146,4 +147,5 @@ OpenSSH and connect to the VPN IP.
 | First connection blocks | host key not yet accepted | Run `ssh <user>@<pc-b-host> whoami` once from a terminal |
 | MCP connects but no IDE on PC-B's screen | server *spawned* CODESYS inside the SSH session (invisible) | Run `start-codesys-visible` on PC-B **before** connecting, so the server adopts it |
 | Garbled / no JSON over SSH | shell noise on stdout, or a forced TTY | Keep the launcher's stdout clean (no echo/print); remove any `-t`/`-tt` from the config |
-| `initialize` times out | watcher spawn >60 s, or the IDE is on a modal | First call is slow by design; the dialog guard auto-confirms safe prompts; check the visible IDE for an unexpected dialog |
+| The first tool call takes minutes or times out | CODESYS is still starting, or the IDE is on a modal | CODESYS starts on the first tool call, not when the client connects. Start it visibly first so the call only has to attach; raise `--startup-timeout` on a slow machine; check the visible IDE for an unexpected dialog (`codesys.diagnose` names it) |
+| "CODESYS ... is not responding ... left running" | the CODESYS you started by hand is stuck, often on a dialog | Answer the dialog on PC-B, or close that CODESYS and start it again. The server does not close it for you |

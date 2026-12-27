@@ -101,7 +101,12 @@ REGISTRY.register(ToolSpec(
             "path": {"type": "string", "description": "Absolute path to the .project file."},
             "update_storage_format": {
                 "type": "boolean",
-                "description": "Migrate older storage format on open. Default false.",
+                "description": (
+                    "Accepted for compatibility; has no effect. CODESYS has "
+                    "no such option when opening by script. If it asks to "
+                    "upgrade the storage format, that prompt is confirmed "
+                    "automatically."
+                ),
                 "default": False,
             },
             "password": {
@@ -171,7 +176,10 @@ REGISTRY.register(ToolSpec(
         "Create a new project from the CODESYS Standard.project template "
         "(Device + Application + MainTask + PLC_PRG). This is what the IDE's "
         "New Project wizard produces; use this instead of `project.create` "
-        "when you want a project that can actually compile. Optionally specify "
+        "when you want a project that can actually compile. The project that "
+        "is open is closed first; if it has unsaved changes the call is "
+        "refused unless `discard_changes: true` (save it first with "
+        "`project.save`). Optionally specify "
         "`template=\"Empty\"` for the bare template, or any other .project "
         "filename present in `<install>/CODESYS/Templates/`."
     ),
@@ -187,6 +195,15 @@ REGISTRY.register(ToolSpec(
                 "type": "boolean",
                 "default": False,
                 "description": "Replace any existing file at `path`.",
+            },
+            "discard_changes": {
+                "type": "boolean",
+                "default": False,
+                "description": (
+                    "Close the open project even if it has unsaved changes, "
+                    "throwing them away. Without it the call is refused "
+                    "when there are any."
+                ),
             },
             "template": {
                 "type": "string",
@@ -272,10 +289,25 @@ REGISTRY.register(ToolSpec(
 
 REGISTRY.register(ToolSpec(
     name="codesys.project.close",
-    description="Close the targeted project (or the primary project).",
+    description=(
+        "Close the targeted project (or the primary project). Closing throws "
+        "unsaved changes away, so the call is refused when there are any "
+        "unless `discard_changes: true`; call `project.save` first to keep them."
+    ),
     input_schema={
         "type": "object",
-        "properties": _proj_arg(),
+        "properties": {
+            "discard_changes": {
+                "type": "boolean",
+                "default": False,
+                "description": (
+                    "Close the open project even if it has unsaved changes, "
+                    "throwing them away. Without it the call is refused "
+                    "when there are any."
+                ),
+            },
+            **_proj_arg(),
+        },
         "additionalProperties": False,
     },
     handler=lambda ctx, args: _call(ctx, "project.close", args, timeout=30.0),
@@ -476,8 +508,12 @@ REGISTRY.register(ToolSpec(
         "`(* === IMPLEMENTATION === *)` separators. Function-Block children "
         "(methods, properties) are written under a `<FB>/` subdirectory with "
         "the FB's own body in `__self__.st`. Use to feed CI/code-review "
-        "tooling that operates on text. Pass `clean=true` to wipe the output "
-        "dir first; `dryrun=true` to see the file list without writing."
+        "tooling that operates on text. Files are UTF-8. When two devices or "
+        "applications hold an object of the same name, the later one is "
+        "written under its full tree path and listed in `relocated`. Pass "
+        "`clean=true` to remove the `.st` files of an earlier export first "
+        "(other files and any `.git` are kept); `dryrun=true` to see the "
+        "file list without writing."
     ),
     input_schema={
         "type": "object",
@@ -490,7 +526,11 @@ REGISTRY.register(ToolSpec(
             "clean": {
                 "type": "boolean",
                 "default": False,
-                "description": "If true, wipe out_dir before writing.",
+                "description": (
+                    "Remove the .st files of an earlier export from out_dir "
+                    "first, and the directories that leaves empty. Nothing "
+                    "else is deleted."
+                ),
             },
             "dryrun": {
                 "type": "boolean",
@@ -581,7 +621,8 @@ REGISTRY.register(ToolSpec(
     description=(
         "Diff two `mirror_export` snapshots (directories of `.st` files) into a "
         "structured change report: added / removed / changed objects with "
-        "per-file line +/- counts. Pure host-side (no CODESYS), so it's instant. "
+        "per-file line +/- counts. Pure host-side: it does not start or wait "
+        "for CODESYS. "
         "Workflow: `mirror_export` a baseline, make changes, `mirror_export` "
         "again, then `diff` the two dirs to see exactly what changed. Pass "
         "`include_diff=true` for unified-diff text per changed file."
@@ -601,6 +642,7 @@ REGISTRY.register(ToolSpec(
         "additionalProperties": False,
     },
     handler=_diff_handler,
+    needs_watcher=False,
 ))
 
 

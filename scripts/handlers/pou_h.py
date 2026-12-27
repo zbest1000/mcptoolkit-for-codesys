@@ -298,53 +298,6 @@ def op_create_property(args):
 # variable or a symbol pragma without re-sending the whole declaration. The
 # parser targets the common one-declaration-per-line ST style.
 # ---------------------------------------------------------------------------
-import re as _re
-
-_VAR_SECTION_RE = _re.compile(
-    r"^\s*(VAR_INPUT|VAR_OUTPUT|VAR_IN_OUT|VAR_GLOBAL|VAR_TEMP|VAR_STAT|"
-    r"VAR_EXTERNAL|VAR)\b", _re.IGNORECASE)
-_END_VAR_RE = _re.compile(r"^\s*END_VAR\b", _re.IGNORECASE)
-_VAR_DECL_RE = _re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(.+?)\s*;")
-
-
-def _parse_declaration(text):
-    """Return a list of {section, name, type, init, pragma} for each declared
-    variable. Pragmas (`{attribute ...}`) attach to the next variable."""
-    out = []
-    current = None
-    pending_pragma = None
-    for ln in (text or "").split("\n"):
-        stripped = ln.strip()
-        if _END_VAR_RE.match(ln):
-            current = None
-            pending_pragma = None
-            continue
-        msec = _VAR_SECTION_RE.match(ln)
-        if msec:
-            current = msec.group(1).upper()
-            continue
-        if current is None:
-            continue
-        if stripped.startswith("{") and stripped.endswith("}"):
-            pending_pragma = stripped
-            continue
-        m = _VAR_DECL_RE.match(ln)
-        if m:
-            name = m.group(1)
-            rest = m.group(2)
-            init = None
-            if ":=" in rest:
-                typ, init = rest.split(":=", 1)
-                typ = typ.strip()
-                init = init.strip()
-            else:
-                typ = rest.strip()
-            out.append({"section": current, "name": name, "type": typ,
-                        "init": init, "pragma": pending_pragma})
-            pending_pragma = None
-    return out
-
-
 def _decl_obj(args):
     target = args.get("target")
     if not target:
@@ -362,7 +315,7 @@ def op_list_variables(args):
     """Parse the target's declaration into structured variables."""
     obj, decl_obj = _decl_obj(args)
     text = h.get_text_object_content(decl_obj)
-    variables = _parse_declaration(text)
+    variables = h.parse_var_declarations(text)
     return {"name": h._safe_name(obj), "count": len(variables), "variables": variables}
 
 
@@ -376,50 +329,16 @@ def op_add_variable(args):
     if not name or not var_type:
         raise RuntimeError("pou.add_variable: 'name' and 'type' are required")
     obj, decl_obj = _decl_obj(args)
-    section = (args.get("section") or "VAR").upper()
-    init = args.get("init")
-    comment = args.get("comment")
-    pragma = args.get("pragma")
-
-    line = "\t" + name + " : " + var_type
-    if init is not None and str(init) != "":
-        line += " := " + str(init)
-    line += ";"
-    if comment:
-        line += "  // " + str(comment)
-
     text = h.get_text_object_content(decl_obj) or ""
-    lines = text.split("\n")
-    insert_block = []
-    if pragma:
-        insert_block.append("\t" + str(pragma))
-    insert_block.append(line)
-
-    # Find the END_VAR that closes the requested section.
-    out_lines = []
-    inserted = False
-    current = None
-    for ln in lines:
-        msec = _VAR_SECTION_RE.match(ln)
-        if msec:
-            current = msec.group(1).upper()
-        if _END_VAR_RE.match(ln) and current == section and not inserted:
-            out_lines.extend(insert_block)
-            inserted = True
-            current = None
-        elif _END_VAR_RE.match(ln):
-            current = None
-        out_lines.append(ln)
-
-    if not inserted:
-        # Section absent — append a fresh block at the end.
-        out_lines.append(section)
-        out_lines.extend(insert_block)
-        out_lines.append("END_VAR")
-
-    h.set_text_object_content(decl_obj, "\n".join(out_lines))
+    # The text work is in the helpers, where it is unit-tested: only a block
+    # whose qualifiers match is used (never VAR CONSTANT for a plain VAR),
+    # a name that exists is refused, and a GVL defaults to VAR_GLOBAL.
+    new_text, section, created = h.add_variable_to_declaration(
+        text, name, var_type, args.get("section"), args.get("init"),
+        args.get("comment"), args.get("pragma"))
+    h.set_text_object_content(decl_obj, new_text)
     return {"name": h._safe_name(obj), "added": name, "section": section,
-            "created_section": not inserted}
+            "created_section": created}
 
 
 @_registry.handler("pou.add_symbol_pragma")
@@ -497,6 +416,7 @@ def op_find_references(args):
     counts = {"declaration": 0, "write": 0, "read": 0}
     truncated = False
     searched = 0
+    qualified = 0
     for path, obj in objects:
         for part, attr in (("decl", "textual_declaration"), ("impl", "textual_implementation")):
             try:
@@ -508,11 +428,19 @@ def op_find_references(args):
             searched += 1
             for hit in h.find_identifier(h.get_text_object_content(text_obj), name, part):
                 counts[hit["kind"]] += 1
+                if hit.get("qualified"):
+                    qualified += 1
                 if len(hits) >= limit:
                     truncated = True
                     continue
                 hit["object"] = path
                 hit["part"] = "declaration" if part == "decl" else "implementation"
                 hits.append(hit)
-    return {"name": name, "count": sum(counts.values()), "by_kind": counts,
-            "references": hits, "truncated": truncated, "texts_searched": searched}
+    out = {"name": name, "count": sum(counts.values()), "by_kind": counts,
+           "references": hits, "truncated": truncated, "texts_searched": searched}
+    if qualified:
+        # GVL.xRun when looking for xRun: the same name, reached through a
+        # qualifier. Usually the variable meant, but it can be another
+        # object's member of the same name.
+        out["qualified"] = qualified
+    return out

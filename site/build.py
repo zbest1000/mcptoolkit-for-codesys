@@ -43,11 +43,12 @@ HIGHLIGHTS = [
      "Simulation mode runs the application inside CODESYS. Log in, start, "
      "read, write and watch values with no hardware."),
     ("Safe on live equipment",
-     "Starting, resetting, writing and forcing need an explicit confirm. A "
-     "dry run shows what a call would do and changes nothing."),
+     "Starting, resetting, writing, forcing and a login that downloads need "
+     "an explicit confirm. A dry run shows what a call would do, and on "
+     "which controller, and changes nothing."),
     ("Runs unattended",
-     "A background guard answers harmless dialogs, a hung IDE is detected and "
-     "restarted, and a timed-out call does not run later."),
+     "A background guard answers harmless dialogs, a hung IDE is detected, "
+     "and a timed-out or cancelled call does not run later."),
     ("Works with your tools",
      "Any Model Context Protocol client. Export a project as a text tree to "
      "keep it in git."),
@@ -58,14 +59,36 @@ def esc(text: str) -> str:
     return html.escape(text, quote=True)
 
 
+_ABBREVIATIONS = ("e.g.", "i.e.", "etc.", "vs.", "incl.", "approx.")
+
+
 def first_sentence(text: str) -> str:
+    """The first sentence of a tool description, for the tool list.
+
+    A full stop inside an abbreviation or inside parentheses does not end
+    the sentence: "Read a value (e.g. a counter)" used to come out as
+    "Read a value (e.g.".
+    """
     text = " ".join(text.split()).replace("`", "")
     text = text.replace(" \u2014 ", ", ").replace("\u2014", ", ").replace("\u2192", "to")
-    for end in (". ", ": "):
-        cut = text.find(end)
-        if 0 < cut < 150:
-            return text[:cut] + "."
-    return text if len(text) <= 150 else text[:147].rsplit(" ", 1)[0] + "..."
+    depth = 0
+    for i, ch in enumerate(text):
+        if i >= 200:
+            break
+        if ch in "([":
+            depth += 1
+        elif ch in ")]":
+            depth = max(0, depth - 1)
+        elif ch in ".:" and depth == 0 and text[i + 1:i + 2] == " ":
+            if ch == "." and text[:i + 1].lower().endswith(_ABBREVIATIONS):
+                continue
+            return text[:i] + "."
+    if len(text) <= 200:
+        return text
+    cut = text[:197].rsplit(" ", 1)[0]
+    if cut.count("(") > cut.count(")"):
+        cut = cut[:cut.rindex("(")].rstrip(" ,;")
+    return cut + "..."
 
 
 def tools_by_area() -> dict[str, list[tuple[str, str]]]:
@@ -112,6 +135,7 @@ padding:16px;overflow-x:auto;font:14px/1.5 ui-monospace,Consolas,monospace}
 code{font-family:ui-monospace,Consolas,monospace;font-size:.92em;
 background:var(--code);padding:1px 5px;border-radius:4px}
 pre code{background:none;padding:0}
+pre.wrap{white-space:pre-wrap}
 ol.steps{padding-left:1.2em}
 ol.steps li{margin-bottom:18px}
 details{background:var(--card);border:1px solid var(--line);
@@ -144,7 +168,7 @@ CONFIG = """{
 
 INSTALL = """git clone https://github.com/zbest1000/mcptoolkit-for-codesys.git
 cd mcptoolkit-for-codesys
-py -3.11 -m venv .venv
+py -3 -m venv .venv
 .venv\\Scripts\\activate
 pip install -e ."""
 
@@ -198,8 +222,7 @@ while you watch it happen in the IDE.</p>
 <h2>What you can ask for</h2>
 <p class="sub">You describe the work in plain language. The assistant picks
 the tools.</p>
-<pre><code>Create a standard project at C:\\work\\demo.project, add a function block
-Motor with a Start method, build it, and tell me whether it compiles.</code></pre>
+<pre class="wrap"><code>Create a standard project at C:\\work\\demo.project, add a function block Motor with a Start method, build it, and tell me whether it compiles.</code></pre>
 <div class="grid">
 {cards}
 </div>

@@ -51,16 +51,11 @@ def _clear_all_messages():
     return _clear_build_messages()
 
 
-# Object type GUIDs from the CODESYS Scripting API. Stable across SP versions.
-# Verified at runtime via the project.tree output on Standard.project.
-_TYPEGUID_APPLICATION = "ae1de277-a207-4a28-9efb-456c06bd52f3"
-
-
-def _type_guid(obj):
+def _guid_of(obj):
     try:
-        return str(getattr(obj, "type", "")).lower()
+        return str(obj.guid)
     except Exception:
-        return ""
+        return None
 
 
 def _find_application(proj, name=None):
@@ -76,9 +71,10 @@ def _find_application(proj, name=None):
       1. If `name` is None, return `proj.active_application` (set by the IDE
          when the project loaded; for a Standard.project there's exactly one).
       2. If `name` is given, walk the tree to locate the candidate by name +
-         Application type GUID, then `proj.set_active_application(candidate)`,
-         then return `proj.active_application`. This guarantees we hand back
-         the build-capable wrapper, not the raw ScriptObject.
+         Application type GUID, make it the active one (`active_application`
+         is a property; there is no setter method), then return
+         `proj.active_application`. This guarantees we hand back the
+         build-capable wrapper, not the raw ScriptObject.
     """
     if not name:
         active = getattr(proj, "active_application", None)
@@ -90,29 +86,36 @@ def _find_application(proj, name=None):
             )
         return active
 
-    # Specific application requested — find by name + type GUID, then activate.
-    found = []
-
-    def visit(obj):
-        try:
-            children = list(obj.get_children(False))
-        except Exception:
-            children = []
-        for ch in children:
-            if (not getattr(ch, "is_folder", False)
-                    and _type_guid(ch) == _TYPEGUID_APPLICATION
-                    and h._safe_name(ch) == name):
-                found.append(ch)
-            visit(ch)
-
-    visit(proj)
-    if not found:
-        raise RuntimeError("Application not found: " + name)
+    # Specific application requested: find it, then activate it. The type
+    # GUID used here before was the task configuration's, so no application
+    # was ever found and every named build failed with "not found".
+    wanted = h.resolve_application(proj, name)
     try:
-        proj.set_active_application(found[0])
+        proj.active_application = wanted
     except Exception as exc:
-        raise RuntimeError("set_active_application failed: " + str(exc))
+        raise RuntimeError(
+            "Could not make %s the active application: %s" % (name, exc))
     return proj.active_application
+
+
+def _on_application(args, action):
+    """Run `action(app)` on the application a build op names.
+
+    Building a named application means making it the active one. That is
+    the user's setting, so it is put back afterwards.
+    """
+    proj = h.resolve_project(args)
+    name = args.get("application")
+    previous = getattr(proj, "active_application", None) if name else None
+    app = _find_application(proj, name)
+    try:
+        return action(app)
+    finally:
+        if previous is not None and _guid_of(previous) != _guid_of(app):
+            try:
+                proj.active_application = previous
+            except Exception:
+                pass
 
 
 def _classify_severity(sev):
@@ -290,28 +293,28 @@ def _drain_messages():
 
 @_registry.handler("build.build")
 def op_build(args):
-    proj = h.resolve_project(args)
-    app = _find_application(proj, args.get("application"))
-    _clear_all_messages()
-    app.build()
-    return _build_summary(_drain_messages())
+    def run(app):
+        _clear_all_messages()
+        app.build()
+        return _build_summary(_drain_messages())
+    return _on_application(args, run)
 
 
 @_registry.handler("build.rebuild")
 def op_rebuild(args):
-    proj = h.resolve_project(args)
-    app = _find_application(proj, args.get("application"))
-    _clear_all_messages()
-    app.rebuild()
-    return _build_summary(_drain_messages())
+    def run(app):
+        _clear_all_messages()
+        app.rebuild()
+        return _build_summary(_drain_messages())
+    return _on_application(args, run)
 
 
 @_registry.handler("build.clean")
 def op_clean(args):
-    proj = h.resolve_project(args)
-    app = _find_application(proj, args.get("application"))
-    app.clean()
-    return {"cleaned": True, "application": h._safe_name(app)}
+    def run(app):
+        app.clean()
+        return {"cleaned": True, "application": h._safe_name(app)}
+    return _on_application(args, run)
 
 
 @_registry.handler("build.clean_all")
@@ -323,11 +326,11 @@ def op_clean_all(args):
 
 @_registry.handler("build.generate_code")
 def op_generate(args):
-    proj = h.resolve_project(args)
-    app = _find_application(proj, args.get("application"))
-    _clear_all_messages()
-    app.generate_code()
-    return _build_summary(_drain_messages())
+    def run(app):
+        _clear_all_messages()
+        app.generate_code()
+        return _build_summary(_drain_messages())
+    return _on_application(args, run)
 
 
 @_registry.handler("build.messages")

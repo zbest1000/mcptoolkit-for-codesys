@@ -30,70 +30,17 @@ import _codesys_helpers as h
 # Stable CODESYS type GUID for IEC Application objects. The tree object's
 # `.type` is a GUID string, NOT a human name, so substring-matching
 # "application" never worked — match the GUID instead.
-_APP_TYPE_GUID = "639b491f-5557-464c-af91-1471bac9f549"
-
-
-def _is_application(obj):
-    if _codesys_helpers_type_guid(obj) == _APP_TYPE_GUID:
-        return True
-    # Fallback: name == "Application" and not a folder.
-    try:
-        if h._safe_name(obj) == "Application" and not obj.is_folder:
-            return True
-    except Exception:
-        pass
-    return False
-
-
-def _codesys_helpers_type_guid(obj):
-    try:
-        return str(getattr(obj, "type", "")).lower()
-    except Exception:
-        return ""
+_APP_TYPE_GUID = h.TYPEGUID_APPLICATION
 
 
 def _resolve_app(args):
-    proj = h.resolve_project(args)
-    apps = []
+    """The application an online op is aimed at.
 
-    def visit(obj):
-        try:
-            children = list(obj.get_children(False))
-        except Exception:
-            children = []
-        for ch in children:
-            if _is_application(ch):
-                apps.append(ch)
-            visit(ch)
-
-    visit(proj)
-    name = args.get("application")
-    if name:
-        # Disambiguate by the app name OR the parent device name (handy when
-        # several PLCs each have an 'Application').
-        for a in apps:
-            if h._safe_name(a) == name:
-                return a
-            try:
-                parent = a.parent
-                # walk up to the device node
-                while parent is not None and not getattr(parent, "is_device", False):
-                    parent = getattr(parent, "parent", None)
-                if parent is not None and h._safe_name(parent) == name:
-                    return a
-            except Exception:
-                pass
-        raise RuntimeError("Application not found: " + name)
-    if not apps:
-        raise RuntimeError("No Application object found in project tree.")
-    if len(apps) > 1:
-        names = [h._safe_name(a) for a in apps]
-        raise RuntimeError(
-            "Multiple applications (" + ", ".join(names)
-            + "). Pass 'application' (app name or owning device name) to "
-            "disambiguate."
-        )
-    return apps[0]
+    A name that fits several applications is refused, never resolved to the
+    first one: every op here acts on a controller, and the wrong one must
+    not be picked silently. See `h.choose_application`.
+    """
+    return h.resolve_application(h.resolve_project(args), args.get("application"))
 
 
 def _online_app(args):
@@ -104,17 +51,23 @@ def _online_app(args):
 
 def _device_for_app(app):
     """Walk up from an Application to its owning device node, or None."""
-    node = app
-    for _ in range(20):  # bounded — avoid any pathological cycle
-        if node is None:
-            return None
-        try:
-            if getattr(node, "is_device", False):
-                return node
-        except Exception:
-            pass
-        node = getattr(node, "parent", None)
-    return None
+    return h.owning_device(app)
+
+
+def _target(app):
+    """Which controller an op went to: named in every actuating result."""
+    dev = _device_for_app(app)
+    out = {"application": h.application_label(
+        h._safe_name(app), h._safe_name(dev) if dev is not None else None)}
+    if dev is not None:
+        for key, getter in (("address", "get_address"),
+                            ("simulation", "get_simulation_mode")):
+            try:
+                value = getattr(dev, getter)()
+                out[key] = bool(value) if key == "simulation" else str(value)
+            except Exception:
+                pass
+    return out
 
 
 def _apply_credentials(args, app):
@@ -203,7 +156,9 @@ def op_login(args):
     app, oapp = _online_app(args)
     cred = _apply_credentials(args, app)
     mode = _login_mode(args.get("mode"))
-    delete_foreign = bool(args.get("delete_foreign_apps", True))
+    # Off unless asked for: it removes every other application from the
+    # controller, and the host asks for `confirm` before it lets it through.
+    delete_foreign = bool(args.get("delete_foreign_apps", False))
     try:
         oapp.login(mode, delete_foreign)
     except Exception as exc:  # noqa: BLE001
@@ -231,11 +186,18 @@ def op_login(args):
                 )
             raise RuntimeError("Login failed" + hint + " [detail: " + msg[:300] + "]")
         raise
-    return {
-        "logged_in": True,
+    out = {
+        "logged_in": bool(getattr(oapp, "is_logged_in", False)),
+        "mode": str(args.get("mode") or "never"),
+        "deleted_foreign_apps": delete_foreign,
         "state": str(getattr(oapp, "application_state", "")),
         "credentials": cred,
+        "target": _target(app),
     }
+    if not out["logged_in"]:
+        out["note"] = ("login() returned without an error, but CODESYS does "
+                       "not report the application as logged in.")
+    return out
 
 
 @_registry.handler("online.logout")
@@ -318,36 +280,103 @@ def op_read(args):
     return {"values": out}
 
 
+def _prepared(oapp):
+    try:
+        return [str(x) for x in oapp.get_prepared_expressions()]
+    except Exception:
+        return []
+
+
+def _unprepare(oapp, expressions):
+    for expr in expressions:
+        try:
+            oapp.set_prepared_value(expr, None)
+        except Exception:
+            try:
+                oapp.set_prepared_value(expr, "")
+            except Exception:
+                pass
+
+
+def _commit_values(oapp, targets, commit, what, discard_prepared):
+    """Write or force exactly `targets`, and nothing else.
+
+    CODESYS commits every value that is "prepared" for the application, not
+    the ones a caller names: `write_prepared_values()` also writes what an
+    earlier failed call left behind and what someone prepared by hand in the
+    IDE. So this refuses to start while anything is prepared, checks every
+    expression before preparing the first, and takes its own preparations
+    back if the commit fails.
+    """
+    pending = _prepared(oapp)
+    if pending:
+        if not discard_prepared:
+            raise RuntimeError(
+                "online." + what + ": refused, nothing was changed. CODESYS "
+                "already holds prepared values for: " + ", ".join(pending[:20])
+                + ". They were left by an earlier call that failed or were "
+                "prepared in the IDE, and committing now would " + what
+                + " them too. Pass discard_prepared: true to drop them "
+                "first, or clear them in the IDE.")
+        _unprepare(oapp, pending)
+        left = _prepared(oapp)
+        if left:
+            raise RuntimeError(
+                "online." + what + ": refused, nothing was changed. Could "
+                "not drop the prepared values for: " + ", ".join(left[:20]))
+    exprs = list(targets.keys())
+    bad = []
+    for expr in exprs:
+        try:
+            oapp.read_value(expr)
+        except Exception as exc:  # noqa: BLE001
+            bad.append(expr + " (" + str(exc)[:120] + ")")
+    if bad:
+        raise RuntimeError(
+            "online." + what + ": refused, nothing was changed. Not readable "
+            "on the controller: " + "; ".join(bad))
+    done = []
+    try:
+        for expr in exprs:
+            oapp.set_prepared_value(expr, str(targets[expr]))
+            done.append(expr)
+        commit()
+    except Exception:
+        _unprepare(oapp, done)
+        raise
+    values = {}
+    for expr in exprs:
+        try:
+            values[expr] = _value_to_jsonable(oapp.read_value(expr))
+        except Exception:
+            values[expr] = None
+    return exprs, values, pending
+
+
 @_registry.handler("online.write")
 def op_write(args):
-    _, oapp = _online_app(args)
-    writes = args.get("writes")
-    if not writes:
-        expr = args.get("expression")
-        val = args.get("value")
-        if expr is None or val is None:
-            raise RuntimeError("online.write: provide 'writes' or both 'expression' and 'value'")
-        writes = {expr: val}
-    for expr, val in writes.items():
-        oapp.set_prepared_value(expr, str(val))
-    oapp.write_prepared_values()
-    return {"written": list(writes.keys())}
+    app, oapp = _online_app(args)
+    writes = _targets(args, "writes")
+    exprs, values, dropped = _commit_values(
+        oapp, writes, oapp.write_prepared_values, "write",
+        bool(args.get("discard_prepared", False)))
+    out = {"written": exprs, "values_now": values, "target": _target(app)}
+    if dropped:
+        out["discarded_prepared"] = dropped
+    return out
 
 
 @_registry.handler("online.force")
 def op_force(args):
-    _, oapp = _online_app(args)
-    forces = args.get("forces")
-    if not forces:
-        expr = args.get("expression")
-        val = args.get("value")
-        if expr is None or val is None:
-            raise RuntimeError("online.force: provide 'forces' or both 'expression' and 'value'")
-        forces = {expr: val}
-    for expr, val in forces.items():
-        oapp.set_prepared_value(expr, str(val))
-    oapp.force_prepared_values()
-    return {"forced": list(forces.keys())}
+    app, oapp = _online_app(args)
+    forces = _targets(args, "forces")
+    exprs, values, dropped = _commit_values(
+        oapp, forces, oapp.force_prepared_values, "force",
+        bool(args.get("discard_prepared", False)))
+    out = {"forced": exprs, "values_now": values, "target": _target(app)}
+    if dropped:
+        out["discarded_prepared"] = dropped
+    return out
 
 
 _RESET_EFFECT = {
@@ -377,10 +406,37 @@ def op_preview(args):
     reset / start, so nothing in this op may change the PLC.
     """
     action = (args.get("action") or "").strip().lower()
-    _, oapp = _online_app(args)
+    app, oapp = _online_app(args)
     state = str(getattr(oapp, "application_state", ""))
     out = {"dry_run": True, "action": action, "application_state": state,
-           "changed_nothing": True}
+           "changed_nothing": True, "target": _target(app)}
+    if action == "login":
+        mode = (args.get("mode") or "never").strip().lower()
+        _login_mode(mode)   # rejects an unknown mode
+        out["mode"] = mode
+        out["logged_in_now"] = bool(getattr(oapp, "is_logged_in", False))
+        for attr in ("is_uptodate", "is_online_change_possible"):
+            try:
+                out[attr] = bool(getattr(app, attr))
+            except Exception as exc:  # noqa: BLE001
+                out[attr] = None
+                out[attr + "_error"] = str(exc)[:200]
+        out["would"] = {
+            "keep": "Attach to the program running on the controller. "
+                    "Nothing is downloaded.",
+            "force": "Apply an online change to the running program; do "
+                     "nothing if an online change is not possible.",
+            "try": "Apply an online change if possible, otherwise a full "
+                   "download that replaces the program on the controller.",
+            "online_change": "Apply an online change if possible, otherwise "
+                             "a full download that replaces the program on "
+                             "the controller.",
+        }.get(mode, "Full download: replace the program on the controller "
+                    "with this project's application.")
+        if bool(args.get("delete_foreign_apps", False)):
+            out["would"] += (" Every other application on the controller "
+                             "is removed.")
+        return out
     if action in ("write", "force"):
         targets = _targets(args, "writes" if action == "write" else "forces")
         exprs = list(targets.keys())
@@ -401,6 +457,11 @@ def op_preview(args):
             out["already_forced"] = [str(x) for x in oapp.get_forced_expressions()]
         except Exception:
             out["already_forced"] = []
+        out["already_prepared"] = _prepared(oapp)
+        if out["already_prepared"]:
+            out["blocked"] = (
+                "Values are already prepared in CODESYS, so the real call "
+                "is refused until they are dropped (discard_prepared: true).")
         if action == "write":
             overridden = [e for e in exprs if e in out["already_forced"]]
             if overridden:
