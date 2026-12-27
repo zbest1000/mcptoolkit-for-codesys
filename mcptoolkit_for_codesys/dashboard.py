@@ -112,7 +112,7 @@ def build_status(workdir: Path) -> dict:
 
 
 _PAGE = """<!doctype html><html><head><meta charset=utf-8>
-<title>CODESYS MCP — watcher</title>
+<title>CODESYS MCP watcher</title>
 <style>
  body{font:13px/1.5 ui-monospace,Consolas,monospace;background:#0d1117;color:#c9d1d9;margin:0;padding:16px}
  h1{font-size:15px;margin:0 0 12px}
@@ -138,18 +138,18 @@ async function tick(){
  document.getElementById('ls').innerHTML='<span class="pill '+s.liveness+'">'+s.liveness+'</span>';
  const hb=s.heartbeat||{};
  const cards=[
-  ['pid', s.pid||'—'],
-  ['state', hb.state||'—'],
-  ['busy op', hb.op||'—'],
-  ['heartbeat age', s.heartbeat_age_s!=null? s.heartbeat_age_s+'s':'—'],
-  ['ready age', s.ready_age_s!=null? s.ready_age_s+'s':'—'],
+  ['pid', s.pid||'none'],
+  ['state', hb.state||'none'],
+  ['busy op', hb.op||'none'],
+  ['heartbeat age', s.heartbeat_age_s!=null? s.heartbeat_age_s+'s':'none'],
+  ['ready age', s.ready_age_s!=null? s.ready_age_s+'s':'none'],
   ['ops', s.ops_count],
   ['cmd queue', s.command_queue_depth],
   ['pending results', s.pending_results],
  ];
  document.getElementById('cards').innerHTML=cards.map(c=>'<div class=card><div class=k>'+c[0]+'</div><div class=v>'+c[1]+'</div></div>').join('');
  let d=s.dialogs||{}; let dh='';
- if(d.dialog_count>0){ dh=d.dialogs.map(x=>'<div class=dlg>⚠ modal: <b>'+(x.title||'')+'</b> — '+(x.text||'')+' &nbsp;['+(x.buttons||[]).join(', ')+']</div>').join(''); }
+ if(d.dialog_count>0){ dh=d.dialogs.map(x=>'<div class=dlg>⚠ modal: <b>'+(x.title||'')+'</b>: '+(x.text||'')+' &nbsp;['+(x.buttons||[]).join(', ')+']</div>').join(''); }
  document.getElementById('dlg').innerHTML=dh;
  document.getElementById('log').innerHTML=(s.log_tail||[]).map(r=>{
    let cls=r.level==='error'?'err':r.level==='warn'?'warn':'info';

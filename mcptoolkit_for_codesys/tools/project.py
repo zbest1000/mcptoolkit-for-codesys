@@ -211,7 +211,7 @@ REGISTRY.register(ToolSpec(
                 "description": (
                     "Template basename (without .project extension). "
                     "Defaults to 'Standard'. Other valid values depend on what "
-                    "ships with the CODESYS install — typically 'Empty' is "
+                    "ships with the CODESYS install. Typically 'Empty' is "
                     "also available."
                 ),
             },
@@ -356,7 +356,7 @@ REGISTRY.register(ToolSpec(
     name="codesys.project.set_info",
     description=(
         "Update Project Information fields (title, version, author, company, "
-        "description). Only the fields you supply are updated — others are "
+        "description). Only the fields you supply are updated. Others are "
         "preserved. Useful for CI bump-version workflows."
     ),
     input_schema={
@@ -418,7 +418,7 @@ REGISTRY.register(ToolSpec(
     name="codesys.project.export_xml",
     description=(
         "Export tree objects to a PLCopenXML file. The complement to "
-        "`project.import_xml` — useful for building snippet libraries "
+        "`project.import_xml`. Useful for building snippet libraries "
         "of device templates, application skeletons, library reference "
         "sets. Export from a working project once, save the .xml next "
         "to your CI, then re-import into target projects. Default "
@@ -671,4 +671,175 @@ REGISTRY.register(ToolSpec(
         "additionalProperties": False,
     },
     handler=lambda ctx, args: _call(ctx, "project.find_references", args, 120.0),
+))
+
+
+REGISTRY.register(ToolSpec(
+    name="codesys.project.search",
+    description=(
+        "Search the project's code with a regular expression. Returns the "
+        "matching lines grouped by object, with line and column. Comments and "
+        "strings are searched too (use `project.find_references` for the "
+        "uses of one identifier). `target` limits the search to one object "
+        "and what is below it; `path` is a glob on object paths, e.g. "
+        "`**/FB_*` or `*/Application/**`."
+    ),
+    input_schema={
+        "type": "object",
+        "required": ["pattern"],
+        "properties": {
+            "pattern": {"type": "string", "description": "Regular expression, matched per line."},
+            "ignore_case": {"type": "boolean", "default": False},
+            "target": {"type": "string", "description": "Object name or path to search below."},
+            "path": {"type": "string", "description": "Glob on object paths."},
+            "limit": {"type": "integer", "default": 200, "minimum": 1, "maximum": 2000},
+            **_proj_arg(),
+        },
+        "additionalProperties": False,
+    },
+    handler=lambda ctx, args: _call(ctx, "project.search", args, 60.0),
+))
+
+
+REGISTRY.register(ToolSpec(
+    name="codesys.project.find_objects",
+    description=(
+        "Find objects of the project tree by a glob on their path: `*` stays "
+        "inside one level, `**` crosses levels, `?` is one character. A "
+        "pattern without `/` matches the object's name anywhere in the tree "
+        "(`FB_*`). Returns each object's full path, for use as `target` in "
+        "the other tools."
+    ),
+    input_schema={
+        "type": "object",
+        "required": ["pattern"],
+        "properties": {
+            "pattern": {"type": "string"},
+            "limit": {"type": "integer", "default": 200, "minimum": 1, "maximum": 2000},
+            **_proj_arg(),
+        },
+        "additionalProperties": False,
+    },
+    handler=lambda ctx, args: _call(ctx, "project.find_objects", args, 30.0),
+))
+
+
+REGISTRY.register(ToolSpec(
+    name="codesys.project.selection",
+    description=(
+        "What the person has selected in the IDE: the objects selected in "
+        "the Devices and POUs trees, the editor in front and the open "
+        "editors. For \"this block\" or \"the one I have open\". Not "
+        "available when CODESYS runs without a window."
+    ),
+    input_schema={"type": "object", "properties": {}, "additionalProperties": False},
+    handler=lambda ctx, args: _call(ctx, "project.selection", args, 30.0),
+))
+
+
+# ---------------------------------------------------------------------------
+# Checkpoints
+# ---------------------------------------------------------------------------
+
+REGISTRY.register(ToolSpec(
+    name="codesys.project.checkpoint",
+    description=(
+        "Remember the code of every object as it is now. Afterwards "
+        "`project.changes` shows what was added, removed or changed since, "
+        "and `project.revert_object` puts one object's text back. Take one "
+        "before a larger change. One checkpoint is kept per project; a new "
+        "one replaces it. It holds text only (not devices, tasks or "
+        "libraries) and is not part of the project file."
+    ),
+    input_schema={
+        "type": "object",
+        "properties": {
+            "label": {"type": "string", "description": "A note on why it was taken."},
+            **_proj_arg(),
+        },
+        "additionalProperties": False,
+    },
+    handler=lambda ctx, args: _call(ctx, "project.checkpoint", args, 120.0),
+))
+
+
+def _unified(before: str, after: str, name: str, limit: int) -> tuple[str, int, int]:
+    import difflib
+    lines = list(difflib.unified_diff(
+        before.split("\n"), after.split("\n"), name + " (checkpoint)", name + " (now)",
+        lineterm="", n=2))
+    added = sum(1 for x in lines[2:] if x.startswith("+"))
+    removed = sum(1 for x in lines[2:] if x.startswith("-"))
+    text = "\n".join(lines)
+    if len(text) > limit:
+        text = text[:limit] + "\n... (cut)"
+    return text, added, removed
+
+
+async def _changes(ctx: ToolContext, args: dict[str, Any]) -> str:
+    args = dict(args or {})
+    include_diff = bool(args.pop("include_diff", True))
+    result = await ctx.ipc.call("project.changes", args, timeout_s=120.0)
+    if result.status != "ok":
+        return format_result(result)
+    data = dict(result.data or {})
+    rows = []
+    for change in data.get("changes", []):
+        row = {"change": change["change"], "object": change["object"]}
+        if "was" in change:
+            row["was"] = change["was"]
+        before, after = change.get("before") or {}, change.get("after") or {}
+        parts = {}
+        for part in change.get("parts") or []:
+            diff, added, removed = _unified(
+                before.get(part, ""), after.get(part, ""), part, 4000)
+            parts[part] = {"lines_added": added, "lines_removed": removed}
+            if include_diff:
+                parts[part]["diff"] = diff
+        if parts:
+            row["parts"] = parts
+        rows.append(row)
+    data["changes"] = rows
+    summary: dict[str, int] = {}
+    for row in rows:
+        summary[row["change"]] = summary.get(row["change"], 0) + 1
+    data["summary"] = summary
+    return format_result({"status": "ok", "data": data})
+
+
+REGISTRY.register(ToolSpec(
+    name="codesys.project.changes",
+    description=(
+        "What changed in the project's code since `project.checkpoint`: the "
+        "objects added, removed, renamed and changed, with a line diff of "
+        "each changed text (`include_diff: false` for counts only)."
+    ),
+    input_schema={
+        "type": "object",
+        "properties": {
+            "include_diff": {"type": "boolean", "default": True},
+            **_proj_arg(),
+        },
+        "additionalProperties": False,
+    },
+    handler=_changes,
+))
+
+
+REGISTRY.register(ToolSpec(
+    name="codesys.project.revert_object",
+    description=(
+        "Put one object's declaration and implementation back to what they "
+        "were at `project.checkpoint`. Changes made to it since are lost. "
+        "An object that was added since has nothing to go back to (delete "
+        "it with `pou.delete`); one that was deleted cannot be brought back "
+        "this way."
+    ),
+    input_schema={
+        "type": "object",
+        "required": ["target"],
+        "properties": {"target": {"type": "string"}, **_proj_arg()},
+        "additionalProperties": False,
+    },
+    handler=lambda ctx, args: _call(ctx, "project.revert_object", args, 60.0),
 ))

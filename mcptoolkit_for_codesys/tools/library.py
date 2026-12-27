@@ -30,7 +30,7 @@ REGISTRY.register(ToolSpec(
         "repositories. These are libraries the IDE knows about and can "
         "add to projects. Filter with `pattern` (case-insensitive substring "
         "match against the display name / namespace). Caps at 200 by "
-        "default — set `limit` higher for a full dump."
+        "default. Set `limit` higher for a full dump."
     ),
     input_schema={
         "type": "object",
@@ -125,7 +125,7 @@ REGISTRY.register(ToolSpec(
 REGISTRY.register(ToolSpec(
     name="codesys.library.remove",
     description=(
-        "Remove a library reference from the project. Idempotent in spirit — "
+        "Remove a library reference from the project. Idempotent in spirit: "
         "raises if the reference isn't present, otherwise removes."
     ),
     input_schema={
@@ -299,7 +299,7 @@ REGISTRY.register(ToolSpec(
         "install's `Library` subdir) for `.library` / `.compiled-library` "
         "files matching `name` (substring, case-insensitive, ignores "
         "whitespace/underscores) and/or exact `version`. Pure host-side "
-        "filesystem walk — no CODESYS involvement. Use to confirm a "
+        "filesystem walk without CODESYS. Use to confirm a "
         "specific library file exists before invoking `library.install`, "
         "or to discover what versions of a library are available."
     ),
@@ -577,7 +577,7 @@ REGISTRY.register(ToolSpec(
         "  4. If only different versions are on disk (the project pins a "
         "version that's no longer installed), and `auto_fix_version=true` "
         "(default), the broken reference is removed and re-added at the "
-        "library's name — CODESYS resolves it to the highest installed "
+        "library's name. CODESYS resolves it to the highest installed "
         "version. The project is then saved (unless `save_after_fix=false`).\n"
         "  5. Re-runs diagnose to confirm what's now resolved.\n"
         "\n"
@@ -605,7 +605,7 @@ REGISTRY.register(ToolSpec(
                     "If true (default), when a project pins a version of "
                     "an already-installed library that no longer exists on "
                     "disk, remove the broken pin and re-add the library by "
-                    "name — letting CODESYS resolve to the highest "
+                    "name, letting CODESYS resolve to the highest "
                     "available installed version. The project is saved "
                     "afterwards. Set to false to keep the legacy "
                     "diagnostic-only behavior."
@@ -679,7 +679,7 @@ REGISTRY.register(ToolSpec(
         "open library ... has not been installed to the system' errors "
         "and cross-references each one against the project's lib refs. "
         "Returns a structured `missing` list with name/version/vendor "
-        "parsed from the message — feed each into `library.install` (if "
+        "parsed from the message. Feed each into `library.install` (if "
         "you have the .library file), `system.install_package` (if you "
         "have the .package), or `library.resolve_missing` (online fetch) "
         "to remediate. Call again after each install to confirm."
@@ -763,4 +763,204 @@ REGISTRY.register(ToolSpec(
         "additionalProperties": False,
     },
     handler=lambda ctx, args: _call(ctx, "library.resolve_missing", args, 60.0),
+))
+
+
+# ---------------------------------------------------------------------------
+# What a library contains (host-side, read from the repository on disk)
+# ---------------------------------------------------------------------------
+
+from .. import libdocs as _libdocs
+
+
+def _lib_roots(args: dict[str, Any]) -> list[str]:
+    return list(args.get("search_paths") or _libdocs.DEFAULT_ROOTS)
+
+
+async def _contents_handler(ctx: ToolContext, args: dict[str, Any]) -> str:
+    from . import error_envelope
+    name = (args.get("library") or "").strip()
+    if not name:
+        return error_envelope("ValidationError", "'library' is required.")
+    caches = _libdocs.find_caches(_lib_roots(args))
+    if not caches:
+        return error_envelope(
+            "NotFound", "No library repository was found at " + ", ".join(_lib_roots(args)))
+    path, candidates = _libdocs.choose_library(caches, name, args.get("version"))
+    if path is None:
+        if candidates:
+            return error_envelope(
+                "Ambiguous", f"'{name}' fits several libraries. Name one of them.",
+                candidates=candidates[:40])
+        return error_envelope(
+            "NotFound", f"No installed library matches '{name}'. "
+                        "`library.list_installed` lists them.")
+    try:
+        display, elements = _libdocs.parse_cache(path)
+    except Exception as exc:  # noqa: BLE001 -- a damaged cache file
+        return error_envelope("ReadError", f"Could not read {path}: {exc}")
+    element = (args.get("element") or "").strip()
+    if element:
+        wanted = element.lower()
+        found = [e for e in _libdocs.flatten(elements) if e.path.lower() == wanted] or \
+                [e for e in _libdocs.flatten(elements) if e.name.lower() == wanted]
+        if not found:
+            return error_envelope("NotFound", f"'{element}' is not in {display}.")
+        out = []
+        for e in found[:5]:
+            row = e.summary(with_doc=True)
+            if e.children:
+                row["members"] = [c.summary() for c in e.children]
+            out.append(row)
+        return format_result({
+            "status": "ok", "library": display, "elements": out,
+            "note": "Documentation as the library's author wrote it. Parameter "
+                    "types are only here if the text names them; for a library "
+                    "that ships as source, `library.declaration` returns the "
+                    "declaration itself.",
+        })
+    limit = min(int(args.get("limit") or 300), 2000)
+    rows = []
+    for e in elements:
+        if e.kind in ("library_manager", "project_information"):
+            continue
+        row = e.summary()
+        if e.children:
+            row["members"] = [c.name for c in e.children][:40]
+        rows.append(row)
+    by_kind: dict[str, int] = {}
+    for r in rows:
+        by_kind[r["kind"]] = by_kind.get(r["kind"], 0) + 1
+    return format_result({
+        "status": "ok", "library": display, "count": len(rows), "by_kind": by_kind,
+        "elements": rows[:limit], "truncated": len(rows) > limit,
+    })
+
+
+async def _search_handler(ctx: ToolContext, args: dict[str, Any]) -> str:
+    from . import error_envelope
+    pattern = (args.get("pattern") or "").strip()
+    if not pattern:
+        return error_envelope("ValidationError", "'pattern' is required.")
+    caches = _libdocs.find_caches(_lib_roots(args))
+    if not caches:
+        return error_envelope(
+            "NotFound", "No library repository was found at " + ", ".join(_lib_roots(args)))
+    kinds = set(args.get("kinds") or []) or None
+    try:
+        import asyncio as _asyncio
+        result = await _asyncio.to_thread(
+            _libdocs.search, caches, pattern, kinds=kinds,
+            in_docs=bool(args.get("in_documentation", False)),
+            newest_only=not bool(args.get("all_versions", False)),
+            limit=min(int(args.get("limit") or 100), 1000))
+    except Exception as exc:  # noqa: BLE001 -- bad regular expression
+        return error_envelope("ValidationError", f"Not a valid regular expression: {exc}")
+    return format_result({"status": "ok", "pattern": pattern, **result})
+
+
+REGISTRY.register(ToolSpec(
+    name="codesys.library.contents",
+    description=(
+        "What an installed library contains: its function blocks, functions, "
+        "types, interfaces and global lists, each with the first line of its "
+        "documentation. Pass `element` (e.g. `TON`, or `TimerSwitch.GetDateTime`) "
+        "for one element's full documentation and its members. Works for "
+        "every installed library, compiled ones included, without starting "
+        "CODESYS. `library` is the library's name, optionally with `version`; "
+        "the newest installed version is used otherwise."
+    ),
+    input_schema={
+        "type": "object",
+        "required": ["library"],
+        "properties": {
+            "library": {"type": "string", "description": "Library name, e.g. `Standard` or `Util`."},
+            "version": {"type": "string"},
+            "element": {"type": "string", "description": "One element, for its full documentation."},
+            "limit": {"type": "integer", "default": 300, "minimum": 1, "maximum": 2000},
+            "search_paths": {"type": "array", "items": {"type": "string"},
+                             "description": "Repository folders; default: the managed library repository."},
+        },
+        "additionalProperties": False,
+    },
+    handler=_contents_handler,
+    needs_watcher=False,
+    needs_install=False,
+))
+
+
+REGISTRY.register(ToolSpec(
+    name="codesys.library.search",
+    description=(
+        "Find which installed library provides a function block, function or "
+        "type: a regular expression matched against the element names of "
+        "every installed library (the newest version of each, unless "
+        "`all_versions`). `in_documentation: true` also searches the "
+        "documentation text. `kinds` narrows to `pou`, `type`, `interface`, "
+        "`method`, `property`, `global_variables`. Does not start CODESYS. "
+        "Add the library found with `library.add`."
+    ),
+    input_schema={
+        "type": "object",
+        "required": ["pattern"],
+        "properties": {
+            "pattern": {"type": "string", "description": "Regular expression, case-insensitive."},
+            "kinds": {"type": "array", "items": {"type": "string"}},
+            "in_documentation": {"type": "boolean", "default": False},
+            "all_versions": {"type": "boolean", "default": False},
+            "limit": {"type": "integer", "default": 100, "minimum": 1, "maximum": 1000},
+            "search_paths": {"type": "array", "items": {"type": "string"}},
+        },
+        "additionalProperties": False,
+    },
+    handler=_search_handler,
+    needs_watcher=False,
+    needs_install=False,
+))
+
+
+REGISTRY.register(ToolSpec(
+    name="codesys.library.declaration",
+    description=(
+        "The declaration (the VAR_INPUT / VAR_OUTPUT signature) of an element "
+        "of a library that ships as source (`.library`), with its methods' "
+        "declarations. A compiled library does not expose its text: use "
+        "`library.contents` for its documentation."
+    ),
+    input_schema={
+        "type": "object",
+        "required": ["library", "element"],
+        "properties": {
+            "library": {"type": "string"},
+            "version": {"type": "string"},
+            "element": {"type": "string"},
+        },
+        "additionalProperties": False,
+    },
+    handler=lambda ctx, args: _call(ctx, "library.declaration", args, 120.0),
+))
+
+
+REGISTRY.register(ToolSpec(
+    name="codesys.library.signature",
+    description=(
+        "The interface of a library element as the compiler sees it: inputs, "
+        "outputs and in-outs with their types and comments, the base block, "
+        "implemented interfaces and member names. Works for compiled "
+        "libraries. The library has to be referenced by the open project "
+        "(directly or through another library). `element` is a name such as "
+        "`TON`, or `Block.Method` for a member; `library` narrows it when "
+        "several libraries have the name."
+    ),
+    input_schema={
+        "type": "object",
+        "required": ["element"],
+        "properties": {
+            "element": {"type": "string"},
+            "library": {"type": "string", "description": "Start of the library's name."},
+            "project_path": {"type": "string"},
+        },
+        "additionalProperties": False,
+    },
+    handler=lambda ctx, args: _call(ctx, "library.signature", args, 60.0),
 ))

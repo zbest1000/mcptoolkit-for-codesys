@@ -772,3 +772,64 @@ def op_update(args):
             break
     return {"updated": True, "namespace": namespace,
             "before": before_name, "after": after}
+
+
+@_registry.handler("library.declaration")
+def op_declaration(args):
+    """The declaration text of an element of a library that ships as source
+    (.library). A compiled library does not expose its text."""
+    name = args.get("library")
+    element = args.get("element")
+    if not name or not element:
+        raise RuntimeError("library.declaration: 'library' and 'element' are required.")
+    lm = h._g("librarymanager")
+    wanted = name.strip().lower()
+    version = args.get("version")
+    pool = []
+    for candidate in lm.get_all_libraries():
+        title = str(candidate.title or "").strip()
+        display = str(candidate.displayname)
+        if title.lower() == wanted or display.lower() == wanted:
+            if not version or str(candidate.version) == str(version):
+                pool.append(candidate)
+    if not pool:
+        raise RuntimeError(
+            "library.declaration: no installed library is called '%s'%s. "
+            "library.search finds the library that holds an element."
+            % (name, (" in version " + str(version)) if version else ""))
+    companies = sorted(set(str(c.company) for c in pool))
+    if len(companies) > 1:
+        raise RuntimeError(
+            "library.declaration: '%s' exists from several vendors: %s. Give the "
+            "full display name." % (name, "; ".join(sorted(set(str(c.displayname) for c in pool))[:10])))
+    lib = sorted(pool, key=lambda c: h._version_key(str(c.version)))[-1]
+    resolved = str(lib.displayname)
+    path = str(lm.get_file_path(lib))
+    if not path.lower().endswith(".library"):
+        raise RuntimeError(
+            "library.declaration: %s is a compiled library; its declarations "
+            "cannot be read. library.contents gives its documentation." % resolved)
+    lp = h.projects_obj().open(path, primary=False)
+    try:
+        node = lp
+        for part in element.split("."):
+            found = [c for c in node.get_children(True)
+                     if h._safe_name(c).lower() == part.lower() and h._is_textual(c)]
+            if not found:
+                raise RuntimeError("library.declaration: '%s' was not found in %s."
+                                   % (element, resolved))
+            node = found[0]
+        out = {"library": resolved, "element": element,
+               "declaration": h.get_text_object_content(
+                   getattr(node, "textual_declaration", None))}
+        members = []
+        for child in node.get_children(False):
+            text_obj = getattr(child, "textual_declaration", None)
+            if text_obj is not None:
+                members.append({"name": h._safe_name(child),
+                                "declaration": h.get_text_object_content(text_obj)})
+        if members:
+            out["members"] = members
+        return out
+    finally:
+        lp.close()

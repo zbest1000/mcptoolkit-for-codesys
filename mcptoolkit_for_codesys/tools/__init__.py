@@ -59,12 +59,25 @@ _READ_ONLY = {
     "codesys.symbol.list", "codesys.symbol.exported",
     "codesys.task.list",
     "codesys.system.list_installations",
+    "codesys.project.search", "codesys.project.find_objects",
+    "codesys.device.io_channels",
+    "codesys.library.contents", "codesys.library.search",
+    "codesys.library.declaration", "codesys.library.signature",
+    "codesys.project.selection",
+    "codesys.online.breakpoints", "codesys.online.where",
+    "codesys.online.device_log",
+    "codesys.project.changes",
+    "codesys.visu.info", "codesys.visu.list", "codesys.visu.elements",
+    "codesys.visu.element_properties", "codesys.visu.settings",
+    "codesys.textlist.list", "codesys.textlist.read", "codesys.imagepool.read",
+    "codesys.alarm.read", "codesys.trend.read", "codesys.pou.read_diagram",
 }
 
 # Irreversible or physically-actuating tools. Mirrors online.py's confirm-gated
 # set (start/reset/write/force — equipment may move / state may be cleared) plus
 # recursive tree deletion. Keep in sync when adding a high-impact op.
 _DESTRUCTIVE = {
+    "codesys.visu.remove_elements", "codesys.imagepool.remove_image",
     "codesys.online.start", "codesys.online.reset",
     "codesys.online.write", "codesys.online.force",
     "codesys.pou.delete", "codesys.task.delete",
@@ -80,6 +93,13 @@ _DESTRUCTIVE = {
     "codesys.library.remove", "codesys.library.install_missing",
     # Restarts the IDE.
     "codesys.build.force_recompile",
+    # Runs the machine for a cycle.
+    "codesys.online.single_cycle",
+    # Halt the machine, or run code on it.
+    "codesys.online.set_breakpoint", "codesys.online.step",
+    # Remove devices, mappings or repository content.
+    "codesys.device.unplug", "codesys.device.uninstall_description",
+    "codesys.device.io_import_csv",
 }
 
 # Tools that reach an EXTERNAL entity: the live PLC (all online.*) or remote
@@ -92,6 +112,11 @@ _OPEN_WORLD = {
     "codesys.online.reset", "codesys.online.state", "codesys.online.snapshot",
     "codesys.online.create_boot", "codesys.online.source_download",
     "codesys.online.set_credentials", "codesys.online.watch",
+    "codesys.online.single_cycle",
+    "codesys.online.set_breakpoint", "codesys.online.clear_breakpoint",
+    "codesys.online.breakpoints", "codesys.online.where",
+    "codesys.online.step", "codesys.online.device_log",
+    "codesys.online.test",
     "codesys.device.scan_network",
     "codesys.library.install_missing", "codesys.library.resolve_missing",
 }
@@ -229,3 +254,7 @@ from . import device  # noqa: E402, F401
 from . import symbol  # noqa: E402, F401
 from . import task  # noqa: E402, F401
 from . import system  # noqa: E402, F401
+from . import batch  # noqa: E402, F401
+from . import visu  # noqa: E402, F401
+from . import hmi  # noqa: E402, F401
+from . import graph  # noqa: E402, F401

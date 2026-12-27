@@ -148,11 +148,21 @@ def op_get_text(args):
         raise RuntimeError("pou.get_text: 'target' is required")
     proj = h.resolve_project(args)
     obj = h.find_object(proj, target)
-    return {
-        "name": h._safe_name(obj),
-        "declaration": h.get_text_object_content(getattr(obj, "textual_declaration", None)),
-        "implementation": h.get_text_object_content(getattr(obj, "textual_implementation", None)),
-    }
+    decl = h.get_text_object_content(getattr(obj, "textual_declaration", None))
+    impl = h.get_text_object_content(getattr(obj, "textual_implementation", None))
+    out = {"name": h._safe_name(obj), "declaration": decl, "implementation": impl}
+    start, end = args.get("start_line"), args.get("end_line")
+    if start or end:
+        # A line range, for a body too long to read whole. It applies to
+        # the part named by `part` (default: the implementation).
+        part = args.get("part") or "implementation"
+        if part not in ("declaration", "implementation"):
+            raise RuntimeError("pou.get_text: part must be declaration or implementation")
+        text, total = h.slice_lines(out[part], start, end)
+        out = {"name": out["name"], "part": part, part: text, "total_lines": total,
+               "start_line": max(1, int(start or 1)),
+               "end_line": min(total, int(end or total))}
+    return out
 
 
 @_registry.handler("pou.delete")
@@ -176,8 +186,225 @@ def op_rename(args):
     proj = h.resolve_project(args)
     obj = h.find_object(proj, target)
     old = h._safe_name(obj)
-    obj.rename(new_name)
-    return {"renamed": True, "from": old, "to": new_name}
+    dry_run = bool(args.get("dry_run"))
+    if not args.get("update_references"):
+        if dry_run:
+            return {"dry_run": True, "changed_nothing": True, "from": old, "to": new_name}
+        obj.rename(new_name)
+        return {"renamed": True, "from": old, "to": new_name}
+
+    # Rename and rewrite every use. The script API renames the object only,
+    # so the uses are found the way project.find_references finds them:
+    # whole identifiers outside comments and strings.
+    if old.lower() == new_name.lower() and old != new_name:
+        pass        # a change of case only: nothing can collide
+    else:
+        taken = _uses(proj, new_name)
+        if taken["count"]:
+            raise RuntimeError(
+                "pou.rename: '%s' is already used in %d place(s), first in %s. "
+                "Renaming would mix the two up; nothing was changed."
+                % (new_name, taken["count"], taken["objects"][0]["object"]))
+    # First choice: the places the compiler resolves to this object. That
+    # leaves a same-named variable of another POU alone. It needs code the
+    # compiler can read; otherwise the text search below is used.
+    compiled = _compiler_rename(proj, obj, old, new_name)
+    if compiled is not None:
+        edits, listing, count = compiled
+        plan = {"from": old, "to": new_name, "references": count,
+                "objects": listing, "resolved_by": "compiler"}
+        if dry_run:
+            plan["dry_run"] = True
+            plan["changed_nothing"] = True
+            return plan
+        from handlers import internal_h
+        internal_h.apply_edits(edits, lambda: obj.rename(new_name))
+        plan["renamed"] = True
+        return plan
+
+    uses = _uses(proj, old)
+    plan = {"from": old, "to": new_name, "references": uses["count"],
+            "objects": uses["objects"], "resolved_by": "text"}
+    if uses["qualified"]:
+        plan["qualified"] = uses["qualified"]
+        plan["note"] = ("Uses reached through a qualifier (x.%s) are renamed too. "
+                        "If another object has a member of the same name, check "
+                        "those lines." % old)
+    if dry_run:
+        plan["dry_run"] = True
+        plan["changed_nothing"] = True
+        return plan
+    changed = []
+    try:
+        for path, o, attr, part in uses["texts"]:
+            text_obj = getattr(o, attr)
+            before = h.get_text_object_content(text_obj)
+            after, hits = h.replace_identifier(before, old, new_name, part)
+            if hits:
+                h.set_text_object_content(text_obj, after)
+                changed.append((text_obj, before))
+        obj.rename(new_name)
+    except Exception:
+        # All or nothing: put back the texts already rewritten.
+        for text_obj, before in changed:
+            try:
+                h.set_text_object_content(text_obj, before)
+            except Exception:
+                pass
+        raise
+    plan["renamed"] = True
+    return plan
+
+
+def _compiler_rename(proj, obj, old, new_name):
+    """(edits, listing, count) from the compiler's references, or None when
+    they cannot be had: an older CODESYS, code with errors, or a place the
+    compiler names that does not hold the old name."""
+    try:
+        from handlers import internal_h
+        edits, listing, problems, count = internal_h.plan_rename(
+            proj, obj, None, old, new_name)
+    except Exception:
+        return None
+    if problems or not count:
+        return None
+    return edits, listing, count
+
+
+def _texts(proj, root=None):
+    """Every text of the project as (path, object, attribute, part)."""
+    if root is not None:
+        objects = [(h.tree_path(root), root)] + [
+            (h.tree_path(root) + "/" + p, o) for p, o in h.walk_textual(root)]
+    else:
+        objects = h.walk_textual(proj)
+    out = []
+    for path, o in objects:
+        for part, attr in (("decl", "textual_declaration"), ("impl", "textual_implementation")):
+            try:
+                text_obj = getattr(o, attr, None)
+            except Exception:
+                text_obj = None
+            if text_obj is not None:
+                out.append((path, o, attr, part))
+    return out
+
+
+def _uses(proj, name):
+    texts, objects, count, qualified = [], [], 0, 0
+    for path, o, attr, part in _texts(proj):
+        hits = h.find_identifier(h.get_text_object_content(getattr(o, attr)), name, part)
+        if not hits:
+            continue
+        texts.append((path, o, attr, part))
+        count += len(hits)
+        qualified += len([x for x in hits if x.get("qualified")])
+        objects.append({"object": path,
+                        "part": "declaration" if part == "decl" else "implementation",
+                        "lines": [x["line"] for x in hits]})
+    return {"texts": texts, "objects": objects, "count": count, "qualified": qualified}
+
+
+@_registry.handler("pou.replace_text")
+def op_replace_text(args):
+    """Replace one piece of text inside an object, leaving the rest as it
+    is. The number of matches has to be the expected one."""
+    target = args.get("target")
+    old = args.get("old_text")
+    if not target or not old:
+        raise RuntimeError("pou.replace_text: 'target' and 'old_text' are required")
+    new = args.get("new_text") or ""
+    part = args.get("part") or "implementation"
+    attr = {"declaration": "textual_declaration",
+            "implementation": "textual_implementation"}.get(part)
+    if attr is None:
+        raise RuntimeError("pou.replace_text: part must be declaration or implementation")
+    proj = h.resolve_project(args)
+    obj = h.find_object(proj, target)
+    text_obj = getattr(obj, attr, None)
+    if text_obj is None:
+        raise RuntimeError("pou.replace_text: %s has no %s text" % (h._safe_name(obj), part))
+    before = h.get_text_object_content(text_obj)
+    expected = args.get("expected_count")
+    expected = 1 if expected is None else int(expected)
+    after, count = h.replace_in_text(before, old, new, expected,
+                                     bool(args.get("regex")), bool(args.get("ignore_case")))
+    out = {"name": h._safe_name(obj), "part": part, "replacements": count}
+    if args.get("dry_run"):
+        out["dry_run"] = True
+        out["changed_nothing"] = True
+        out["would_change"] = after != before
+        return out
+    out["changed"] = after != before
+    if after != before:
+        h.set_text_object_content(text_obj, after)
+    return out
+
+
+@_registry.handler("project.search")
+def op_search(args):
+    """Search the texts of the project with a regular expression."""
+    pattern = args.get("pattern")
+    if not pattern:
+        raise RuntimeError("project.search: 'pattern' is required")
+    proj = h.resolve_project(args)
+    limit = min(int(args.get("limit") or 200), 2000)
+    root = h.find_object(proj, args["target"]) if args.get("target") else None
+    path_glob = args.get("path")
+    results, total, searched, truncated = [], 0, 0, False
+    for path, o, attr, part in _texts(proj, root):
+        if path_glob and not h.glob_match(path, path_glob):
+            continue
+        searched += 1
+        hits = h.search_text(h.get_text_object_content(getattr(o, attr)), pattern,
+                             bool(args.get("ignore_case")))
+        if not hits:
+            continue
+        total += len(hits)
+        room = limit - sum(len(r["matches"]) for r in results)
+        if room <= 0:
+            truncated = True
+            continue
+        if len(hits) > room:
+            truncated = True
+        results.append({"object": path,
+                        "part": "declaration" if part == "decl" else "implementation",
+                        "matches": hits[:room]})
+    return {"pattern": pattern, "count": total, "results": results,
+            "truncated": truncated, "texts_searched": searched}
+
+
+@_registry.handler("project.find_objects")
+def op_find_objects(args):
+    """Objects of the project tree whose path matches a glob."""
+    pattern = args.get("pattern")
+    if not pattern:
+        raise RuntimeError("project.find_objects: 'pattern' is required")
+    proj = h.resolve_project(args)
+    limit = min(int(args.get("limit") or 200), 2000)
+    found, total = [], 0
+
+    def visit(o, path):
+        try:
+            children = list(o.get_children(False))
+        except Exception:
+            children = []
+        counts = {"total": 0}
+        for ch in children:
+            here = path + "/" + h._safe_name(ch) if path else h._safe_name(ch)
+            if h.glob_match(here, pattern):
+                counts["total"] += 1
+                if len(found) < limit:
+                    found.append({"path": here, "name": h._safe_name(ch),
+                                  "type": h._type_guid(ch),
+                                  "textual": bool(h._is_textual(ch)),
+                                  "folder": bool(getattr(ch, "is_folder", False))})
+            counts["total"] += visit(ch, here)
+        return counts["total"]
+
+    total = visit(proj, "")
+    return {"pattern": pattern, "count": total, "objects": found,
+            "truncated": total > len(found)}
 
 
 @_registry.handler("pou.find")

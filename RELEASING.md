@@ -13,10 +13,10 @@ The version bump is decided by the commits since the last release tag:
 | any `feat!:` / `BREAKING CHANGE:` | **major** | 0.2.1 → 1.0.0 |
 | any `feat:` (no breaking) | **minor** | 0.2.1 → 0.3.0 |
 | `fix:` / `perf:` only | **patch** | 0.2.1 → 0.2.2 |
-| `docs:` / `chore:` / `ci:` / `test:` only | **none** — no release needed | — |
+| `docs:` / `chore:` / `ci:` / `test:` only | **none**, no release needed | |
 
 Write commit subjects in that form (`feat: …`, `fix: …`, `docs: …`) so this stays
-automatic. There is exactly **one** source of version truth: `version` in
+automatic. There is one source of version truth: `version` in
 `pyproject.toml`.
 
 ## Cut a release
@@ -26,14 +26,14 @@ automatic. There is exactly **one** source of version truth: `version` in
    git log <last-tag>..HEAD --oneline | \
      python <skill>/version_bumper.py --current-version <last-version> --input-format git-log --analysis
    ```
-2. **Bump `pyproject.toml`** — set `version = "X.Y.Z"`.
-3. **Update `CHANGES.md`** — move the `## [Unreleased]` notes under a new
+2. **Bump `pyproject.toml`**: set `version = "X.Y.Z"`.
+3. **Update `CHANGES.md`**: move the `## [Unreleased]` notes under a new
    `## X.Y.Z` heading.
 4. **Commit** on `main`:
    ```
    git commit -am "release: X.Y.Z"
    ```
-5. **Tag and push** — this triggers the automated release:
+5. **Tag and push**. This triggers the automated release:
    ```
    git tag vX.Y.Z
    git push origin main --tags
@@ -81,7 +81,7 @@ Before tagging:
 
 ## Doing it fully by hand (fallback)
 
-If you'd rather not use the workflow, after steps 1–4 above:
+If you'd rather not use the workflow, after steps 1 to 4 above:
 
 ```
 python -m build

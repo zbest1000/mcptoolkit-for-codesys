@@ -1353,3 +1353,527 @@ def walk_textual(root):
 
     visit(root, "")
     return out
+
+
+# ---------------------------------------------------------------------------
+# Searching and editing text
+# ---------------------------------------------------------------------------
+
+def search_text(text, pattern, ignore_case=False):
+    """Lines of `text` that match the regular expression `pattern`.
+
+    Returns [{"line", "column", "text"}], one entry per matching line.
+    """
+    try:
+        rx = _re_sym.compile(pattern, _re_sym.I if ignore_case else 0)
+    except Exception as exc:
+        raise RuntimeError("Not a valid regular expression: %s (%s)" % (pattern, exc))
+    hits = []
+    lines = (text or "").replace("\r\n", "\n").split("\n")
+    for idx in range(len(lines)):
+        m = rx.search(lines[idx])
+        if m:
+            hits.append({"line": idx + 1, "column": m.start() + 1,
+                         "text": lines[idx].strip()})
+    return hits
+
+
+def replace_in_text(text, old, new, expected=1, regex=False, ignore_case=False):
+    """Replace `old` by `new` in `text`. Returns (new_text, count).
+
+    The number of matches has to be `expected` (default 1), so a text that
+    occurs more often, or not at all, is an error instead of a guess.
+    `expected` 0 means "every match, at least one". Line endings of the
+    original are kept; `old` and `new` are written with "\\n".
+    """
+    if not old:
+        raise RuntimeError("The text to replace is empty.")
+    text = text or ""
+    crlf = "\r\n" in text
+    body = text.replace("\r\n", "\n")
+    old = old.replace("\r\n", "\n")
+    new = (new or "").replace("\r\n", "\n")
+    if regex:
+        try:
+            rx = _re_sym.compile(old, (_re_sym.I if ignore_case else 0) | _re_sym.M)
+        except Exception as exc:
+            raise RuntimeError("Not a valid regular expression: %s (%s)" % (old, exc))
+    else:
+        rx = _re_sym.compile(_re_sym.escape(old), _re_sym.I if ignore_case else 0)
+    count = len(rx.findall(body))
+    if count == 0:
+        raise RuntimeError("The text to replace was not found.")
+    if expected and count != expected:
+        raise RuntimeError(
+            "The text to replace occurs %d times, expected %d. Give more of the "
+            "surrounding text to make it unique, or pass the count you expect."
+            % (count, expected))
+    if regex:
+        result = rx.sub(new, body)
+    else:
+        result = rx.sub(lambda m: new, body)
+    if crlf:
+        result = result.replace("\n", "\r\n")
+    return result, count
+
+
+def slice_lines(text, start_line=None, end_line=None):
+    """Lines `start_line`..`end_line` (1-based, inclusive) of `text`, and
+    the total number of lines."""
+    lines = (text or "").replace("\r\n", "\n").split("\n")
+    total = len(lines)
+    if not start_line and not end_line:
+        return text or "", total
+    first = max(1, int(start_line or 1))
+    last = min(total, int(end_line or total))
+    if first > last:
+        return "", total
+    return "\n".join(lines[first - 1:last]), total
+
+
+def glob_to_regex(pattern):
+    """A "/"-separated glob as a regular expression: `*` stays inside one
+    path segment, `**` crosses segments, `?` is one character."""
+    out = []
+    i = 0
+    while i < len(pattern):
+        ch = pattern[i]
+        if ch == "*":
+            if pattern[i:i + 2] == "**":
+                i += 2
+                if pattern[i:i + 1] == "/":
+                    i += 1
+                    out.append("(?:.*/)?")
+                else:
+                    out.append(".*")
+                continue
+            out.append("[^/]*")
+        elif ch == "?":
+            out.append("[^/]")
+        else:
+            out.append(_re_sym.escape(ch))
+        i += 1
+    return "^" + "".join(out) + "$"
+
+
+def glob_match(path, pattern):
+    """Whether a tree path matches a glob. A pattern without "/" is matched
+    against the object's name alone. Case is ignored, as in IEC names."""
+    pattern = (pattern or "").strip().replace("\\", "/")
+    if not pattern:
+        return False
+    subject = path if "/" in pattern else path.rsplit("/", 1)[-1]
+    return _re_sym.match(glob_to_regex(pattern), subject, _re_sym.I) is not None
+
+
+def replace_identifier(text, old, new, part="impl", include_qualified=True):
+    """Rename the identifier `old` to `new` wherever `find_identifier` sees
+    it. Returns (new_text, hits). Comments and strings are left alone."""
+    hits = find_identifier(text, old, part)
+    if not include_qualified:
+        hits = [x for x in hits if not x.get("qualified")]
+    if not hits:
+        return text, []
+    crlf = "\r\n" in (text or "")
+    lines = (text or "").replace("\r\n", "\n").split("\n")
+    for hit in sorted(hits, key=lambda x: (x["line"], x["column"]), reverse=True):
+        line = lines[hit["line"] - 1]
+        start = hit["column"] - 1
+        lines[hit["line"] - 1] = line[:start] + new + line[start + len(old):]
+    return ("\r\n" if crlf else "\n").join(lines), hits
+
+
+def rename_at(text, old, new, spots, part="impl"):
+    """Rename `old` to `new` at exactly the given places and nowhere else.
+
+    `spots` is a list of (line, column); both count from 1. A column of None
+    means "the identifier on that line", which is how a declaration is
+    reported. Returns (new_text, problems): with any problem the text comes
+    back unchanged, so a caller can stop before touching anything.
+    """
+    crlf = "\r\n" in (text or "")
+    lines = (text or "").replace("\r\n", "\n").split("\n")
+    edits, problems = set(), []
+    hits = None
+    for line_no, column in spots:
+        if line_no < 1 or line_no > len(lines):
+            problems.append("line %d does not exist" % line_no)
+            continue
+        if column is None:
+            if hits is None:
+                hits = find_identifier(text, old, part)
+            on_line = [x for x in hits if x["line"] == line_no]
+            if not on_line:
+                problems.append("'%s' was not found on line %d" % (old, line_no))
+            for x in on_line:
+                edits.add((line_no, x["column"]))
+            continue
+        found = lines[line_no - 1][column - 1:column - 1 + len(old)]
+        if found.lower() != old.lower():
+            problems.append("line %d, column %d holds '%s', not '%s'"
+                            % (line_no, column, found, old))
+            continue
+        edits.add((line_no, column))
+    if problems:
+        return text, problems
+    for line_no, column in sorted(edits, reverse=True):
+        line = lines[line_no - 1]
+        lines[line_no - 1] = line[:column - 1] + new + line[column - 1 + len(old):]
+    return ("\r\n" if crlf else "\n").join(lines), []
+
+
+def parse_location(text):
+    """(line, column or None) from the IDE's location text, in any UI
+    language: "Line 2, Column 5 (Impl)" or "Line 3 (Decl)"."""
+    import re
+    numbers = re.findall(r"\d+", text or "")
+    if not numbers:
+        return None, None
+    return int(numbers[0]), (int(numbers[1]) if len(numbers) > 1 else None)
+
+
+# ---------------------------------------------------------------------------
+# Comparing controller values with expected ones
+# ---------------------------------------------------------------------------
+
+def plain_value(value):
+    """A controller value without its type prefix: 'INT#5' -> '5',
+    'T#1S500MS' stays, 'TRUE' -> 'TRUE'. Strings keep their quotes off."""
+    text = str(value).strip()
+    if "#" in text:
+        head, tail = text.split("#", 1)
+        if head.upper() not in ("T", "TIME", "LTIME", "D", "DATE", "TOD", "DT",
+                                "TIME_OF_DAY", "DATE_AND_TIME", "LDATE", "LTOD", "LDT") \
+                and not head.isdigit():
+            text = tail          # INT#5, REAL#1.5, BOOL#TRUE; 16#FF keeps its base
+    if len(text) >= 2 and text[0] == "'" and text[-1] == "'":
+        text = text[1:-1]
+    return text
+
+
+def _as_number(text):
+    low = text.strip().lower()
+    if low in ("true", "false"):
+        return 1.0 if low == "true" else 0.0
+    try:
+        if "#" in low:
+            base, digits = low.split("#", 1)
+            return float(int(digits.replace("_", ""), int(base)))
+        return float(low.replace("_", ""))
+    except Exception:
+        return None
+
+
+def values_match(actual, expected, tolerance=0.0):
+    """Does what the controller reports equal what a test expects? Numbers
+    compare as numbers (5, 5.0, 'INT#5', TRUE and 1), within `tolerance`;
+    everything else as text without regard to case."""
+    if isinstance(expected, bool):
+        expected = "TRUE" if expected else "FALSE"
+    a, e = plain_value(actual), plain_value(expected)
+    na, ne = _as_number(a), _as_number(e)
+    if na is not None and ne is not None:
+        return abs(na - ne) <= abs(float(tolerance or 0.0)) + 1e-9
+    return a.lower() == e.lower()
+
+
+def compare_snapshots(before, now):
+    """Rows of what differs between two snapshots. Each snapshot maps
+    an object's guid to {path, declaration, implementation}."""
+    rows = []
+    for guid, old in before.items():
+        new = now.get(guid)
+        if new is None:
+            rows.append({"change": "removed", "object": old["path"], "before": old})
+            continue
+        parts = [p for p in ("declaration", "implementation")
+                 if old.get(p) != new.get(p)]
+        renamed = old["path"] != new["path"]
+        if parts or renamed:
+            row = {"change": "changed", "object": new["path"], "parts": parts,
+                   "before": old, "after": new}
+            if renamed:
+                row["was"] = old["path"]
+                if not parts:
+                    row["change"] = "renamed"
+            rows.append(row)
+    for guid, new in now.items():
+        if guid not in before:
+            rows.append({"change": "added", "object": new["path"], "after": new})
+    return sorted(rows, key=lambda r: r["object"].lower())
+
+
+# ---------------------------------------------------------------------------
+# Visualizations: the parts that need no CODESYS
+# ---------------------------------------------------------------------------
+
+VISU_COLORS = {
+    "black": (0, 0, 0), "white": (255, 255, 255), "red": (255, 0, 0),
+    "green": (0, 160, 0), "blue": (0, 0, 255), "yellow": (255, 255, 0),
+    "orange": (255, 140, 0), "gray": (128, 128, 128), "grey": (128, 128, 128),
+    "lightgray": (211, 211, 211), "lightgrey": (211, 211, 211),
+    "darkgray": (64, 64, 64), "darkgrey": (64, 64, 64),
+    "cyan": (0, 255, 255), "magenta": (255, 0, 255),
+}
+
+
+def parse_color(value):
+    """(alpha, red, green, blue) from '#RRGGBB', '#AARRGGBB', a colour name,
+    or a list of three or four numbers. Raises ValueError with the forms
+    that are accepted."""
+    if isinstance(value, (list, tuple)) and len(value) in (3, 4):
+        parts = [int(x) for x in value]
+        if all(0 <= x <= 255 for x in parts):
+            return tuple([255] + parts) if len(parts) == 3 else tuple(parts)
+    text = str(value).strip().lower()
+    if text in VISU_COLORS:
+        return (255,) + VISU_COLORS[text]
+    if text == "transparent":
+        return (0, 255, 255, 255)
+    digits = text[1:] if text.startswith("#") else ""
+    if len(digits) in (6, 8) and all(c in "0123456789abcdef" for c in digits):
+        numbers = [int(digits[i:i + 2], 16) for i in range(0, len(digits), 2)]
+        return tuple([255] + numbers) if len(numbers) == 3 else tuple(numbers)
+    raise ValueError(
+        "%r is not a colour. Use '#RRGGBB', '#AARRGGBB', [r, g, b] or one of: %s."
+        % (value, ", ".join(sorted(VISU_COLORS))))
+
+
+VISU_EVENTS = {
+    "click": "OnMouseClick", "down": "OnMouseDown", "up": "OnMouseUp",
+    "move": "OnMouseMove", "enter": "OnMouseEnter", "leave": "OnMouseLeave",
+    "value_changed": "OnValueChanged", "dialog_closed": "OnDialogClosed",
+}
+
+VISU_ALIGN = {
+    "left": 0, "center": 1, "centre": 1, "centered": 1, "right": 2,
+    "top": 0, "middle": 1, "bottom": 2,
+}
+
+# A short name for the properties most screens need. Each lists the places
+# the property lives in the different element types, first match wins.
+VISU_SHORT = {
+    "name": ["Element name"],
+    "x": ["Position.X"], "y": ["Position.Y"],
+    "width": ["Position.Width"], "height": ["Position.Height"],
+    "text": ["Texts.Text"], "tooltip": ["Texts.Tooltip"],
+    "text_variable": ["Text variables.Text variable"],
+    "tooltip_variable": ["Text variables.Tooltip variable"],
+    "variable": ["Variable", "Button state variable.Digital variable"],
+    "fill_color": ["Colors.Normal state.Fill color", "Colors.Color"],
+    "frame_color": ["Colors.Normal state.Frame color", "Colors.Color"],
+    "alarm_fill_color": ["Colors.Alarm state.Fill color", "Colors.Alarm color"],
+    "alarm_frame_color": ["Colors.Alarm state.Frame color", "Colors.Alarm color"],
+    "color": ["Colors.Color", "Colors.Normal state.Fill color"],
+    "alarm_color": ["Colors.Alarm color", "Colors.Alarm state.Fill color"],
+    "alarm_variable": ["Color variables.Toggle color"],
+    "invisible_variable": ["State variables.Invisible"],
+    "disable_variable": ["State variables.Deactivate inputs"],
+    "toggle_variable": ["Input configuration.Toggle.Variable"],
+    "tap_variable": ["Input configuration.Tap.Variable"],
+    "line_width": ["Appearance.Line width"],
+    "h_align": ["Text properties.Horizontal alignment"],
+    "v_align": ["Text properties.Vertical alignment"],
+    "font": ["Text properties.Font"],
+    "begin": ["Begin"], "end": ["End"],
+    "begin_variable": ["Variable for begin"], "end_variable": ["Variable for end"],
+    "image": ["Static ID", "Bitmap info.Static ID", "Background.Image"],
+    "switch_variable": ["Switch frame variable.Variable"],
+    "move_x_variable": ["Absolute movement.Movement.X"],
+    "move_y_variable": ["Absolute movement.Movement.Y"],
+    "rotation_variable": ["Absolute movement.Rotation"],
+}
+
+# Keys of an element description that are not properties.
+VISU_SPEC_KEYS = ("type", "element", "points", "visualizations", "actions", "properties")
+
+
+def visu_spec_problems(spec, types, adding):
+    """What is wrong with one element description, before CODESYS sees it."""
+    problems = []
+    if not isinstance(spec, dict):
+        return ["an element is described by an object, got %r" % (spec,)]
+    if adding:
+        kind = spec.get("type")
+        if not kind:
+            problems.append("'type' is missing")
+        elif str(kind).lower() not in [t.lower() for t in types]:
+            problems.append("unknown type %r; the types are: %s" % (kind, ", ".join(types)))
+    elif spec.get("element") in (None, ""):
+        problems.append("'element' is missing: the id or name of the element to change")
+    for key in spec:
+        if key not in VISU_SHORT and key not in VISU_SPEC_KEYS:
+            problems.append("unknown key %r; for a property without a short name use "
+                            "'properties': {\"<path>\": value}" % key)
+    for key in ("fill_color", "frame_color", "alarm_fill_color", "alarm_frame_color",
+                "color", "alarm_color"):
+        if key in spec:
+            try:
+                parse_color(spec[key])
+            except ValueError as exc:
+                problems.append("%s: %s" % (key, exc))
+    for key in ("h_align", "v_align"):
+        if key in spec and not isinstance(spec[key], int) \
+                and str(spec[key]).lower() not in VISU_ALIGN:
+            problems.append("%s: %r is not one of %s" % (
+                key, spec[key], ", ".join(sorted(VISU_ALIGN))))
+    for action in spec.get("actions") or []:
+        if not isinstance(action, dict) or not action.get("kind"):
+            problems.append("an action needs a 'kind'")
+            continue
+        if str(action.get("event", "click")).lower() not in VISU_EVENTS:
+            problems.append("action event %r is not one of %s" % (
+                action.get("event"), ", ".join(sorted(VISU_EVENTS))))
+        needs = {"write_variable": ["variable"], "execute_st": ["code"],
+                 "change_visualization": [], "open_dialog": ["dialog"],
+                 "close_dialog": ["dialog"], "switch_frame": ["frame", "index"]}
+        kind = str(action["kind"]).lower()
+        if kind not in needs:
+            problems.append("unknown action kind %r; the kinds are: %s" % (
+                action["kind"], ", ".join(sorted(needs))))
+            continue
+        for key in needs[kind]:
+            if action.get(key) in (None, ""):
+                problems.append("action %s needs '%s'" % (kind, key))
+        if kind == "change_visualization" and not (
+                action.get("visualization") or action.get("expression")
+                or action.get("go") in ("previous", "next")):
+            problems.append("action change_visualization needs 'visualization', "
+                            "'expression' or 'go': 'previous' | 'next'")
+    points = spec.get("points")
+    if points is not None:
+        if not isinstance(points, list) or not all(
+                isinstance(p, (list, tuple)) and len(p) == 2 for p in points):
+            problems.append("'points' is a list of [x, y] pairs")
+    return problems
+
+
+# ---------------------------------------------------------------------------
+# Alarms
+# ---------------------------------------------------------------------------
+ALARM_OBSERVATIONS = {"digital": "Digital", "upper_limit": "UpperLimit", "lower_limit": "LowerLimit",
+                "change": "Change"}
+ALARM_KEYS = ("id", "type", "expression", "equals", "not_equal", "limit", "inclusive",
+              "hysteresis", "class", "message", "min_pending_time", "deactivation",
+              "latch_variables")
+
+
+def alarm_problems(spec, index):
+    """Why an alarm spec cannot be used, as a list of sentences."""
+    where = "alarms[%d]" % index
+    if not isinstance(spec, dict):
+        return [where + " is not an object."]
+    out = []
+    for key in spec:
+        if key not in ALARM_KEYS:
+            out.append("%s: '%s' is not known. Known: %s." % (where, key, ", ".join(ALARM_KEYS)))
+    if spec.get("id") in (None, ""):
+        out.append(where + " needs 'id'.")
+    kind = str(spec.get("type") or "digital").lower()
+    if kind not in ALARM_OBSERVATIONS:
+        out.append("%s: type is one of %s." % (where, ", ".join(sorted(ALARM_OBSERVATIONS))))
+    if not spec.get("expression"):
+        out.append(where + " needs 'expression': the variable or expression that is watched.")
+    if kind in ("upper_limit", "lower_limit") and spec.get("limit") in (None, ""):
+        out.append(where + " needs 'limit'.")
+    if len(spec.get("latch_variables") or []) > 2:
+        out.append(where + ": at most two latch variables.")
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Access to a controller
+# ---------------------------------------------------------------------------
+# The server starts at "simulation": nothing reaches a real controller. The
+# person who starts the server can raise that to "monitor" (connect and read)
+# or "control" (start, stop, write, force, download). The host sends the level
+# with every command; a command without one is treated as "simulation".
+
+PLC_LEVELS = ("simulation", "monitor", "control")
+
+# These change what a controller does or what runs on it.
+PLC_CONTROL_OPS = frozenset([
+    "online.start", "online.stop", "online.reset", "online.write",
+    "online.force", "online.unforce_all", "online.create_boot",
+    "online.source_download", "online.single_cycle", "online.set_breakpoint",
+    "online.clear_breakpoint", "online.step",
+])
+# online.test is not here: it runs in simulation only and says so itself.
+
+# These connect to a controller or read from it.
+PLC_MONITOR_OPS = frozenset([
+    "online.state", "online.read", "online.preview", "online.snapshot",
+    "online.forced", "online.watch", "online.breakpoints", "online.where",
+    "online.device_log", "online.set_credentials", "device.scan_network",
+])
+
+# These have no application behind them: they are never "in simulation".
+PLC_NO_TARGET_OPS = frozenset(["device.scan_network"])
+
+
+def plc_need(op, args):
+    """The level an op needs on a real controller, or None for an op that
+    does not reach one."""
+    if op == "online.login":
+        args = args or {}
+        mode = str(args.get("mode") or "never").strip().lower()
+        plain = (mode == "keep" and not args.get("delete_foreign_apps")
+                 and not args.get("setup_initial_user"))
+        return "monitor" if plain else "control"
+    if op in PLC_CONTROL_OPS:
+        return "control"
+    if op in PLC_MONITOR_OPS:
+        return "monitor"
+    return None
+
+
+def plc_stamp(args):
+    """(level, allowed controllers) the host sent with a command. Anything
+    missing or malformed is the locked default."""
+    stamp = (args or {}).get("_plc")
+    if not isinstance(stamp, dict):
+        return "simulation", []
+    level = stamp.get("level")
+    if level not in PLC_LEVELS:
+        return "simulation", []
+    allow = stamp.get("allow")
+    if not isinstance(allow, (list, tuple)):
+        allow = []
+    return level, [str(a).strip().lower() for a in allow if str(a).strip()]
+
+
+def plc_refusal(op, need, level, simulation, names, allow):
+    """Why an op is refused, as (code, message), or None when it may run.
+
+    `simulation` is True only when the target is known to be simulated.
+    `names` are the names the target goes by: device name and address.
+    """
+    if need is None or simulation is True:
+        return None
+    where = " / ".join([n for n in names if n]) or "an unknown controller"
+    if PLC_LEVELS.index(level) < PLC_LEVELS.index(need):
+        if level == "simulation":
+            now = "This server works with simulation only."
+        else:
+            now = "This server may connect to a controller and read, not change it."
+        if op in PLC_NO_TARGET_OPS:
+            does = " looks for real controllers on the network"
+        else:
+            does = " would reach the real controller (" + where + ")"
+        return ("level", now + " " + op + does
+                + " and needs the access level '" + need + "'. Only the "
+                "person who starts the server can raise it, with --plc-access. "
+                "It cannot be changed from a tool call. Tell the user, and do "
+                "not look for another way.")
+    if level == "control" and not allow and op not in PLC_NO_TARGET_OPS:
+        return ("allowlist", "Changing a real controller needs it named when the "
+                "server is started (--allow-plc). None is named, so " + op
+                + " on " + where + " is refused.")
+    if allow and op not in PLC_NO_TARGET_OPS:
+        known = [str(n).strip().lower() for n in names if n]
+        if not [n for n in known if n in allow]:
+            return ("allowlist", op + " would reach " + where + ", which is not "
+                    "one of the controllers this server may use ("
+                    + ", ".join(allow) + "). Only the person who starts the "
+                    "server can change that, with --allow-plc.")
+    return None

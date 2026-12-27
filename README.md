@@ -2,7 +2,7 @@
 
 # mcptoolkit-for-codesys
 
-**Drive the CODESYS V3.5 SP22 PLC IDE from Claude — a Model Context Protocol server.**
+**Drive the CODESYS V3.5 SP22 PLC IDE from Claude through a Model Context Protocol server.**
 
 [![tests](https://github.com/zbest1000/mcptoolkit-for-codesys/actions/workflows/test.yml/badge.svg)](https://github.com/zbest1000/mcptoolkit-for-codesys/actions/workflows/test.yml)
 [![release](https://img.shields.io/github/v/release/zbest1000/mcptoolkit-for-codesys)](https://github.com/zbest1000/mcptoolkit-for-codesys/releases)
@@ -11,25 +11,25 @@
 
 </div>
 
-A Model Context Protocol server that drives the **CODESYS V3.5 SP22** IDE through
+A Model Context Protocol server that drives the CODESYS V3.5 SP22 IDE through
 its Python ScriptEngine. It lets Claude (or any MCP client) open projects, create
 POUs/DUTs/GVLs with methods and properties, build, add and version devices, manage
 libraries, and log into a live PLC to read, write, and force variables.
 
-> **New to this?** Start with the **[Setup Guide](https://github.com/zbest1000/mcptoolkit-for-codesys/blob/main/SETUP.md)** — a plain-English,
+> **Setup guide:** the [Setup Guide](https://github.com/zbest1000/mcptoolkit-for-codesys/blob/main/SETUP.md) is a plain-English,
 > step-by-step install that assumes no programming experience.
 >
 > **Website:** <https://zbest1000.github.io/mcptoolkit-for-codesys/>
 >
-> **Want to understand how it works?** The **[`docs/`](https://github.com/zbest1000/mcptoolkit-for-codesys/tree/main/docs/)** folder explains
+> **How it works:** the [`docs/`](https://github.com/zbest1000/mcptoolkit-for-codesys/tree/main/docs/) folder explains
 > each part in plain language: [concepts](https://github.com/zbest1000/mcptoolkit-for-codesys/blob/main/docs/concepts.md), the
 > [watch page](https://github.com/zbest1000/mcptoolkit-for-codesys/blob/main/docs/dashboard.md), [reliability](https://github.com/zbest1000/mcptoolkit-for-codesys/blob/main/docs/reliability.md),
 > [configuration](https://github.com/zbest1000/mcptoolkit-for-codesys/blob/main/docs/configuration.md), and [security](https://github.com/zbest1000/mcptoolkit-for-codesys/blob/main/docs/security.md).
 
-**Status — v0.2.2, verified end-to-end on a real CODESYS V3.5 SP22 Patch 1
-instance.** Everything from creating a project through the full online cycle
+**Status:** v0.2.2, verified end-to-end on a real CODESYS V3.5 SP22 Patch 1
+instance. Everything from creating a project through the full online cycle
 (login → run → read live values → write → stop → logout) works against a running
-soft PLC, driven through the server's **95 tools**. It is covered by a host
+soft PLC, driven through the server's 151 tools. It is covered by a host
 unit test suite and a live integration suite. You can run the live one yourself
 (see [Install](#install)). SP19 Patch 7 and SP20 Patch 1 have been run through
 the same live suite and pass it, the online cycle included (in simulation
@@ -59,49 +59,47 @@ mode). The full history is in [`CHANGES.md`](https://github.com/zbest1000/mcptoo
 
 ## Feature highlights
 
-- **Full IEC authoring** — projects, folders, POUs (Program/FB/Function in any
+- Full IEC authoring: projects, folders, POUs (Program/FB/Function in any
   IEC language), DUTs (struct/enum/union/alias), GVLs, FB methods + properties,
   declaration/implementation round-trip, variable-level editing, tree
   introspection, PLCopenXML import/export, and a git-friendly mirror export.
-- **Build pipeline** with structured messages (severity/source/position) and a
+- Build pipeline with structured messages (severity/source/position) and a
   `build.validate` lint report that names root causes.
-- **Task configuration** — list/set interval, priority, watchdog; create tasks.
-- **Device tools** — search the 3000+ device repository, add devices
+- Task configuration: list/set interval, priority, watchdog; create tasks.
+- Device tools: search the 3000+ device repository, add devices
   (PLC → fieldbus chains, e.g. EtherNet/IP), and `device.update` to fix
   device-descriptor library pins.
-- **Library management** — add/remove references, diagnose missing libraries,
+- Library management: add/remove references, diagnose missing libraries,
   search disk, and an `install_missing` orchestrator that auto-fixes version
   pins; install packages via APInstaller.
-- **Online/runtime** — login (user-supplied or env-var credentials), download,
+- Online/runtime: login (user-supplied or env-var credentials), download,
   start/stop/reset, read/write/force live variables, timestamped monitoring
   snapshots. Physical-impact ops are `confirm`-gated.
-- **Reliability** — heartbeat + liveness detection, hung-watcher auto-recovery,
+- Reliability: heartbeat + liveness detection, hung-watcher auto-recovery,
   process adoption (no duplicate IDEs), and a background modal-dialog guard.
-- **Observability** — structured JSON logs + an optional read-only web
+- Observability: structured JSON logs + an optional read-only web
   dashboard, plus a hang-proof `codesys.diagnose` tool.
 
 ## Why another CODESYS MCP
 
 Earlier community CODESYS MCP projects inspired this one (see
-[Acknowledgements](#acknowledgements)), but it is a from-scratch implementation
-built around a few deliberate engineering choices that keep it stable on current
-service packs:
+[Acknowledgements](#acknowledgements)). This is a from-scratch implementation.
+These design choices keep it stable on current service packs:
 
-- **A single-threaded loop on the IDE's primary thread** — no `clr.AddReference`
-  for threading and no `execute_on_primary_thread` (removed in SP21.5). It is the
-  only model that stays reliable on recent service packs.
-- **Atomic file-based IPC** rather than a socket — requests and results are
-  exchanged as files (written `*.tmp` then renamed), so it survives a frozen IDE
-  and never reads a half-written message.
-- **Pydantic-validated wire contracts** on the host side, so a malformed call
-  fails cleanly before it ever reaches CODESYS.
-- **Self-registering handler modules** — each tool group is one small Python file
-  that registers itself, which keeps the 95-tool surface easy to extend.
+- A single-threaded loop on the IDE's primary thread. There is no
+  `clr.AddReference` for threading and no `execute_on_primary_thread` (removed
+  in SP21.5). It is the only model that stays reliable on recent service packs.
+- Atomic file-based IPC instead of a socket. Requests and results are
+  exchanged as files (written `*.tmp` then renamed), so the exchange survives a
+  frozen IDE and never reads a half-written message.
+- Pydantic-validated wire contracts on the host side, so a malformed call
+  fails before it reaches CODESYS.
+- Self-registering handler modules. Each tool group is one small Python file
+  that registers itself, which keeps the 151-tool surface easy to extend.
 
-Breadth (95 tools across 10 areas), dependable unattended operation (see
-[Reliability](#reliability--modal-dialog-defense)), and a documented safety model
-(see [Security model](#security-model)) round it out — each covered in its own
-section below rather than repeated here.
+The tool list (151 tools across 10 areas), unattended operation (see
+[Reliability](#reliability--modal-dialog-defense)) and the safety model
+(see [Security model](#security-model)) each have their own section below.
 
 ## How it works
 
@@ -121,37 +119,37 @@ section below rather than repeated here.
                        (projects, online, system, ...)
 ```
 
-**Two programs, two Pythons.** CODESYS can only be scripted from *inside* its own
+**Two programs, two Pythons.** CODESYS can only be scripted from inside its own
 embedded Python (IronPython 2.7), which is too old to speak modern MCP. So a
-modern-Python **server** handles Claude, and a small **watcher** running inside
+modern-Python server handles Claude, and a small watcher running inside
 CODESYS does the actual work. The server supervises one long-lived `CODESYS.exe`
-running `watcher.py` on the IDE's primary UI thread (it yields via
-`system.delay()` and never touches `System.Threading` — the only model that stays
-stable on SP21.5+).
+running `watcher.py` on the IDE's primary UI thread. The watcher yields via
+`system.delay()` and never touches `System.Threading`, which is the only model
+that stays stable on SP21.5+.
 
-**The `<workdir>` is the channel, not a scratch folder.** The two halves can't
+**The `<workdir>` is the channel.** It is not a scratch folder. The two halves can't
 call each other directly, so they exchange messages as files in one shared
 folder: the server drops a request in `commands/`, the watcher writes the answer
 to `results/`. The same folder also holds `watcher.ready` (a PID marker), a
 `watcher.heartbeat`, a `STOP` sentinel, the staged `watcher.py`, and the log.
 Three things follow:
 
-- **Both halves must point at the same workdir**, or they can't talk to each
-  other. (This is why a remote SSH setup pins `--workdir` on both sides.)
-- **It is the trust boundary.** File IPC has no authentication — whoever can write
-  into `commands/` can drive CODESYS. Keep it a private, per-user folder; never a
+- Both halves must point at the same workdir, or they can't talk to each
+  other. This is why a remote SSH setup pins `--workdir` on both sides.
+- It is the trust boundary. File IPC has no authentication, so whoever can write
+  into `commands/` can drive CODESYS. Keep it a private, per-user folder, never a
   shared or network path (see [Security model](#security-model)).
-- **One watcher per workdir.** Two IDEs sharing one folder would grab each other's
-  messages and corrupt results, so a second server *adopts* a running watcher
-  rather than spawning a rival (see [Reliability](#reliability--modal-dialog-defense)).
+- One watcher per workdir. Two IDEs sharing one folder would grab each other's
+  messages and corrupt results, so a second server adopts a running watcher
+  instead of spawning a rival (see [Reliability](#reliability--modal-dialog-defense)).
 
-Why files instead of a socket? IronPython 2.7's networking is fragile and the IDE
-can freeze on a dialog; files survive both, and each write is atomic (`*.tmp` +
-rename) so a half-written message is never read.
+Files are used instead of a socket because IronPython 2.7's networking is
+fragile and the IDE can freeze on a dialog. Files survive both, and each write
+is atomic (`*.tmp` + rename), so a half-written message is never read.
 
-**Startup is lazy.** CODESYS takes 30–90 s to open, so the server spawns it on the
-*first tool call*, not at launch — otherwise Claude's ~60 s connect timeout would
-trip every time. The first tool call is slow; the rest are fast.
+**Startup is lazy.** CODESYS takes 30 to 90 s to open, so the server spawns it on
+the first tool call, not at launch. Otherwise Claude's ~60 s connect timeout
+would trip every time. The first tool call is slow and the rest are fast.
 
 ## Install
 
@@ -169,7 +167,7 @@ py -3 -m venv .venv
 pip install -e .
 ```
 
-The CODESYS install also needs the **CODESYS Scripting** package (the script
+The CODESYS install also needs the CODESYS Scripting package (the script
 engine). The standard setup includes it. If it is missing, the server says so
 and names the installs that have it.
 
@@ -187,7 +185,7 @@ the dashboard status builder, and the online safety controls (confirm-gate +
 env-var credentials). The watcher runs as IronPython 2.7 inside CODESYS. Its
 text helpers and the handlers' decision logic are tested on the host against
 stand-in objects, and its source is checked for Python 3 only syntax. The real
-thing is exercised by the **live integration suite** under
+thing is exercised by the live integration suite under
 `tests/integration/` (gated by `MCPTOOLKIT_LIVE=1`):
 
 ```
@@ -197,7 +195,7 @@ $env:MCPTOOLKIT_LIVE = "1"; pytest tests/integration -v
 
 That suite spawns/adopts a watcher, builds a full project, asserts
 `device.update` takes the build 17 → 0 errors, and round-trips the online
-surface. It's off by default so the normal `pytest` run stays CODESYS-free.
+surface. It's off by default so the normal `pytest` run does not need CODESYS.
 
 ## Configure Claude Desktop
 
@@ -231,19 +229,19 @@ from the Microsoft Store the file may instead be under
 | `--timeout-scale <f>` | `1.0` | Multiply every per-tool timeout, for slow machines (e.g. `2.5` in a VM). |
 | `--log-level <lvl>` | `INFO` | `DEBUG` / `INFO` / `WARNING` / `ERROR`. |
 
-**Args vs. environment variables — which wins.** Every flag above also has an
-`MCPTOOLKIT_*` env-var equivalent, and you can set it in the config's `args` list
-*or* its `env` block. They aren't redundant — they're layered:
+**Arguments and environment variables: which wins.** Every flag above also has an
+`MCPTOOLKIT_*` env-var equivalent. You can set it in the config's `args` list
+or in its `env` block. The order of precedence is:
 
 ```
 command-line flag   >   environment variable   >   built-in default
 ```
 
-Use an **argument** for an explicit, per-launch setting; use an **environment
-variable** for an ambient one you set once. A few settings are **env-only on
-purpose**: `CODESYS_EXE` / `CODESYS_PROFILE` (this machine's install paths — set
-once, not per launch), the `MCPTOOLKIT_DEV` debug gate, and credential
-*references* (`username_env` / `password_env`) that keep secrets out of `args`,
+Use an argument for an explicit, per-launch setting. Use an environment
+variable for one you set once. A few settings are env-only on
+purpose: `CODESYS_EXE` / `CODESYS_PROFILE` (this machine's install paths, set
+once and not per launch), the `MCPTOOLKIT_DEV` debug gate, and credential
+references (`username_env` / `password_env`) that keep secrets out of `args`,
 which are recorded in the conversation transcript. Full reference:
 [Environment variables](#environment-variables) and
 [docs/configuration.md](https://github.com/zbest1000/mcptoolkit-for-codesys/blob/main/docs/configuration.md).
@@ -251,13 +249,13 @@ which are recorded in the conversation transcript. Full reference:
 The first call from Claude spawns the IDE (visible by default; pass
 `--headless` to launch with `--noUI`).
 
-**Running Claude and CODESYS on different machines?** You can drive a CODESYS IDE
-on another PC over SSH — and still watch the IDE on that PC's screen while Claude
+Claude and CODESYS can run on different machines. You can drive a CODESYS IDE
+on another PC over SSH and still watch the IDE on that PC's screen while Claude
 operates it. See [Remote access over SSH](#remote-access-over-ssh) below.
 
 ## Example: a first session
 
-You drive everything through Claude in plain language — you never call tools
+You drive everything through Claude in plain language. You never call tools
 directly. For example:
 
 > **You:** Create a standard CODESYS project at `C:\work\demo.project`, add a
@@ -266,31 +264,31 @@ directly. For example:
 
 Claude calls, in order:
 
-1. `codesys.project.create_standard` — copies the shipped Standard template
+1. `codesys.project.create_standard`: copies the shipped Standard template
    (Device + Application + MainTask + PLC_PRG) to that path and opens it.
-2. `codesys.pou.create` — adds the `Motor` function block.
-3. `codesys.pou.create_method` — adds `Start` on `Motor`.
-4. `codesys.build.build` — compiles and returns structured errors/warnings.
+2. `codesys.pou.create`: adds the `Motor` function block.
+3. `codesys.pou.create_method`: adds `Start` on `Motor`.
+4. `codesys.build.build`: compiles and returns structured errors/warnings.
 
-…then summarizes the result for you. The **first** call opens CODESYS
-(~60–90 s); the rest are quick, and you can watch each step happen in the IDE
-window. More things you can just ask for:
+Claude then summarizes the result. The first call opens CODESYS
+(~60 to 90 s). The rest are quick, and you can watch each step in the IDE
+window. More things you can ask for:
 
 - *"Open `C:\plant\line2.project` and list any missing libraries."* →
   `project.open` (which auto-attaches a diagnosis) + `library.diagnose`.
 - *"Log into the PLC, start it, and read `PLC_PRG.iCounter`."* → `online.login`
-  → `online.start` (Claude must pass `confirm: true` — it actuates equipment) →
+  → `online.start` (Claude must pass `confirm: true` because it actuates equipment) →
   `online.read`.
 - *"Export the project as a git-friendly source tree under `.\src`."* →
   `project.mirror_export`.
 
-The full list of 95 tools is in [Tools](#tools) below.
+The full list of 151 tools is in [Tools](#tools) below.
 
 ## Remote access over SSH
 
-You can run **Claude on one PC and CODESYS on another** on the same network.
-MCP's stdio transport means the client launches the server as a subprocess — so
-set that command to `ssh`, and it runs the server on the remote machine and pipes
+You can run Claude on one PC and CODESYS on another on the same network.
+MCP's stdio transport means the client launches the server as a subprocess.
+Set that command to `ssh`, and it runs the server on the remote machine and pipes
 the JSON-RPC stream back:
 
 ```json
@@ -304,25 +302,25 @@ the JSON-RPC stream back:
 }
 ```
 
-The server, launcher, and config are otherwise unchanged — SSH just carries the
-same stdio stream, and adds the authentication + encryption the local file IPC
-deliberately lacks. Three things to know:
+The server, launcher, and config are otherwise unchanged. SSH carries the
+same stdio stream and adds the authentication + encryption that the local file
+IPC deliberately lacks. Three things to know:
 
-- **Seeing the IDE.** A process launched by SSH runs in a non-interactive Windows
-  session, so a CODESYS it *spawns* is invisible on the remote screen. To watch
-  the IDE there, start it yourself first with the `start-codesys-visible` helper;
-  the server then **adopts** that running instance instead of spawning a hidden
-  one. (Don't need to see it? Add `--headless`.)
-- **Authentication.** Use an SSH **key** — the headless subprocess can't answer a
-  password prompt. And no `-t`/`-tt` in the `args`: a forced TTY corrupts the
+- Seeing the IDE: a process launched by SSH runs in a non-interactive Windows
+  session, so a CODESYS it spawns is invisible on the remote screen. To watch
+  the IDE there, start it yourself first with the `start-codesys-visible` helper.
+  The server then adopts that running instance instead of spawning a hidden
+  one. If you don't need to see it, add `--headless`.
+- Authentication: use an SSH key, because the headless subprocess can't answer a
+  password prompt. Do not put `-t`/`-tt` in the `args`: a forced TTY corrupts the
   JSON-RPC stream.
-- **Security.** This exposes live PLC control to a remote machine, so keep it on a
+- Security: this exposes live PLC control to a remote machine, so keep it on a
   private network or VPN, behind key auth.
 
 Editable launcher templates are in
-[`examples/remote-ssh/`](https://github.com/zbest1000/mcptoolkit-for-codesys/tree/main/examples/remote-ssh/), and the full walkthrough —
-enabling OpenSSH, key setup, the day-to-day flow, and troubleshooting — is in
-**[REMOTE.md](https://github.com/zbest1000/mcptoolkit-for-codesys/blob/main/REMOTE.md)**.
+[`examples/remote-ssh/`](https://github.com/zbest1000/mcptoolkit-for-codesys/tree/main/examples/remote-ssh/), and the full walkthrough
+(enabling OpenSSH, key setup, the day-to-day flow, and troubleshooting) is in
+[REMOTE.md](https://github.com/zbest1000/mcptoolkit-for-codesys/blob/main/REMOTE.md).
 
 ## Environment variables
 
@@ -339,28 +337,28 @@ overrides its env-var equivalent (see the precedence note above).
 | `MCPTOOLKIT_STARTUP_TIMEOUT` | Seconds to wait for the watcher to come up. Raise it if the first CODESYS start after a reboot times out. |
 | `MCPTOOLKIT_TIMEOUT_SCALE` | Multiply every per-tool timeout, for slow machines (e.g. `2.5` in a VM). Default: `1.0`. |
 | `MCPTOOLKIT_LOG` | `DEBUG` / `INFO` / `WARNING` / `ERROR`. |
-| `MCPTOOLKIT_DEV` | Set to `1` to register the `_introspect` and `_eval` diagnostic ops in the watcher. These are NOT exposed as MCP tools — they're callable via direct file IPC into `<workdir>/commands/` — but `_eval` evaluates arbitrary IronPython in the watcher's namespace, so it's off by default. Useful for development/debugging API drift. Alternative: drop a sentinel file at `<workdir>/dev.flag` (same effect, no env-var needed). |
+| `MCPTOOLKIT_DEV` | Set to `1` to register the `_introspect` and `_eval` diagnostic ops in the watcher. These are NOT exposed as MCP tools. They are callable via direct file IPC into `<workdir>/commands/`, but `_eval` evaluates arbitrary IronPython in the watcher's namespace, so it's off by default. Useful for development/debugging API drift. Alternative: drop a sentinel file at `<workdir>/dev.flag` (same effect, no env-var needed). |
 
 ## Reliability & modal-dialog defense
 
 The watcher runs single-threaded on the CODESYS UI thread, so a modal
 dialog freezes it. Three layers keep the server drivable unattended:
 
-1. **Prompts are shown, not silently answered** — the watcher sets
+1. Prompts are shown, not silently answered. The watcher sets
    `system.prompt_handling = ForwardSimplePrompts | LogSimplePrompts |
    LogMessageKeys` at startup. CODESYS then shows a simple prompt as a dialog
    and logs it, instead of answering it with its default. The dialog guard
    (layer 3) decides whether it is safe to confirm.
-2. **Heartbeat + liveness** — the watcher writes `<workdir>/watcher.heartbeat`
+2. Heartbeat + liveness. The watcher writes `<workdir>/watcher.heartbeat`
    each loop tick (idle) and at each op boundary (busy + op + deadline). The
-   host classifies it healthy / **hung** (idle-stale >30s, or busy past the
-   op's deadline + grace) / **dead** (PID gone). A hung watcher that a server
+   host classifies it healthy / hung (idle-stale >30s, or busy past the
+   op's deadline + grace) / dead (PID gone). A hung watcher that a server
    started is killed and respawned on the next call. A hung CODESYS that you
-   started by hand is reported and left running. A restarted host **adopts**
+   started by hand is reported and left running. A restarted host adopts
    an already-running watcher instead of spawning a duplicate, after checking
    that the recorded PID really is that CODESYS. A call that is waiting when
    CODESYS exits ends at once instead of waiting out its timeout.
-3. **Dialog guard** — a host-side background task auto-confirms the watcher's
+3. Dialog guard. A host-side background task auto-confirms the watcher's
    own safe dialogs (storage-format upgrade, save prompts) by clicking
    Yes/OK/Continue. It never clicks No/Cancel; an unrecognized dialog is left
    alone and surfaced. It only acts while CODESYS is starting or a tool call
@@ -368,9 +366,9 @@ dialog freezes it. Three layers keep the server drivable unattended:
    never confirms a dialog that mentions a download, an online change, a
    login or the controller, or one whose text it cannot read.
 
-`codesys.diagnose` is the **hang-proof** health check: it reads only host-side
+`codesys.diagnose` is the hang-proof health check. It reads only host-side
 state (PID, heartbeat, the IDE's visible windows) and returns instantly even
-when every other tool is timing out — naming the modal that's blocking the IDE.
+when every other tool is timing out. It names the modal that's blocking the IDE.
 
 ## Observability
 
@@ -380,7 +378,7 @@ timestamp, level, pid, message, and an `extra` block carrying the op
 name, correlation id, elapsed_ms, and status. The log rotates at ~5MB
 (`watcher.log.1` is the previous segment).
 
-Run the optional **dashboard** for a live view (read-only, stdlib, no extra
+Run the optional dashboard for a live view (read-only, stdlib, no extra
 deps):
 
 ```
@@ -401,19 +399,19 @@ Pair with `codesys.health` / `codesys.diagnose` for fast liveness probes:
 
 ## Tools
 
-95 tools across 10 areas. Each is namespaced `codesys.<area>.<verb>`. Tool
-descriptions (returned by `list_tools`) carry the per-argument detail; this is
-the map.
+151 tools across 10 areas. Each is namespaced `codesys.<area>.<verb>`. Tool
+descriptions (returned by `list_tools`) carry the per-argument detail. This
+section is the map.
 
 <details>
-<summary><b>Browse all 95 tools by area</b></summary>
+<summary><b>Browse all 151 tools by area</b></summary>
 <br>
 
 ### Meta
-- `codesys.ping` — round-trip the watcher; returns IronPython version + registered ops.
-- `codesys.info` — which CODESYS install the host is driving.
-- `codesys.health` — host + watcher liveness snapshot. CODESYS PID, watcher.ready age, queue depth on the host side; uptime, primary project, build-message count, injected-globals sanity on the watcher side. First call to make when something looks wedged.
-- `codesys.diagnose` — hang-proof health check. Reads only host-side state (PID, heartbeat, the IDE's visible windows); never calls the watcher, so it answers instantly even when other tools time out. Names any modal dialog blocking the IDE and reports liveness (healthy/hung/dead).
+- `codesys.ping`: round-trip the watcher; returns IronPython version + registered ops.
+- `codesys.info`: which CODESYS install the host is driving.
+- `codesys.health`: host + watcher liveness snapshot. CODESYS PID, watcher.ready age, queue depth on the host side; uptime, primary project, build-message count, injected-globals sanity on the watcher side. First call to make when something looks wedged.
+- `codesys.diagnose`: hang-proof health check. Reads only host-side state (PID, heartbeat, the IDE's visible windows); never calls the watcher, so it answers instantly even when other tools time out. Names any modal dialog blocking the IDE and reports liveness (healthy/hung/dead).
 
 ### Project
 - `codesys.project.open` / `create` / `create_standard` / `save` / `save_as` /
@@ -422,39 +420,82 @@ the map.
     (Device + Application + MainTask + PLC_PRG) to your path and opens it. Use
     this instead of `create` for anything that needs to compile.
 - `codesys.project.list_open` / `info` / `tree`
-- `codesys.project.set_info` — update title / version / author /
+- `codesys.project.set_info`: update title / version / author /
   company / description. Merge-semantic; only supplied fields change.
-- `codesys.project.mirror_export` — write a git-friendly source
+- `codesys.project.mirror_export`: write a git-friendly source
   dump (`<name>.st` per code-bearing object, `__self__.st` for FB
   bodies, Get/Set as separate files under property dirs). Pair with
   `set_info { version: "x.y.z" }` for a CI bump-and-export pipeline.
-- `codesys.project.diff` — diff two `mirror_export` snapshots into a
+- `codesys.project.diff`: diff two `mirror_export` snapshots into a
   structured change report (added/removed/changed + per-file line deltas).
   Pure host-side; `include_diff=true` for unified-diff text.
-- `codesys.project.find_references` — where a variable, POU or type name is
+- `codesys.project.find_references`: where a variable, POU or type name is
   declared, written and read across the project, each hit with its object,
   line and the line of code. Whole names, case-insensitive, comments and
   strings skipped. A text search, not the compiler's cross reference: an
   unqualified name also matches a same-named variable of another POU.
+- `codesys.project.search`: regular-expression search over the project's
+  code. Matching lines grouped by object, with line and column. `target`
+  limits it to one object and what is below it; `path` is a glob on object
+  paths.
+- `codesys.project.find_objects`: find objects by a glob on their tree path
+  (`FB_*`, `**/Application/*`).
+- `codesys.batch`: up to 50 tool calls in one request, in order. Much
+  faster for a series of small steps. Each call is checked as if made on its
+  own; a call that needs `confirm: true` still needs it.
+- `codesys.project.checkpoint`: remember the code of every object.
+  `codesys.project.changes` shows what changed since, with line diffs, and
+  `codesys.project.revert_object` puts one object's text back.
+- `codesys.project.selection`: what is selected in the IDE's Devices and
+  POUs trees, and which editor is in front.
 
 ### POU / DUT / GVL
-- `codesys.pou.create` — Program / Function Block / Function, any IEC language.
-- `codesys.pou.create_dut` — Struct / Enum / Union / Alias / EnumerationWithTextList.
+- `codesys.pou.create`: Program / Function Block / Function, any IEC language.
+- `codesys.pou.create_dut`: Struct / Enum / Union / Alias / EnumerationWithTextList.
 - `codesys.pou.create_gvl`
-- `codesys.pou.create_folder` — organize POUs/DUTs/GVLs into a folder tree.
-- `codesys.pou.create_method` — methods on a Function Block parent.
-- `codesys.pou.create_property` — properties on a Function Block parent;
+- `codesys.pou.create_folder`: organize POUs/DUTs/GVLs into a folder tree.
+- `codesys.pou.create_method`: methods on a Function Block parent.
+- `codesys.pou.create_property`: properties on a Function Block parent;
   Get/Set accessors are auto-created and addressable via
   `<parent>/<name>/Get` and `<parent>/<name>/Set`.
-- `codesys.pou.set_text` / `get_text` — declaration + implementation.
-- `codesys.pou.list_variables` — parse a declaration into structured
+- `codesys.pou.set_text` / `get_text`: declaration + implementation.
+  `get_text` takes `start_line` / `end_line` to read part of a long body.
+- `codesys.pou.replace_text`: replace one piece of text in a body and leave
+  the rest alone. The text has to occur exactly as often as expected (once by
+  default), otherwise nothing changes. Has a `dry_run`.
+- `codesys.pou.list_variables`: parse a declaration into structured
   variables (section/name/type/init/pragma).
-- `codesys.pou.add_variable` — insert one variable into a VAR section
+- `codesys.pou.add_variable`: insert one variable into a VAR section
   (creates the section if absent) without rewriting the whole declaration.
-- `codesys.pou.add_symbol_pragma` — mark a variable for symbol export
+- `codesys.pou.add_symbol_pragma`: mark a variable for symbol export
   with `{attribute 'symbol' := '<access>'}`.
-- `codesys.pou.delete` / `rename` / `find`
-- `codesys.pou.move` — move a POU, DUT, GVL or folder under another parent.
+- `codesys.pou.delete` / `rename` / `find`. `rename` with
+  `update_references: true` also rewrites every use of the old name in code
+  (whole identifiers, not comments or strings), all or nothing.
+  Where the project compiles, the uses are the ones the compiler resolves
+  to the object; otherwise a text search is used. The result says which
+  (`resolved_by`). Use `dry_run` first, build after.
+- `codesys.pou.rename_variable`: rename a variable and exactly the uses the
+  compiler resolves to it. A same-named variable in another POU is left
+  alone. Needs a project that compiles.
+- `codesys.pou.move`: move a POU, DUT, GVL or folder under another parent.
+- `codesys.pou.write_ladder`: a program in ladder diagram from a list of
+  rungs: contacts in series and parallel, normally closed and edge contacts,
+  coils (normal, negated, set, reset), function blocks such as timers.
+- `codesys.pou.write_fbd`: a program in function block diagram from a list
+  of networks: operators, functions and function blocks, nested, with
+  negated inputs.
+- `codesys.pou.write_sfc`: a program in sequential function chart as one
+  sequence of steps and transitions with a jump back. Branches and step
+  actions are not written.
+- `codesys.pou.read_diagram`: read a ladder, FBD, SFC or CFC program as a
+  list of elements and their wiring.
+
+  CODESYS has no scripting calls for the content of a graphical program, so
+  these write and read PLCopenXML and let CODESYS import and export it.
+  Continuous function chart (CFC) is read only: CODESYS drops the wires of
+  an imported CFC. `codesys.pou.create` makes an empty program in any
+  language.
 
 **Path syntax** for `target=...` arguments: a bare name (recursive search
 across the project, with task-reference shadows filtered out), a
@@ -465,11 +506,11 @@ rest walked as direct children), or `/leading/slash/forces/root/relative`.
 - `codesys.build.build` / `rebuild` / `clean` / `clean_all` / `generate_code` / `messages`.
   An error or warning that points into code carries `line`, `column`, `part`
   (declaration or implementation) and `code`, the line it points at.
-- `codesys.build.validate` — build + lint report: a `verdict`, errors
+- `codesys.build.validate`: build + lint report: a `verdict`, errors
   grouped by source/number, detected `missing_libraries`, and `flags` for
   common root causes (device_not_installed, missing_library, task_limit) each
   naming the fix tool. One call instead of build + manual triage.
-- `codesys.build.force_recompile` (power-user escape hatch) —
+- `codesys.build.force_recompile` (power-user escape hatch):
   restart CODESYS, reopen the project, then build. Use it after installing a
   package, or if you suspect in-memory state is stuck. It saves first and
   does not restart if the save fails. With no project open it only restarts.
@@ -477,33 +518,47 @@ rest walked as direct children), or `/leading/slash/forces/root/relative`.
   time; not needed in normal use.
 
 ### Online / runtime
-- `codesys.online.login` — `mode` maps to OnlineChangeOption:
+- `codesys.online.login`: `mode` maps to OnlineChangeOption:
   `never`/`download` (full download), `try`/`online_change`, `force`, `keep`.
   Requires the device's connection (gateway + node) configured and a runtime
-  reachable. Credentials are **user-supplied** via `username`/`password` (or
-  `username_env`/`password_env` to keep secrets out of the tool-call log) —
-  never auto-generated. `setup_initial_user` (default off) creates a new device
+  reachable. Credentials are user-supplied via `username`/`password` (or
+  `username_env`/`password_env` to keep secrets out of the tool-call log) and
+  are never auto-generated. `setup_initial_user` (default off) creates a new device
   user only when explicitly requested.
-- `codesys.online.set_credentials` — register/​provision device-user credentials
+- `codesys.online.set_credentials`: register/​provision device-user credentials
   separately from login. Same user-supplied rule.
 - `codesys.online.logout` / `state`
-- `codesys.online.start` — **`confirm: true` required** (equipment may run).
+- `codesys.online.start`: `confirm: true` required (equipment may run).
 - `codesys.online.stop`
-- `codesys.online.reset` — `kind` warm/cold/origin + `force_kill`;
-  **`confirm: true` required** (clears retained state/outputs).
-- `codesys.online.read` — read one/many IEC expressions from the live device.
-- `codesys.online.write` — write live values; **`confirm: true` required**.
-- `codesys.online.force` / `unforce_all` — `force` requires **`confirm: true`**.
-- `codesys.online.snapshot` — timestamped batch read of several
+- `codesys.online.reset`: `kind` warm/cold/origin + `force_kill`;
+  `confirm: true` required (clears retained state/outputs).
+- `codesys.online.read`: read one/many IEC expressions from the live device.
+- `codesys.online.write`: write live values; `confirm: true` required.
+- `codesys.online.force` / `unforce_all`: `force` requires `confirm: true`.
+- `codesys.online.snapshot`: timestamped batch read of several
   expressions (monitoring). Read structs/arrays member-by-member
-  (`st.member`, `arr[1]`) — SP22 can't read a whole struct/array in one go.
-- `codesys.online.forced` — list currently forced/prepared expressions
+  (`st.member`, `arr[1]`), because SP22 can't read a whole struct/array in one go.
+- `codesys.online.forced`: list currently forced/prepared expressions
   (read-only safety check).
-- `codesys.online.watch` — sample expressions every `interval_ms` for
+- `codesys.online.single_cycle`: run the stopped application for one cycle
+  (or `cycles` of them) and leave it stopped. Requires `confirm: true`.
+- `codesys.online.set_breakpoint` / `clear_breakpoint` / `breakpoints`:
+  breakpoints on lines of Structured Text. Setting one requires
+  `confirm: true`: the application halts when it reaches the line.
+- `codesys.online.where`: where a halted application stands: POU, line,
+  code and instance.
+- `codesys.online.step`: step `over`, `into` or `out`. Requires
+  `confirm: true`.
+- `codesys.online.device_log`: the controller's log, with severity and
+  text filters.
+- `codesys.online.test`: test cases in simulation: write inputs, run an
+  exact number of cycles, compare values. Pass or fail per case. Refused
+  unless the device is in simulation mode.
+- `codesys.online.watch`: sample expressions every `interval_ms` for
   `duration_s` (at most 60 s) and return the series with a per-expression
   summary: first, last, min, max, number of changes. Read-only.
 - `codesys.online.create_boot` / `source_download`
-- **`dry_run: true`** on `start`, `reset`, `write` and `force` previews the
+- `dry_run: true` on `start`, `reset`, `write` and `force` previews the
   call and changes nothing: each current value next to the new one, the
   application state, what is already forced, and any expression that cannot be
   read. It needs no `confirm`, and it runs through a separate read-only
@@ -518,107 +573,178 @@ rest walked as direct children), or `/leading/slash/forces/root/relative`.
 > the path this way has been checked to store it in the project; a login to a
 > real PLC through a path set this way has not been tested yet.
 
+### Visualization
+Operator screens, through CODESYS's own scripting interface for
+visualizations. Newer CODESYS versions have it: V3.5 SP22 does, SP20 and
+SP19 do not, and the tools then say so.
+- `codesys.visu.create`: create a visualization, optionally with its
+  elements in the same call. CODESYS adds the Visualization Manager itself.
+- `codesys.visu.add_elements` / `set_properties` / `remove_elements`:
+  rectangles, ellipses, lines, polygons, buttons, lamps, switches, pies,
+  images and frames. Position, text, colours and font. Bind variables for
+  shown values, alarm colours, visibility, toggle and tap. Input actions:
+  write a variable, run ST, change the shown visualization, open or close a
+  dialog, switch a frame.
+- `codesys.visu.list` / `elements` / `element_properties`: what exists, what
+  is on a screen, and every property of an element with its path.
+- `codesys.visu.preview`: a sketch of the screen as SVG to check the
+  layout, with a list of overlapping elements and design notes (small touch
+  targets, weak contrast, colour without an alarm, edges that almost line
+  up). Not CODESYS's own rendering.
+- `codesys.visu.screenshot`: the screen as CODESYS itself draws it, as a
+  PNG. Needs CODESYS running with its window.
+- The resource `codesys://guide/hmi-design` is a design guide for operator
+  screens after high-performance HMI practice (ISA-101). The same text is in
+  `skills/hmi-scada-design/SKILL.md` for clients that load skills.
+- `codesys.visu.info`: element types, events, action kinds, short property
+  names and colour names.
+- `codesys.visu.settings` / `set_settings`: the Visualization Manager and
+  its WebVisu and TargetVisu objects: start visualization, client size and
+  scaling, update rate, touch handling.
+- `codesys.textlist.list` / `read` / `write`: text lists with translations,
+  for dynamic texts and language switching.
+- `codesys.imagepool.read` / `set_image` / `remove_image`: image pools. An
+  Image element shows `Pool.id`.
+- `codesys.alarm.read` / `write`: the alarm configuration: classes, groups
+  and alarms (digital, upper limit, lower limit, change) with message, class,
+  minimum pending time and deactivation. CODESYS adds the classes Error,
+  Warning and Info, the alarm storage and the alarm task itself.
+- `codesys.trend.read` / `write`: trend recordings: the task that records
+  and the variables. A trend uses the visualization libraries, so the
+  application compiles with one only once it has a visualization.
+
+  Text lists and image pools use CODESYS's scripting interface. The manager
+  settings, alarms and trends use the objects behind the CODESYS editors,
+  which CODESYS does not document for scripting. The scripting interface has
+  no alarm table or trend element: place those on a screen in CODESYS.
+
 ### Library Manager
-- `codesys.library.list_installed` — enumerate libraries in the system repos.
+- `codesys.library.list_installed`: enumerate libraries in the system repos.
   Filter with `pattern`, cap with `limit`.
-- `codesys.library.list_project` — references in the current project.
-- `codesys.library.add` — add a reference. Pass `placeholder=<name>` to
+- `codesys.library.contents`: what a library contains (function blocks,
+  functions, types, interfaces) with documentation; `element` for one
+  element's full text and members. Read from the repository on disk, so it
+  works for compiled libraries and does not start CODESYS.
+- `codesys.library.search`: which installed library provides a block or
+  type: a regular expression over the element names of every library.
+- `codesys.library.declaration`: the declaration of an element of a library
+  that ships as source. Compiled libraries do not expose it.
+- `codesys.library.signature`: inputs, outputs and in-outs of a library
+  element with their types, as the compiler sees them. Works for compiled
+  libraries that the open project references.
+- `codesys.library.list_project`: references in the current project.
+- `codesys.library.add`: add a reference. Pass `placeholder=<name>` to
   add as a placeholder pointing at the named library (placeholder
   resolution happens at compile time).
-- `codesys.library.remove` — remove a reference by name.
-- `codesys.library.update` — bump a referenced library to the latest
+- `codesys.library.remove`: remove a reference by name.
+- `codesys.library.update`: bump a referenced library to the latest
   installed version (or pin a specific one with `to`).
 
 ### Devices / PLCopenXML
-- `codesys.device.list_installed` — search the system device repository
+- `codesys.device.list_installed`: search the system device repository
   (3000+ devices) by name / vendor / description / family / category /
   keywords. Returns the DeviceID (type/id/version).
-- `codesys.device.categories` — enumerate device categories.
-- `codesys.device.tree` — list device nodes in the project with their
+- `codesys.device.categories`: enumerate device categories.
+- `codesys.device.tree`: list device nodes in the project with their
   current type/id/version. The starting point for add/update.
-- `codesys.device.add` — add a device to the tree. Resolve by
+- `codesys.device.add`: add a device to the tree. Resolve by
   `device_name` (highest installed version) or explicit `type`+`id`(+`version`);
   `parent` selects the node (`/` for a top-level PLC). Verified building a
   PLC → Ethernet → EtherNet/IP Scanner chain. Fieldbus devices need a
   compatible parent (CODESYS enforces this; the tool surfaces a clear hint).
-- `codesys.device.update` — change a device node's version. The fix for
+- `codesys.device.update`: change a device node's version. The fix for
   device-descriptor library pins: updating an old PLC descriptor (e.g.
   PLCWinNT 3.1.3.0, which drags in an uninstalled IoStandard 3.1.3.1) to the
-  installed version re-points it at current libraries — turning a broken build
-  clean.
-- `codesys.device.parameters` — list a device's parameters across its
+  installed version re-points it at current libraries, which turns a broken
+  build clean.
+- `codesys.device.parameters`: list a device's parameters across its
   connectors: config (IPAddress, SubnetMask, DeviceName, …) and I/O channels
   (`is_mappable_io`, `channel_type`, `mapped`). Filter by `name` or
   `mappable_only`.
-- `codesys.device.set_parameter` — set a parameter value by name (e.g.
+- `codesys.device.set_parameter`: set a parameter value by name (e.g.
   `IPAddress` → `"[192, 168, 0, 10]"`, `DeviceName` → `"'plc1'"`). Returns
-  before/after. **I/O note:** mappable channels appear in `device.parameters`,
+  before/after. I/O note: mappable channels appear in `device.parameters`,
   but channel→variable binding only materializes once the device's process-data
   connections are configured (an EtherNet/IP assembly, a Modbus map, …); a bare
-  adapter has no channels to bind. Configuring those connections is device-
-  specific and not exposed by the SP22 script API — set them in the IDE or via
+  adapter has no channels to bind. Configuring those connections is
+  device-specific and not exposed by the SP22 script API. Set them in the IDE or via
   a PLCopenXML import of a pre-configured device.
-- `codesys.device.communication` — the gateway, device address and simulation
+- `codesys.device.io_channels`: a device's I/O channels: path, direction,
+  type, IEC address and mapped variable.
+- `codesys.device.map_io`: map variables to channels or clear mappings. An
+  existing variable is named with its path (`Application.GVL_IO.xStart`); a
+  plain new name creates a variable at the channel. All entries are checked
+  first and applied all or nothing. Has a `dry_run`.
+- `codesys.device.io_export_csv` / `io_import_csv`: the device editor's
+  I/O mapping CSV, out and back in.
+- `codesys.device.set_enabled`: enable or disable a device or module.
+- `codesys.device.plug` / `unplug`: put a module into a slot of a modular
+  device, or take it out.
+- `codesys.device.install_description`: install device description files
+  (devdesc, ESI, EDS, GSDML, IODD) into the device repository.
+- `codesys.device.uninstall_description`: remove one from the repository.
+  Needs `confirm: true`: it affects every project on the computer.
+- `codesys.device.communication`: the gateway, device address and simulation
   mode `online.login` will use, plus the gateways configured in CODESYS.
-- `codesys.device.set_communication` — set the gateway and device `address`
+- `codesys.device.set_communication`: set the gateway and device `address`
   (or `ip`), and switch `simulation` mode on or off. Returns before/after.
-- `codesys.device.scan_network` — the PLCs a gateway can reach.
-- `codesys.device.add_gateway` / `remove_gateway` — register or remove a
+- `codesys.device.scan_network`: the PLCs a gateway can reach.
+- `codesys.device.add_gateway` / `remove_gateway`: register or remove a
   gateway in the CODESYS installation. A fresh install has none, and without
   one no device address can be set. Defaults to the local gateway service
   (`localhost:1217`).
-- `codesys.project.import_xml` — import a PLCopenXML file (devices,
+- `codesys.project.import_xml`: import a PLCopenXML file (devices,
   POU trees, GVLs, whole subsystems). The clean alternative to the
   interactive `Add Device...` wizard. Pass `parent=<path>` to scope.
-- `codesys.project.export_xml` — export tree objects to PLCopenXML.
+- `codesys.project.export_xml`: export tree objects to PLCopenXML.
   Pairs with `import_xml`: export once from a working project, replay
   in your CI.
 
 ### Symbol configuration
-- `codesys.symbol.create_config` — add a Symbol Configuration under the
+- `codesys.symbol.create_config`: add a Symbol Configuration under the
   application (`export_comments`, `support_opc_ua` flags). Idempotent.
-- `codesys.symbol.list` — list the project's symbol configurations.
-- `codesys.symbol.exported` — which variables are marked for export and with
+- `codesys.symbol.list`: list the project's symbol configurations.
+- `codesys.symbol.exported`: which variables are marked for export and with
   what access, per POU/GVL, across the project or for one `target`.
-- `codesys.symbol.set` — set, change or remove the export of one variable,
+- `codesys.symbol.set`: set, change or remove the export of one variable,
   several, or a whole POU/GVL, without rewriting its declaration. Never stacks
   a second pragma.
-- **How symbols are selected:** the script API has no per-symbol call. Export
+- How symbols are selected: the script API has no per-symbol call. Export
   is controlled by the declaration pragma `{attribute 'symbol' := 'readwrite'}`
   (or `'read'`/`'write'`/`'none'`), which the configuration collects at build.
   These two tools read and edit those pragmas.
 
 ### Task configuration
-- `codesys.task.list` — tasks with `kind`, `interval`, `event`, `priority`,
+- `codesys.task.list`: tasks with `kind`, `interval`, `event`, `priority`,
   `watchdog` and the POU calls of each, in call order.
-- `codesys.task.set` — set a task's `kind` (cyclic, freewheeling, event,
+- `codesys.task.set`: set a task's `kind` (cyclic, freewheeling, event,
   status, ...), its `event` variable, `interval` (IEC TIME), `priority`, and
   watchdog.
-- `codesys.task.create` — create a new task (optionally with kind, event,
+- `codesys.task.create`: create a new task (optionally with kind, event,
   interval, priority).
-- `codesys.task.add_call` — have a task call a POU, at the end or at an
+- `codesys.task.add_call`: have a task call a POU, at the end or at an
   `index`. Checks that the POU exists and is not already called, which CODESYS
   itself does not.
-- `codesys.task.remove_call` — stop a task calling a POU. The POU stays.
-- `codesys.task.delete` — delete a task. Lists the calls it dropped and the
+- `codesys.task.remove_call`: stop a task calling a POU. The POU stays.
+- `codesys.task.delete`: delete a task. Lists the calls it dropped and the
   tasks that remain.
 
 ### System / installer
-- `codesys.system.list_installations` — wraps `APInstaller.CLI
+- `codesys.system.list_installations`: wraps `APInstaller.CLI
   --getInstallations`. Re-discover installs after a package add.
-- `codesys.system.install_package` — install a `.package` /
+- `codesys.system.install_package`: install a `.package` /
   `.cdsv3pkg` via `APInstaller.CLI --install`. Restart CODESYS via
   `build.force_recompile` for new content to surface.
 
 ### Library installation + auto-remediation
-- `codesys.library.repositories` — list known library repositories.
-- `codesys.library.create_repository` — add an editable User repo so
+- `codesys.library.repositories`: list known library repositories.
+- `codesys.library.create_repository`: add an editable User repo so
   `library.install` has somewhere to write. One-time setup.
-- `codesys.library.install` — install a `.library` /
+- `codesys.library.install`: install a `.library` /
   `.compiled-library` into an editable repository.
-- `codesys.library.find_on_disk` — search the filesystem for matching
+- `codesys.library.find_on_disk`: search the filesystem for matching
   `.library` files. Pure host-side; useful before invoking install.
-- `codesys.library.install_missing` — **end-to-end orchestrator**.
+- `codesys.library.install_missing`: end-to-end orchestrator.
   Diagnose → search disk → install matching files → auto-fix version
   pins → re-diagnose. When the project pins a version of an
   already-installed library that no longer exists on disk (the
@@ -629,9 +755,9 @@ rest walked as direct children), or `/leading/slash/forces/root/relative`.
   `not_found` / `install_failed` / `fix_failed_at_remove` /
   `fix_failed_at_add`. Set `auto_fix_version=false` to keep the legacy
   report-only behavior.
-- `codesys.library.resolve_missing` — invoke IDE's "Download missing
+- `codesys.library.resolve_missing`: invoke IDE's "Download missing
   libraries..." workflow with prompts suppressed.
-- `codesys.library.diagnose` — scan the project for unresolved
+- `codesys.library.diagnose`: scan the project for unresolved
   references and surface them with name/version/vendor parsed from
   the IDE's "library not installed" errors. Auto-attached to the
   `project.open` response when missing refs are detected; call
@@ -646,9 +772,9 @@ rest walked as direct children), or `/leading/slash/forces/root/relative`.
 4. If any entries come back `not_found`, the LLM uses
    `system.install_package` (with a vendor-supplied `.package`) or
    `library.resolve_missing` (online IDE fetch).
-5. **Caveat**: some CODESYS device descriptors (e.g. PLCWinNT V3)
+5. Caveat: some CODESYS device descriptors (e.g. PLCWinNT V3)
    declare specific library version dependencies in their `.devdesc`
-   files. The Library Manager auto-fix does NOT touch those — they
+   files. The Library Manager auto-fix does NOT touch those. They
    surface as build errors sourced from the device name, not the
    Library Manager. A device-side fix is on the roadmap.
 
@@ -658,7 +784,7 @@ rest walked as direct children), or `/leading/slash/forces/root/relative`.
 
 CODESYS Git and CODESYS SVN are paid add-ons. Each adds its own script
 interface, but this server has no tools for them yet. The path that works on
-every install is the **mirror export + your own VCS**: `project.mirror_export`
+every install is the mirror export plus your own VCS: `project.mirror_export`
 writes one diffable `.st` per code object (folder hierarchy preserved, FB
 bodies as `__self__.st`, property Get/Set as separate files), which you commit
 with plain git/svn. With `clean: true` it removes the `.st` files of the last
@@ -688,33 +814,33 @@ install (`C:\Program Files\CODESYS 3.5.22.10`), not mocked.
 
 **Core and offline:**
 
-- **Spine** — process spawn, the `watcher.ready` handshake, MCP `initialize` +
+- Spine: process spawn, the `watcher.ready` handshake, MCP `initialize` +
   `tools/list`, lazy spawn (no 60 s init timeout), and staging the watcher script
   from a UNC source to a local workdir.
-- **`codesys.ping`** — round-trips with `pong: true` in ~5–18 ms once spawned;
+- `codesys.ping`: round-trips with `pong: true` in ~5 to 18 ms once spawned;
   `verbose: true` adds a diagnostic block (injected globals + enum members).
-- **`codesys.info`** — returns the host install summary, including the patch
+- `codesys.info`: returns the host install summary, including the patch
   number read from `Setup.Version.Patch`.
-- **`codesys.project.create_standard`** — copies `Templates/Standard.project`,
+- `codesys.project.create_standard`: copies `Templates/Standard.project`,
   opens it, and returns a summary; the right starting point for anything that
   needs to compile.
-- **`codesys.project.tree`** — walks the project to a given depth, serializing
+- `codesys.project.tree`: walks the project to a given depth, serializing
   name/guid/type/is_folder/children per node.
-- **POU authoring** — `pou.create` (Program/FB/Function), `create_folder`,
+- POU authoring: `pou.create` (Program/FB/Function), `create_folder`,
   `create_method`, and `create_property` all produce the correct tree nodes and
   type GUIDs, with Get/Set accessors auto-generated for properties;
   `set_text`/`get_text` round-trip the declaration and implementation.
-- **`codesys.build.build`** — compiles and returns `{errors, warnings, messages}`,
+- `codesys.build.build`: compiles and returns `{errors, warnings, messages}`,
   each message structured with `severity`, `text`, `prefix`, `number`, `source`
   (e.g. `"PLC_PRG"`), and `position` (e.g. `"Line 1, Column 1 (Impl)"`). A fresh
   Standard.project with broken ST reported 31 errors + 1 warning at the right
-  positions; fixing the ST dropped that to 16 (the rest being device-package
-  errors — see [Known limitations](#known-limitations)).
-- **`codesys.device.*`** — `device.tree` lists nodes with versions; `device.add`
+  positions; fixing the ST dropped that to 16 (the rest are device-package
+  errors, see [Known limitations](#known-limitations)).
+- `codesys.device.*`: `device.tree` lists nodes with versions; `device.add`
   built a full `PLCWinNT (x64) → Ethernet → EtherNet/IP Scanner` chain; and
   `device.update` re-pointed an outdated PLC descriptor, taking a Standard
-  project's build from 16–17 errors to **0** (the IoStandard pin fix).
-- **`codesys.library.*`** — `add`/`list_project` manage references, `diagnose`
+  project's build from 16 to 17 errors to 0 (the IoStandard pin fix).
+- `codesys.library.*`: `add`/`list_project` manage references, `diagnose`
   parses missing-library errors, `install_missing` auto-fixes version pins, and
   `repositories`/`create_repository`/`install` cover packaging.
 
@@ -723,24 +849,24 @@ install (`C:\Program Files\CODESYS 3.5.22.10`), not mocked.
 - The full `codesys.online.*` cycle is proven end-to-end: `login` with
   user-supplied credentials → `start` → `read` a live-incrementing counter →
   `write` a value that changed the PLC's behavior → `stop` → `logout`. It needs
-  the comm path (gateway/target binding) set once in the IDE — that step isn't
-  scriptable in the SP22 API — after which it persists in the project and the
-  tools drive everything else.
+  the comm path (gateway/target binding) set once in the IDE, because that step
+  isn't scriptable in the SP22 API. After that it persists in the project and
+  the tools drive everything else.
 
 **Reliability, across repeated restart cycles and the live suite:**
 
-- **Process adoption** — a restarted host attaches to the running watcher instead
+- Process adoption: a restarted host attaches to the running watcher instead
   of spawning a duplicate, avoiding two-IDEs-on-one-workdir races.
-- **Hung-watcher recovery** — a stale heartbeat is detected, and the watcher is
+- Hung-watcher recovery: a stale heartbeat is detected, and the watcher is
   killed and respawned on the next call.
-- **Dialog guard** — the storage-format-upgrade modal that `device.update` raises
+- Dialog guard: the storage-format-upgrade modal that `device.update` raises
   is auto-confirmed, so the operation completes unattended.
 
 </details>
 
 ## Known limitations
 
-- **The Standard template ships an outdated device descriptor.** CODESYS's
+- The Standard template ships an outdated device descriptor. CODESYS's
   `Standard.project` instantiates `PLCWinNT` (Control Win V3) at an old version
   that pins an uninstalled `IoStandard 3.1.3.1`, so a fresh build reports
   `"Device not installed to the system"` and a cascade of `"Unknown type:
@@ -749,61 +875,61 @@ install (`C:\Program Files\CODESYS 3.5.22.10`), not mocked.
   the current IoStandard, and the build goes to 0. (The legacy PLCWinNT, device id
   `0000 0001`, has no fieldbus slots; the x64 variant `0000 0004` accepts the
   EtherNet/IP chain.)
-- **The comm path to real hardware is only partly tested.**
+- The comm path to real hardware is only partly tested.
   `device.set_communication` stores the gateway and address in the project, and
   the whole online cycle is tested in simulation mode. A login to a real PLC
   through a path set this way has not been tested: if it fails, set the path
   once in the IDE (double-click the PLC → Communication Settings → Scan
   Network) and save.
-- **A genuinely missing device package needs a manual install.** If a device
-  package isn't installed at all — the same errors appear when opening the project
-  in the GUI on a clean machine — install it with `codesys.system.install_package`
+- A device package that is not installed at all needs a manual install. The
+  same errors then appear when opening the project in the GUI on a clean
+  machine. Install it with `codesys.system.install_package`
   via APInstaller. (For the Standard-template case above, `device.update` is the
   simpler fix.)
-- **`pou.create_folder` doesn't always return a handle.** On SP22,
+- `pou.create_folder` doesn't always return a handle. On SP22,
   `parent.create_folder(name)` returns `None` instead of the new folder, so the
   handler re-queries the parent's children to recover it. If even that fails, the
-  response is `{created: true, name, note: "handle not recoverable"}` — the folder
-  is still created either way.
-- **The workdir is redirected under the Store-app Claude Desktop.** Because Claude
+  response is `{created: true, name, note: "handle not recoverable"}`. The folder
+  is created either way.
+- The workdir is redirected under the Store-app Claude Desktop. Because Claude
   Desktop is a Microsoft Store (packaged) app, a `MCPTOOLKIT_WORKDIR` you set is
   app-container-redirected to
   `%LOCALAPPDATA%\Packages\Claude_pzs8sxrjxfjjc\LocalCache\Local\mcptoolkit-for-codesys\`
-  rather than the literal path. It works — both the server and CODESYS see the
-  same redirected folder — but the `commands/`/`results/` files won't be where you
+  rather than the literal path. It works, because both the server and CODESYS see
+  the same redirected folder, but the `commands/`/`results/` files won't be where you
   typed. Launching outside the Store app (for example over SSH) avoids the redirect.
-- **An install without the CODESYS Scripting package cannot be driven.** The
+- An install without the CODESYS Scripting package cannot be driven. The
   Script Engine ships as a separate package. Without it CODESYS cannot run
   `--runscript`, so the watcher never comes up: with `--headless` CODESYS
   exits with code 0, and with the IDE visible it stays open and the call fails
   at the startup timeout. Seen on a fresh CODESYS 3.5.22.60 install. The
   server detects this and names it in the error instead of blaming the watcher
-  path. Fix it by installing **CODESYS Scripting** into that installation with
+  path. Fix it by installing CODESYS Scripting into that installation with
   the CODESYS Installer, or point `--sp` / `CODESYS_PROFILE` at one that has
   it.
-- **With two patches of the same service pack, the newest one that has the
-  Scripting package wins.** `--sp 22` picks SP22 Patch 1 over a Patch 6 that
+- With two patches of the same service pack, the newest one that has the
+  Scripting package wins. `--sp 22` picks SP22 Patch 1 over a Patch 6 that
   lacks the package. To drive one particular patch regardless, pass
   `CODESYS_EXE`/`CODESYS_PROFILE`.
-- **A soft PLC with user management shows a modal login dialog.** The first
+- A soft PLC with user management shows a modal login dialog. The first
   login of an IDE session pops a *Login* dialog asking for device credentials.
   Nothing answers it, so `codesys.online.login` times out and the host respawns
-  CODESYS — which looks like a crash. Log in once by hand in the IDE for that
+  CODESYS, which looks like a crash. Log in once by hand in the IDE for that
   session, or store the device credentials in the project.
-- **Project paths with non-ASCII characters cannot be opened.** The watcher runs
+- Project paths with non-ASCII characters cannot be opened. The watcher runs
   on IronPython 2.7 inside CODESYS and cannot open a path containing non-ASCII
-  characters. Text *inside* a project (comments, declarations) round-trips
-  correctly — that was a separate bug, since fixed. Keep project paths ASCII.
-- **Tool names are advertised with underscores, not dots.** The Anthropic
+  characters. Text inside a project (comments, declarations) round-trips
+  correctly. That was a separate bug and is fixed. Keep project paths ASCII.
+- Tool names are advertised with underscores, not dots. The Anthropic
   Messages API only accepts `^[a-zA-Z0-9_-]{1,64}$`, so `codesys.project.open`
   goes on the wire as `codesys_project_open`. This document spells the dotted
   form throughout because that is the internal name; the server accepts either
   when a call comes in, so both work.
-- **`_eval` / `_introspect` are off by default.** These development-only watcher
+- `_eval` / `_introspect` are off by default. These development-only watcher
   ops run arbitrary IronPython inside the IDE process, so they are never exposed as
   MCP tools and register only when `MCPTOOLKIT_DEV=1` or a `<workdir>/dev.flag`
-  exists. Leave them off outside development — see
-  [Security model](#security-model).
+  exists. Leave them off outside development (see
+  [Security model](#security-model)).
 
 ## Roadmap
 
@@ -816,69 +942,80 @@ editing, the communication path and simulation mode, reliability (adoption/recov
 tests, the live integration suite, and the mirror-export → VCS workflow.
 Remaining / wishlist:
 
-- **Online against a real PLC in the live suite** — the online cycle is tested
+- Online against a real PLC in the live suite: the online cycle is tested
   in simulation mode; a run against a soft PLC, with login credentials, is not
   automated.
 
-Possible through the script API but not built yet: I/O mapping (binding a
-variable to a channel, CSV import and export), text lists, image pools, trace
-objects, and the Git/SVN add-on interfaces.
+Possible through the script API but not built yet: trace objects and the
+Git/SVN add-on interfaces.
 
 Not available in the script API, as far as probing and the API stubs show:
-online method calls, whole-struct/array online reads (read members), the PLC
-log, task cycle times, alarm configuration, and graphical editor content.
+online method calls, whole-struct/array online reads (read members) and task
+cycle times. Placing an alarm table or a trend element on a screen, writing
+CFC, and SFC branches and step actions are not possible either.
 
 ## Security model
 
 This server drives an industrial PLC IDE and can command a live runtime, so
 treat it accordingly:
 
-- **The `<workdir>` is the trust boundary.** The host↔watcher channel is
-  file-based JSON IPC with **no authentication by design** — anything that can
+- Real controllers are off by default. The server starts at
+  `--plc-access simulation`: the tools work on the project and in CODESYS's
+  simulation, and a call that would reach a device that is not in simulation
+  is refused with `PlcAccessDenied`. `--plc-access monitor` allows connecting
+  and reading. `--plc-access control` allows start, stop, write, force and
+  download, only on controllers named with `--allow-plc`, and only after an
+  operator typed the operator passphrase into a window on the computer that
+  runs the server. No tool changes the level. Decisions are logged in
+  `plc_audit.log` in the workdir. Details and limits:
+  [docs/security.md](docs/security.md).
+
+- The `<workdir>` is the trust boundary. The host↔watcher channel is
+  file-based JSON IPC with no authentication by design. Anything that can
   write a file into `<workdir>/commands/` can invoke any registered op and
-  thereby drive CODESYS. The control that protects this is **filesystem ACLs**:
+  thereby drive CODESYS. The control that protects this is filesystem ACLs:
   keep the workdir on a per-user, non-shared path (the packaged Claude Desktop
   default under `LocalCache` is already user-ACL'd). Never point the workdir at
   a world-writable or network-shared directory.
-- **`_eval` / `_introspect` are arbitrary-code dev gates, OFF by default.**
+- `_eval` / `_introspect` are arbitrary-code dev gates, OFF by default.
   They execute arbitrary IronPython inside the IDE process and are enabled only
-  when `MCPTOOLKIT_DEV=1` **or** a `dev.flag` file exists in the workdir
+  when `MCPTOOLKIT_DEV=1` or a `dev.flag` file exists in the workdir
   (evaluated once at startup). Don't ship `dev.flag`; leave them off in any
   shared or production context.
-- **Credentials are user-supplied, never invented.** `online.login` /
-  `online.set_credentials` take `username`/`password` from the caller — the
+- Credentials are user-supplied, never invented. `online.login` /
+  `online.set_credentials` take `username`/`password` from the caller. The
   server never generates, defaults, or hardcodes them, and `setup_initial_user`
   (creating a device account) is opt-in. Prefer `username_env`/`password_env`
   (names of host environment variables the server reads) so the raw secret
   never appears in the tool-call arguments (which are logged in the transcript).
   Note the password still transits `<workdir>/commands/<id>.json` transiently
-  (deleted before use) — another reason to ACL the workdir.
-- **Physical-impact online ops require `confirm: true`.** `online.start`,
+  (deleted before use), which is another reason to ACL the workdir.
+- Physical-impact online ops require `confirm: true`. `online.start`,
   `reset`, `write`, and `force` actuate real equipment, so they're gated at the
   MCP boundary and return `ConfirmationRequired` unless explicitly confirmed.
   `online.login` is gated the same way unless it only attaches
   (`mode: "keep"`), because every other mode can download the program. Each of
   them has a `dry_run`.
-- **Login no longer removes other applications by default.**
+- Login no longer removes other applications by default.
   `delete_foreign_apps` now defaults to false and needs `confirm: true`.
-- **A name that fits two controllers is refused.** In a project with more
+- A name that fits two controllers is refused. In a project with more
   than one PLC, `application` must name one of them, as `Device/Application`
   or by the device name. The result of login, write and force names the
   controller that was used.
-- **`write` and `force` commit only what the call named.** If values are
+- `write` and `force` commit only what the call named. If values are
   already prepared (by an earlier failed call or by hand in the IDE), the call
   stops and lists them. `discard_prepared: true` drops them first.
-- **Closing a project with unsaved changes is refused** (`project.close`,
+- Closing a project with unsaved changes is refused (`project.close`,
   `project.create_standard`) unless the call says `discard_changes: true`.
-- **The dialog guard won't auto-confirm destructive prompts.** It clicks
+- The dialog guard won't auto-confirm destructive prompts. It clicks
   Yes/OK on the watcher's own benign modals (storage-format upgrade, save) but
   skips any dialog whose text looks destructive (delete/overwrite/erase/…) or
   that mentions a download, an online change, a login or the controller,
   surfacing those via `codesys.diagnose` instead.
-- **Dashboard is read-only and localhost-bound.** `mcptoolkit-for-codesys-dashboard`
+- Dashboard is read-only and localhost-bound. `mcptoolkit-for-codesys-dashboard`
   defaults to `127.0.0.1` and exposes log/heartbeat/dialog state; it warns
   loudly if bound to a routable interface (don't, without a firewall).
-- **Command ids are filename-validated** before becoming result filenames, so
+- Command ids are filename-validated before becoming result filenames, so
   a crafted command can't path-traverse out of `results/`.
 
 Subprocess calls (CODESYS spawn, APInstaller, package install) use argument
@@ -888,9 +1025,9 @@ reaching the watcher.
 
 ## Architecture notes & gotchas
 
-- `KeyboardInterrupt` is NOT an `Exception` subclass in IronPython 2.7 —
+- `KeyboardInterrupt` is NOT an `Exception` subclass in IronPython 2.7, so
   catch it separately. The watcher already does.
-- Do not call `system.execute_on_primary_thread` — removed in SP21 P5.
+- Do not call `system.execute_on_primary_thread`. It was removed in SP21 P5.
 - Do not import `clr` to schedule background work; the watcher must stay on
   the UI thread.
 - Each MCP tool call is serialized through the watcher. Concurrent tool calls
@@ -899,11 +1036,11 @@ reaching the watcher.
 
 ## Acknowledgements
 
-- **CODESYS GmbH** — for the CODESYS Development System and its Python
+- CODESYS GmbH, for the CODESYS Development System and its Python
   ScriptEngine, which this server drives. CODESYS® is a registered trademark of
   CODESYS GmbH; this project is independent and not affiliated with or endorsed
   by CODESYS GmbH.
-- **Anthropic** — for the [Model Context Protocol](https://modelcontextprotocol.io)
+- Anthropic, for the [Model Context Protocol](https://modelcontextprotocol.io)
   and the `mcp` Python SDK.
 - Prior CODESYS MCP projects that inspired this work (no code reused):
   [`johannesPettersson80/codesys-mcp-toolkit`](https://github.com/johannesPettersson80/codesys-mcp-toolkit)
@@ -911,5 +1048,5 @@ reaching the watcher.
 
 ## License
 
-MIT — see [`LICENSE`](https://github.com/zbest1000/mcptoolkit-for-codesys/blob/main/LICENSE). Declared in `pyproject.toml` via
+MIT. See [`LICENSE`](https://github.com/zbest1000/mcptoolkit-for-codesys/blob/main/LICENSE). Declared in `pyproject.toml` via
 `license = { file = "LICENSE" }`.

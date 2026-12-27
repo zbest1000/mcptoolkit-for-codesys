@@ -24,6 +24,8 @@ expose the same IDeviceId via `.device_id`, so we resolve a target device by
 name/type/id/version against the repo, then hand its `device_id` straight to
 add/update.
 """
+import os
+
 import _registry
 import _codesys_helpers as h
 
@@ -817,3 +819,441 @@ def op_remove_gateway(args):
     h.online_obj().gateways.remove_gateway(gw)
     return {"removed": True, "gateway": summary,
             "remaining": [str(g.name) for g in _gateways()]}
+
+
+# ---------------------------------------------------------------------------
+# Enable / disable, plug / unplug
+# ---------------------------------------------------------------------------
+
+def _choose_repo_device(args, op):
+    """The repository device an op names, by name or by type/id/version."""
+    type_, d_id, version = args.get("type"), args.get("id"), args.get("version")
+    device_name = args.get("device_name")
+    if type_ is not None and d_id is not None:
+        matches = _resolve_repo_devices(type_=type_, id_=d_id, version=version)
+        if not matches:
+            raise RuntimeError("No repo device for type=%s id=%s version=%s"
+                               % (type_, d_id, version))
+    elif device_name:
+        matches = _resolve_repo_devices(name=device_name, version=version)
+        exact = [m for m in matches if m["name"].lower() == device_name.strip().lower()]
+        matches = exact or matches
+        if not matches:
+            raise RuntimeError("No repo device matching name=%r" % device_name)
+        names = sorted(set(m["name"] for m in matches))
+        if len(names) > 1:
+            raise RuntimeError(
+                "%s: '%s' fits several devices: %s. Give the full name, or "
+                "type and id." % (op, device_name, ", ".join(names[:10])))
+    else:
+        raise RuntimeError("%s: provide 'device_name' or ('type' and 'id')." % op)
+    return matches[0] if version is not None else _pick_highest(matches)
+
+
+def _device_arg(proj, args, op):
+    path = args.get("target") or args.get("device")
+    if not path:
+        raise RuntimeError("%s: 'target' (the device's name or tree path) is required." % op)
+    node = h.find_object(proj, path)
+    if not _is_device_node(node):
+        raise RuntimeError("%s: '%s' is not a device node." % (op, h._safe_name(node)))
+    return node
+
+
+def _refuse_online(proj, op):
+    """Device structure cannot be changed while an application is online."""
+    try:
+        online = h.online_obj()
+        for app in h.find_applications(proj):
+            if online.create_online_application(app).is_logged_in:
+                raise RuntimeError(
+                    "%s: an application is logged in. Log out first; the device "
+                    "tree cannot be changed while online." % op)
+    except RuntimeError:
+        raise
+    except Exception:
+        pass
+
+
+@_registry.handler("device.set_enabled")
+def op_set_enabled(args):
+    """Enable or disable a device. A disabled device is left out of the
+    next download, and so are the devices below it."""
+    proj = h.resolve_project(args)
+    node = _device_arg(proj, args, "device.set_enabled")
+    if args.get("enabled") is None:
+        raise RuntimeError("device.set_enabled: 'enabled' (true or false) is required.")
+    want = bool(args.get("enabled"))
+    before = bool(node.is_enabled())
+    if before != want:
+        _refuse_online(proj, "device.set_enabled")
+        if want:
+            node.enable()
+        else:
+            node.disable()
+    return {"device": h.tree_path(node), "enabled": bool(node.is_enabled()),
+            "was_enabled": before, "changed": before != bool(node.is_enabled())}
+
+
+@_registry.handler("device.plug")
+def op_plug(args):
+    """Plug a device into an empty slot."""
+    proj = h.resolve_project(args)
+    slot = _device_arg(proj, args, "device.plug")
+    name = args.get("name")
+    if not name:
+        raise RuntimeError("device.plug: 'name' (the plugged device's name) is required.")
+    chosen = _choose_repo_device(args, "device.plug")
+    _refuse_online(proj, "device.plug")
+    slot.plug(name, int(chosen["type"]), str(chosen["id"]), str(chosen["version"]),
+              args.get("module") or "")
+    return {"plugged": True, "slot": h.tree_path(slot), "name": name,
+            "device": {"name": chosen["name"], "type": chosen["type"],
+                       "id": chosen["id"], "version": chosen["version"]}}
+
+
+@_registry.handler("device.unplug")
+def op_unplug(args):
+    """Take the device out of a slot. The slot stays, empty."""
+    proj = h.resolve_project(args)
+    slot = _device_arg(proj, args, "device.unplug")
+    _refuse_online(proj, "device.unplug")
+    path = h.tree_path(slot)
+    below = len(list(slot.get_children(True)))
+    try:
+        slot.unplug()
+    except Exception as exc:
+        if "not a slot" in str(exc).lower():
+            raise RuntimeError(
+                "device.unplug: %s is not a slot. A device that was added below "
+                "a bus is removed with pou.delete." % path)
+        raise
+    return {"unplugged": True, "slot": path, "objects_below_removed": below}
+
+
+# ---------------------------------------------------------------------------
+# I/O channels and mapping
+# ---------------------------------------------------------------------------
+
+def _g(obj, attr, default=None):
+    try:
+        return getattr(obj, attr)
+    except Exception:
+        return default
+
+
+def _io_channels(dev):
+    """Every mappable I/O element of a device, as a list of dicts that keep
+    the element under "_el". Paths are built from the visible names."""
+    out = []
+
+    def walk(el, path, cid, direction, parent_bits):
+        name = str(_g(el, "visible_name", "?"))
+        here = path + [name]
+        bits = _g(el, "bit_size", None)
+        mapping = None
+        if _g(el, "is_mappable_io", False):
+            mapping = _g(el, "io_mapping", None)
+        if mapping is not None:
+            variable = _g(mapping, "variable", None)
+            auto = _g(mapping, "automatic_iec_address", None)
+            out.append({
+                "channel": "/".join(here),
+                "connector_id": cid,
+                "direction": direction,
+                "bit_size": int(bits) if bits is not None else None,
+                "address": str(_g(mapping, "manual_iec_address", "") or ""),
+                "address_is_automatic": bool(auto) if auto is not None else None,
+                "variable": str(variable) if variable else None,
+                "creates_variable": bool(_g(mapping, "mapping_creates_variable", False))
+                if variable else None,
+                "is_bit_of_larger": bool(bits == 1 and parent_bits and parent_bits > 1),
+                "_el": el, "_mapping": mapping,
+            })
+        if _g(el, "has_sub_elements", False):
+            try:
+                subs = list(el)
+            except Exception:
+                subs = []
+            for sub in subs:
+                walk(sub, here, cid, direction, bits)
+
+    for cid, par in _iter_device_params(dev):
+        direction = str(_g(par, "channel_type", "") or "")
+        walk(par, [], cid, direction, None)
+    for row in out:
+        el = row["_el"]
+        typ = ""
+        par = _g(el, "parameter", None) or el
+        if row["bit_size"] == 1:
+            typ = "BIT"
+        if not typ:
+            typ = str(_g(el, "type_string", "") or _g(par, "type_string", "") or "")
+        row["type"] = typ
+    return out
+
+
+def _public(row):
+    return dict((k, v) for k, v in row.items() if not k.startswith("_"))
+
+
+@_registry.handler("device.io_channels")
+def op_io_channels(args):
+    """List a device's I/O channels with their address, type and the
+    variable mapped to each."""
+    proj = h.resolve_project(args)
+    dev = _device_arg(proj, args, "device.io_channels")
+    rows = _io_channels(dev)
+    total = len(rows)
+    mapped = len([r for r in rows if r["variable"]])
+    if not args.get("include_bits"):
+        # The single bits of a word are channels too, sixteen per register.
+        # Leave them out unless asked for or mapped.
+        rows = [r for r in rows if not r["is_bit_of_larger"] or r["variable"]]
+    if args.get("mapped_only"):
+        rows = [r for r in rows if r["variable"]]
+    flt = (args.get("filter") or "").strip().lower()
+    if flt:
+        rows = [r for r in rows if flt in r["channel"].lower()
+                or flt in (r["variable"] or "").lower()]
+    limit = min(int(args.get("limit") or 200), 2000)
+    return {"device": h.tree_path(dev), "channels_total": total, "mapped": mapped,
+            "listed": min(len(rows), limit), "truncated": len(rows) > limit,
+            "bits_hidden": not args.get("include_bits"),
+            "channels": [_public(r) for r in rows[:limit]]}
+
+
+_IO_VAR_RE = None
+
+
+def _check_io_variable(proj, variable):
+    """Why `variable` cannot be mapped, or None. An unqualified name makes a
+    new variable; a qualified one has to exist, which CODESYS itself only
+    finds out at the next build."""
+    import re
+    if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*(\[[^\]]+\])?(\.[A-Za-z_][A-Za-z0-9_]*(\[[^\]]+\])?)*$",
+                    variable):
+        return "'%s' is not a variable name" % variable
+    parts = [re.sub(r"\[.*$", "", p) for p in variable.split(".")]
+    if len(parts) == 1 or len(parts) > 3:
+        return None          # a new variable, or too deep to check from text
+    owner, name = parts[-2], parts[-1]
+    owners = [o for p, o in h.walk_textual(proj) if h._safe_name(o).lower() == owner.lower()]
+    if not owners:
+        return "'%s' was not found in the project (needed for '%s')" % (owner, variable)
+    for o in owners:
+        text_obj = _g(o, "textual_declaration", None)
+        if text_obj is None:
+            continue
+        declared = [v["name"].lower() for v in
+                    h.parse_var_declarations(h.get_text_object_content(text_obj))]
+        if name.lower() in declared:
+            return None
+    return "'%s' is not declared in '%s'" % (name, owner)
+
+
+def _find_channel(rows, wanted):
+    low = wanted.strip().lower().replace("\\", "/")
+    exact = [r for r in rows if r["channel"].lower() == low]
+    if len(exact) == 1:
+        return exact[0], None
+    tail = [r for r in rows if r["channel"].lower().endswith("/" + low)] if not exact else exact
+    if len(tail) == 1:
+        return tail[0], None
+    by_addr = [r for r in rows if r["address"].lower() == low]
+    if len(by_addr) == 1:
+        return by_addr[0], None
+    if not tail and not by_addr:
+        return None, "channel '%s' was not found" % wanted
+    return None, "channel '%s' fits %d channels; give its full path" % (
+        wanted, len(tail) or len(by_addr))
+
+
+@_registry.handler("device.map_io")
+def op_map_io(args):
+    """Map variables to I/O channels, or clear mappings. Every entry is
+    checked first: if one is rejected, nothing is changed."""
+    proj = h.resolve_project(args)
+    dev = _device_arg(proj, args, "device.map_io")
+    entries = args.get("mappings")
+    if not isinstance(entries, list) or not entries:
+        raise RuntimeError(
+            "device.map_io: 'mappings' is required: a list of "
+            "{channel, variable}. An empty variable clears the mapping.")
+    rows = _io_channels(dev)
+    plan, problems, seen = [], [], {}
+    for entry in entries:
+        channel = str((entry or {}).get("channel") or "")
+        variable = (entry or {}).get("variable")
+        variable = str(variable).strip() if variable else ""
+        if not channel:
+            problems.append("an entry has no 'channel'")
+            continue
+        row, why = _find_channel(rows, channel)
+        if row is None:
+            problems.append(why)
+            continue
+        if row["channel"] in seen:
+            problems.append("channel '%s' is named twice" % row["channel"])
+            continue
+        seen[row["channel"]] = True
+        if variable:
+            why = _check_io_variable(proj, variable)
+            if why:
+                problems.append("%s: %s" % (row["channel"], why))
+                continue
+        plan.append((row, variable))
+    if problems:
+        raise RuntimeError("device.map_io: nothing was changed. " + "; ".join(problems))
+
+    result = [{"channel": row["channel"], "address": row["address"],
+               "variable": variable or None, "previous": row["variable"]}
+              for row, variable in plan]
+    if args.get("dry_run"):
+        return {"device": h.tree_path(dev), "dry_run": True, "changed_nothing": True,
+                "mappings": result}
+    done = []
+    try:
+        for row, variable in plan:
+            row["_mapping"].variable = variable
+            done.append(row)
+    except Exception as exc:
+        for row in done:
+            try:
+                row["_mapping"].variable = row["variable"] or ""
+            except Exception:
+                pass
+        raise RuntimeError("device.map_io: nothing was changed. CODESYS rejected "
+                           "the mapping of '%s': %s" % (row["channel"], exc))
+    for item, (row, variable) in zip(result, plan):
+        now = _g(row["_mapping"], "variable", None)
+        item["variable"] = str(now) if now else None
+        item["creates_variable"] = bool(_g(row["_mapping"], "mapping_creates_variable", False)) \
+            if now else None
+    return {"device": h.tree_path(dev), "changed": len(result), "mappings": result}
+
+
+@_registry.handler("device.io_export_csv")
+def op_io_export_csv(args):
+    proj = h.resolve_project(args)
+    dev = _device_arg(proj, args, "device.io_export_csv")
+    path = args.get("path")
+    if not path:
+        raise RuntimeError("device.io_export_csv: 'path' is required.")
+    if os.path.exists(path) and not args.get("overwrite"):
+        raise RuntimeError("device.io_export_csv: %s exists. Pass overwrite=true." % path)
+    dev.export_io_mappings_as_csv(path)
+    return {"device": h.tree_path(dev), "path": path,
+            "bytes": os.path.getsize(path) if os.path.exists(path) else 0}
+
+
+@_registry.handler("device.io_import_csv")
+def op_io_import_csv(args):
+    proj = h.resolve_project(args)
+    dev = _device_arg(proj, args, "device.io_import_csv")
+    path = args.get("path")
+    if not path or not os.path.isfile(path):
+        raise RuntimeError("device.io_import_csv: file not found: %s" % path)
+    before = len([r for r in _io_channels(dev) if r["variable"]])
+    dev.import_io_mappings_from_csv(path)
+    after = len([r for r in _io_channels(dev) if r["variable"]])
+    return {"device": h.tree_path(dev), "path": path,
+            "mapped_before": before, "mapped_after": after}
+
+
+# ---------------------------------------------------------------------------
+# Device descriptions in the repository
+# ---------------------------------------------------------------------------
+
+def _repo_keys():
+    keys = {}
+    for d in h._g("device_repository").get_all_devices():
+        did = _g(d, "device_id", None)
+        if did is None:
+            continue
+        key = (int(_g(did, "type", -1)), str(_g(did, "id", "")), str(_g(did, "version", "")))
+        info = _g(d, "device_info", None)
+        keys[key] = str(_g(info, "name", "")) if info is not None else ""
+    return keys
+
+
+def _repo_source(args):
+    sources = list(h._g("device_repository").sources)
+    wanted = args.get("repository")
+    if wanted:
+        for s in sources:
+            if str(s.name).lower() == str(wanted).lower():
+                return s
+        raise RuntimeError("No device repository named '%s'. There are: %s"
+                           % (wanted, ", ".join(str(s.name) for s in sources)))
+    if not sources:
+        raise RuntimeError("CODESYS has no device repository configured.")
+    return sources[0]
+
+
+@_registry.handler("device.install_description")
+def op_install_description(args):
+    """Install device description files into the device repository."""
+    files = args.get("files") or ([args["path"]] if args.get("path") else [])
+    if not files:
+        raise RuntimeError("device.install_description: 'files' is required.")
+    if len(files) > 20:
+        raise RuntimeError("device.install_description: at most 20 files per call.")
+    missing = [f for f in files if not os.path.isfile(f)]
+    if missing:
+        raise RuntimeError("device.install_description: nothing was installed. "
+                           "Not found: " + ", ".join(missing))
+    repo = h._g("device_repository")
+    source = _repo_source(args)
+    before = _repo_keys()
+    installed, failed = [], []
+    for f in files:
+        try:
+            repo.import_device(f, source)
+            installed.append(f)
+        except Exception as exc:
+            failed.append({"file": f, "error": str(exc)[:300]})
+    after = _repo_keys()
+    new = [{"name": after[k], "type": k[0], "id": k[1], "version": k[2]}
+           for k in sorted(after) if k not in before]
+    return {"repository": str(source.name), "files_installed": installed,
+            "failed": failed, "new_devices": new,
+            "note": None if new or not installed else
+            "No new device appeared: the same versions were already installed "
+            "and have been overwritten."}
+
+
+@_registry.handler("device.uninstall_description")
+def op_uninstall_description(args):
+    """Remove one device description from the repository. This affects
+    every project that uses the device."""
+    type_, d_id, version = args.get("type"), args.get("id"), args.get("version")
+    if type_ is None or not d_id or not version:
+        raise RuntimeError(
+            "device.uninstall_description: 'type', 'id' and 'version' are all "
+            "required, exactly as device.list_installed gives them.")
+    matches = _resolve_repo_devices(type_=type_, id_=d_id, version=version)
+    if not matches:
+        raise RuntimeError("device.uninstall_description: no device type=%s id=%s "
+                           "version=%s is installed." % (type_, d_id, version))
+    chosen = matches[0]
+    used = []
+    try:
+        for path, node, ident in _walk_device_nodes(h.primary_project()):
+            if ident and int(ident.get("type", -1)) == int(type_) and str(ident.get("id")) == str(d_id) \
+                    and str(ident.get("version")) == str(version):
+                used.append(path)
+    except Exception:
+        pass
+    if used and not args.get("even_if_used"):
+        raise RuntimeError(
+            "device.uninstall_description: the open project uses this device (%s). "
+            "Nothing was removed. Pass even_if_used=true to remove it anyway."
+            % ", ".join(used[:5]))
+    source = _repo_source(args)
+    h._g("device_repository").remove_device(chosen["device_id_obj"], source)
+    still = _resolve_repo_devices(type_=type_, id_=d_id, version=version)
+    return {"removed": not still, "repository": str(source.name),
+            "device": {"name": chosen["name"], "type": chosen["type"],
+                       "id": chosen["id"], "version": chosen["version"]},
+            "used_in_open_project": used}

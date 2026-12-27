@@ -2,6 +2,161 @@
 
 ## [Unreleased]
 
+### Real controllers are off by default
+
+This changes what the server does when it is started the way it was before.
+If you use it with a real controller, read this first.
+
+- The server now starts at `--plc-access simulation`. The tools work on the
+  project and in simulation. A call that would reach a device that is not in
+  simulation is refused with `PlcAccessDenied`, before CODESYS connects.
+- `--plc-access monitor` allows a login in `keep` mode, reading values,
+  reading the log and scanning the network.
+- `--plc-access control` allows start, stop, reset, write, force, single
+  cycle, breakpoints and a login that downloads. It needs the controller
+  named with `--allow-plc`, and an operator who types the operator passphrase
+  into a window on the computer that runs the server. The approval lasts 15
+  minutes (`--unlock-minutes`).
+- `mcptoolkit-for-codesys operator set-passphrase` sets the passphrase. It
+  asks at the keyboard and stores a salted hash.
+- The level is fixed when the server starts. No tool changes it.
+- Decisions about a real controller are written to `plc_audit.log` in the
+  workdir.
+- `codesys.info` shows the level.
+- Tested on a sandbox system with CODESYS V3.5 SP22, SP20 and SP19: the
+  refusals, and that simulation still works. I have no real controller on
+  that system, so the `monitor` and `control` levels were not run against
+  one, and the approval window was tested with a stand-in for the operator.
+  Please check on your own setup.
+- Limit: a program that runs as the same Windows user can use CODESYS
+  without this server. The controller's own user management is the barrier
+  against that.
+
+### I/O mapping, code search and edit, library browsing
+
+New tools, tested on a sandbox system with CODESYS V3.5 SP22 in simulation.
+Please check them on your own setup before relying on them.
+
+I/O and devices:
+
+- `device.io_channels` lists a device's I/O channels with address and mapped
+  variable. `device.map_io` maps variables to channels or clears mappings. It
+  checks every entry first, including that a qualified variable is declared,
+  and changes nothing if one is rejected.
+- `device.io_export_csv` and `device.io_import_csv` use the device editor's
+  CSV format.
+- `device.set_enabled`, `device.plug`, `device.unplug`.
+- `device.install_description` and `device.uninstall_description` for the
+  device repository. Uninstall needs `confirm: true`.
+
+Code:
+
+- `project.search` is a regular-expression search over all code.
+  `project.find_objects` finds objects by a glob on their path.
+- `pou.replace_text` changes one piece of a body without resending the whole
+  text. It refuses when the text occurs more or less often than expected.
+- `pou.get_text` reads a line range.
+- `pou.rename` can update the uses of the old name with
+  `update_references: true`. It is a text rename, not the compiler's
+  refactoring. It has a `dry_run`.
+
+Libraries:
+
+- `library.contents` shows what a library contains, with its documentation.
+  `library.search` finds the library that provides a block or type. Both read
+  the library repository on disk, work for compiled libraries and do not
+  start CODESYS.
+- `library.declaration` returns declarations for libraries that ship as
+  source.
+
+Online:
+
+- `online.single_cycle` runs a stopped application for one cycle. It needs
+  `confirm: true`.
+
+Server:
+
+- `--allow-dir` (or `MCPTOOLKIT_ALLOWED_DIRS`) limits the folders the tools
+  may open and write. Off by default.
+- Two MCP resources: a CODESYS Structured Text reference and a guide to
+  working safely with a controller.
+
+Visualization:
+
+- `visu.create`, `visu.add_elements`, `visu.set_properties`,
+  `visu.remove_elements`, `visu.list`, `visu.elements`,
+  `visu.element_properties`, `visu.preview` and `visu.info` build operator
+  screens: elements with position, text, colours and font, variables bound
+  for values, alarm colours and visibility, and input actions.
+- They use CODESYS's own scripting interface for visualizations. CODESYS
+  V3.5 SP22 has it. SP20 and SP19 do not, and the tools say so there.
+- `visu.preview` draws a sketch from the element list. It is not CODESYS's
+  own rendering. It also returns design notes.
+- `visu.screenshot` saves the screen as the CODESYS editor draws it. It
+  needs CODESYS running with its window.
+- A design guide for operator screens, after high-performance HMI practice
+  (ISA-101), as the resource `codesys://guide/hmi-design` and as a skill in
+  `skills/hmi-scada-design`.
+- `visu.settings` and `visu.set_settings` read and change the
+  Visualization Manager and its WebVisu and TargetVisu objects.
+- `textlist.list`, `textlist.read` and `textlist.write` handle text lists
+  with translations. `imagepool.read`, `imagepool.set_image` and
+  `imagepool.remove_image` handle image pools.
+- `alarm.read` and `alarm.write` handle the alarm configuration: classes,
+  groups and alarms. `trend.read` and `trend.write` handle trend recordings.
+  These two and the manager settings use the objects behind the CODESYS
+  editors, which CODESYS does not document for scripting.
+- Not included: placing an alarm table or a trend element on a screen. The
+  scripting interface of CODESYS has no such element types.
+
+Graphical languages:
+
+- `pou.write_ladder`, `pou.write_fbd` and `pou.write_sfc` write programs in
+  ladder diagram, function block diagram and sequential function chart.
+  `pou.read_diagram` reads them, and CFC, as elements and wiring.
+- CODESYS has no scripting calls for this. The tools write PLCopenXML and
+  let CODESYS import it.
+- Not included: writing CFC (CODESYS drops the wires of an imported CFC),
+  SFC branches and SFC step actions.
+
+Batch, checkpoints and simulation tests:
+
+- `codesys.batch` runs up to 50 tool calls in one request. Every call is
+  checked as if it were made on its own.
+- `project.checkpoint` remembers the code of every object. `project.changes`
+  shows what changed since, with line diffs. `project.revert_object` puts
+  one object's text back.
+- `online.test` runs test cases in simulation: write inputs, run exact
+  cycles, compare values. It is refused unless the device is in simulation
+  mode. With more than one task a single cycle runs the task that is due,
+  so the count is not exact for one task. The result says so, and a step
+  can use `until: true` to cycle until its expectations hold.
+
+Debugging, exact rename, library signatures, device log and selection:
+
+These tools use components of the IDE that CODESYS does not document for
+scripting: the language model, the breakpoint manager, the refactoring
+service and the online manager. I tested them on a sandbox system with SP22,
+SP20 and SP19 in simulation. A later CODESYS version may change these
+components. A tool then answers that it is not available.
+
+- `online.set_breakpoint`, `online.clear_breakpoint`, `online.breakpoints`,
+  `online.where` and `online.step` (over, into, out). Setting a breakpoint
+  and stepping need `confirm: true`.
+- `online.device_log` reads the controller's log.
+- `pou.rename_variable` renames a variable and exactly the uses the compiler
+  resolves to it. `pou.rename` with `update_references` now uses the
+  compiler's references too when the project compiles, and says so in
+  `resolved_by`.
+- `library.signature` returns the inputs and outputs of a library element
+  with types, for compiled libraries too. The library has to be referenced
+  by the open project.
+- `project.selection` returns what is selected in the IDE.
+
+Still not here: fieldbus scan, and acknowledging device diagnosis. The IDE
+has components for both, but they need real fieldbus hardware to test, and
+I do not have any on the sandbox.
+
 ### Safety review
 
 A review of the whole code base found places where a call could act on the
@@ -114,40 +269,40 @@ Corrections to earlier notes in this file:
   watcher sets make CODESYS show a prompt and log it. They do not answer it.
   The dialog guard does that, for the dialogs it knows to be safe.
 
-- **`--headless` works on Windows.** CODESYS parses the *raw* command line, not
+- **`--headless` works on Windows.** CODESYS parses the raw command line, not
   the CRT argv, so the old argv-list launch wrapped the whole
-  `--profile=CODESYS V3.5 SP22 Patch 4` token in quotes; CODESYS could not
+  `--profile=CODESYS V3.5 SP22 Patch 4` token in quotes. CODESYS could not
   resolve the profile and, in `--noUI` mode, aborted with "it must specify a
   profile" (exit 1). The command line is now built by hand, quoting only the
   value (`--profile="..."`). The old quoting also broke a visible start on
   SP19, where CODESYS stopped at its Select Profile window and never ran the
-  watcher; SP22 tolerated it there.
+  watcher. SP22 tolerated it there.
 - **Non-ASCII characters no longer break the IPC.** In IronPython 2.7 `str` and
   `unicode` are the same type and `json.dumps` decodes every string as UTF-8
   before escaping it, so the first non-ASCII character (a Spanish device
-  description, say) raised `UnicodeDecodeError` - and the "last-ditch" error
+  description, say) raised `UnicodeDecodeError`. The "last-ditch" error
   envelope embedded the same bytes, so it failed too and the caller hung for
   the full timeout with no result. Both directions of the host/watcher file
-  exchange are UTF-8 now: the watcher reads command files as UTF-8 (it used to
-  decode them with the ANSI code page, silently corrupting every accented
-  character in the arguments) and writes results, `watcher.ready`, the
+  exchange are UTF-8 now. The watcher reads command files as UTF-8. It used to
+  decode them with the ANSI code page, which corrupted every accented
+  character in the arguments. It writes results, `watcher.ready`, the
   heartbeat and the log as UTF-8.
 - **`--startup-timeout` / `MCPTOOLKIT_STARTUP_TIMEOUT`.** How long to wait for
   CODESYS to bring the watcher up. The default is 90 s, or 180 s with
-  `--headless` - a cold headless start was measured at ~110 s, because the IDE
+  `--headless`. A cold headless start was measured at ~110 s, because the IDE
   rebuilds the profile's device repository before the script engine runs.
 - **Tool names are accepted by the Anthropic API** (#2). The API validates tool
   names against `^[a-zA-Z0-9_-]{1,64}$`, which excludes the dot, so every
-  `codesys.<area>.<verb>` name was rejected and a client forwarding MCP names
-  straight through - claude.ai's remote connector - had the whole request
+  `codesys.<area>.<verb>` name was rejected, and a client forwarding MCP names
+  straight through (claude.ai's remote connector) had the whole request
   refused before any tool ran. Tools now go on the wire with underscores
   (`codesys_project_open`). The dotted form is still the internal name and is
   still accepted on the way in, so existing clients and docs keep working.
 - **The server stays up when it cannot find CODESYS** (#1). A failure to resolve
-  an install used to raise during startup; the MCP client read the exit as
+  an install used to raise during startup. The MCP client read the exit as
   "no tools" and showed an empty list with nothing to explain it. The server now
   serves the full tool list regardless and answers every call with the
-  resolution failure and what to set - stderr from an MCP server is usually
+  resolution failure and what to set. Stderr from an MCP server is usually
   invisible in the client, so a tool result is the only place a user reads it.
 - **Installs whose profile lives under `AdditionalFolders`** (#1). When
   APInstaller reports an `InstallationPath` of `<root>/AdditionalFolders/Default`
@@ -158,14 +313,15 @@ Corrections to earlier notes in this file:
   `CODESYS_EXE`/`CODESYS_PROFILE` path too, and omitted for ordinary installs
   so their command line is unchanged.
 - **`--timeout-scale` / `MCPTOOLKIT_TIMEOUT_SCALE`** (#4). Multiplies every
-  per-tool timeout. The defaults assume a local workstation; CODESYS in a VM or
-  driving a soft PLC is routinely 2-3x slower, and `project.open` giving up at
-  its 120 s default is the first wall such a user hits. The factor applies to
+  per-tool timeout. The defaults assume a local workstation. CODESYS in a VM or
+  driving a soft PLC is routinely 2 to 3 times slower, and `project.open`
+  giving up at its 120 s default is the first limit such a user hits. The
+  factor applies to
   the host's wait and to the deadline the watcher records in its heartbeat,
   which is what the host uses to tell a long operation from a hung watcher.
 - Documented three findings from the field (#8): the modal device-login dialog
-  on a soft PLC with user management, non-ASCII project *paths* (as opposed to
-  project *content*, fixed above), and the wire-name change.
+  on a soft PLC with user management, non-ASCII project paths (as opposed to
+  project content, fixed above), and the wire-name change.
 - **A missing Script Engine is now named instead of guessed at.** An
   installation without the CODESYS Scripting package cannot run `--runscript`,
   so the watcher never signals ready: with `--headless` CODESYS exits with
@@ -173,7 +329,7 @@ Corrections to earlier notes in this file:
   said "check that watcher.py path and --profile are correct", which are the
   two things most likely to be right. The startup failure and timeout paths
   now check whether the Script Engine plugin is present for that installation
-  and, when it is demonstrably absent, say so and name the package to install.
+  and, when it is absent, say so and name the package to install.
   A check that cannot run reports nothing rather than guessing. With the IDE
   visible, the calls after the first report the same startup problem rather
   than an op timeout.
@@ -295,7 +451,7 @@ This release is built on other people's reports and patches:
 
 ## 0.2.2
 
-Documentation, release tooling, and CI. No runtime/behavior change.
+Documentation, release tooling and CI. No runtime or behavior change.
 
 - Docs: a plain-English `docs/` set (concepts, the dashboard watch page,
   reliability, configuration, security), a remote-over-SSH guide (`REMOTE.md`)
@@ -303,7 +459,7 @@ Documentation, release tooling, and CI. No runtime/behavior change.
   release-process guide.
 - CI: a `release.yml` workflow that builds and publishes the wheel + sdist when a
   `v*` tag is pushed.
-- Fixed host tests that were silently coupled to Windows (hardcoded `\` path
+- Fixed host tests that were coupled to Windows (hardcoded `\` path
   separators and a `C:\` root) so the Linux CI matrix (3.11/3.12/3.13) is green.
 
 ## 0.2.1
@@ -315,17 +471,17 @@ Documentation, release tooling, and CI. No runtime/behavior change.
   destructive (the four `confirm:true` PLC ops + `pou.delete`), 17 open-world.
 - **Adopted watchers are no longer stopped on disconnect.** `WatcherManager.stop`
   now detaches from a watcher it didn't spawn (one left running, or started in
-  the user's desktop) instead of killing it — so a second client disconnecting
+  the user's desktop) instead of killing it, so a second client disconnecting
   never closes an IDE someone else is using. Watchers this server spawned are
   still stopped normally.
 - 199 host unit tests (added `test_tool_annotations.py`).
 
-## 0.2.0 — Phase 17: richer surface (task config, variable editing, diff/lint, online depth)
+## 0.2.0, Phase 17: richer surface (task config, variable editing, diff/lint, online depth)
 
-Eleven new tools (71 → 82, across 10 areas), each API-discovered by reflection
-and verified live on SP22, keeping the discover-then-verify discipline.
+Eleven new tools (71 → 82, across 10 areas). The API for each was discovered
+by reflection and verified live on SP22.
 
-### Tier 1 — authoring + config depth
+### Tier 1: authoring + config depth
 - **Task configuration** (`task.list` / `task.set` / `task.create`): interval
   (IEC TIME), priority, watchdog, and the POU calls per task. Verified live
   (set MainTask 50→20ms/pri 5, created BackgroundTask). Not scriptable on SP22
@@ -336,15 +492,15 @@ and verified live on SP22, keeping the discover-then-verify discipline.
 - **`library.update`**: bump a referenced library to the latest installed
   version (or pin via `to`).
 
-### Tier 2 — host-side quality tools (zero API risk)
+### Tier 2: host-side quality tools (zero API risk)
 - **`project.diff`**: diff two `mirror_export` snapshots into added/removed/
   changed with per-file line deltas (and optional unified-diff text).
-- **`build.validate`**: build + lint report — verdict, errors grouped by
+- **`build.validate`**: build + lint report with a verdict, errors grouped by
   source/number, detected missing libraries, and `flags` for common root causes
   (device_not_installed / missing_library / task_limit) each naming the fix.
   Verified live (flagged the IoStandard device pin correctly).
 
-### Tier 3 — online depth
+### Tier 3: online depth
 - **`online.snapshot`**: timestamped batch read for monitoring; reads struct
   members + array elements + scalars in one call (verified live reading
   `stPos.x/y`, `aData[1..3]`, `iCounter`).
@@ -353,26 +509,26 @@ and verified live on SP22, keeping the discover-then-verify discipline.
   (read members), and there's no online method-call API.
 
 ### Tests
-- **190 host unit tests** (added `test_quality_tools.py` for project.diff +
+- 190 host unit tests (added `test_quality_tools.py` for project.diff +
   build.validate; registry coverage for all 11 new tools) + **6 live
   integration tests** (added a Tier-1 task/variable/library test).
 
 ---
 
-## 0.2.0 — Phase 16: symbol config, device parameters/I/O, VCS workflow + acknowledgements
+## 0.2.0, Phase 16: symbol config, device parameters/I/O, VCS workflow + acknowledgements
 
 ### Symbol configuration (2 tools)
-- `symbol.create_config` — add a Symbol Configuration under the application
-  (`export_comments`, `support_opc_ua`); idempotent. `symbol.list` — enumerate
-  configs. SP22 has no per-symbol scripting API, so symbol *selection* is via
+- `symbol.create_config`: add a Symbol Configuration under the application
+  (`export_comments`, `support_opc_ua`); idempotent. `symbol.list` enumerates
+  configs. SP22 has no per-symbol scripting API, so symbol selection is via
   the `{attribute 'symbol' := ...}` declaration pragma (written through
   `pou.set_text`), collected at build. Verified live (create + idempotent
   re-create + pragma-marked build = 0 errors).
 
 ### Device parameters / I/O (2 tools)
-- `device.parameters` — list a device's parameters across its connectors:
+- `device.parameters`: list a device's parameters across its connectors:
   configuration (IPAddress, SubnetMask, DeviceName, …) and I/O channels
-  (`is_mappable_io`, `channel_type`, `mapped`). `device.set_parameter` — set a
+  (`is_mappable_io`, `channel_type`, `mapped`). `device.set_parameter` sets a
   value by name. Verified live: set `IPAddress` → `[192,168,0,42]` and
   `DeviceName` → `'mcpPlc'`, build clean. The device-parameter model
   (device → connectors → host_parameters, each with `.value`/`.io_mapping`/
@@ -387,18 +543,18 @@ and verified live on SP22, keeping the discover-then-verify discipline.
 
 ### Docs
 - Acknowledgements (CODESYS GmbH + trademark note, Anthropic/MCP, referenced
-  community projects). Comprehensive README refresh: feature highlights, all 71
+  community projects). README refresh: feature highlights, all 71
   tools, accurate test counts, Version control + Security model sections,
   corrected stale notes, refreshed roadmap. Light deslop of performative
   comments. Fixed the stale "MIT planned" license note.
 
 ### Tests
-- **174 host unit tests** (registry coverage for the 4 new tools) + the live
+- 174 host unit tests (registry coverage for the 4 new tools) + the live
   integration suite.
 
 ---
 
-## 0.2.0 — Phase 15: online verified live + credential & security hardening
+## 0.2.0, Phase 15: online verified live + credential & security hardening
 
 ### Online surface verified end-to-end
 Drove the full cycle against the soft PLC (CODESYS Control Win V3 x64):
@@ -413,9 +569,9 @@ exposed by the SP22 script API); it persists in the project afterward.
 - New `username_env` / `password_env`: name a host env var the server reads, so
   the raw secret never appears in tool-call arguments (which are logged in the
   transcript).
-- `setup_initial_user` now defaults to **false** — creating a device user is an
+- `setup_initial_user` now defaults to false. Creating a device user is an
   explicit opt-in, not a login side effect.
-- Login auth/policy failures return a clear "ask the user for credentials"
+- Login auth/policy failures return an "ask the user for credentials"
   envelope instead of silently provisioning anything.
 
 ### Physical-impact ops are confirm-gated
@@ -428,29 +584,29 @@ host-side before anything reaches the live PLC; otherwise they return a
   `id`; the watcher now validates it (`[A-Za-z0-9_-]{1,128}`, no separators) so
   a crafted command can't write JSON outside `results/`.
 - **Dialog guard denylist (F5):** the auto-confirm guard skips any modal whose
-  text looks destructive (delete/overwrite/erase/format/discard/wipe/…) — it
+  text looks destructive (delete/overwrite/erase/format/discard/wipe/…). It
   only confirms benign prompts (storage-format upgrade, save).
-- **Dashboard exposure (F4):** warns loudly when bound to a non-localhost
+- **Dashboard exposure (F4):** warns when bound to a non-localhost
   interface (it serves logs/paths/dialog text unauthenticated).
 - **Security model** documented in the README (trust boundary = workdir ACLs,
   `_eval` dev-gate, credential handling, confirm-gate).
 
 ### Tests
-- **170 host unit tests** (added `test_online_safety.py`: confirm-gate + env
+- 170 host unit tests (added `test_online_safety.py`: confirm-gate + env
   credentials) + the live integration suite.
 
 ---
 
-## 0.2.0 — Phase 14: reliability, modal defense, device tools, online fixes, harness, DX, dashboard
+## 0.2.0, Phase 14: reliability, modal defense, device tools, online fixes, harness, DX, dashboard
 
-A reliability + capability pass that turns the server from "works when
-babysat" into "an agent can drive it unattended." Seven workstreams:
+A reliability and capability pass, so that an agent can drive the server
+unattended. Seven workstreams:
 
 ### 1. Watcher reliability & auto-recovery
 - **Heartbeat**: the watcher writes `<workdir>/watcher.heartbeat` every loop
   tick (idle) and at each op boundary (busy + op + deadline). A single-
   threaded watcher can't update anything while wedged, so a stale heartbeat
-  *is* the hang signal.
+  is the hang signal.
 - **Liveness classification** (`WatcherProcess.liveness()` → healthy/hung/
   dead): dead = PID gone; hung = idle-stale past 30s OR busy past the op's
   own deadline + grace; else healthy.
@@ -458,7 +614,7 @@ babysat" into "an agent can drive it unattended." Seven workstreams:
   (`_find_existing_watcher`) instead of spawning a duplicate. Invariant: never
   two watchers on one workdir (they race for command files). `start()` adopts
   a healthy existing watcher or kills a hung one before spawning.
-- **Robust script staging**: kill+respawn used to fail because the dying
+- **Script staging**: kill+respawn used to fail because the dying
   process held a lock on `<workdir>/_scripts`, and the old code fell back to
   the flaky UNC path (watcher silently never ran). Now: retry → stage to a
   fresh `_scripts_<ts>` dir (always current code) → reuse existing → UNC last.
@@ -472,33 +628,33 @@ babysat" into "an agent can drive it unattended." Seven workstreams:
   reads any `#32770` modal's title, message text, and button labels.
 - **Auto-dismiss**: a background **dialog guard** (`start_dialog_guard`)
   auto-confirms the watcher's own safe dialogs (storage-format upgrade, save
-  prompts) by clicking Yes/OK/Continue — these are raised by *our* scripted
-  ops, with no human to click them. Never clicks No/Cancel; unknown dialogs
-  are surfaced, not guessed.
+  prompts) by clicking Yes/OK/Continue. These are raised by the server's own
+  scripted ops, with no human to click them. It never clicks No/Cancel.
+  Unknown dialogs are reported, not guessed.
 - **`codesys.diagnose`** tool: hang-proof health check that reads only host-
-  side state (PID, heartbeat, windows) — answers instantly even when every
+  side state (PID, heartbeat, windows). It answers at once even when every
   other tool is timing out, and names the blocking dialog.
 - Server `IpcTimeout` path returns a structured envelope with the hang
   diagnosis instead of a bare "no result".
 
 ### 3. Device-tree tools
-The old code wrongly claimed there's no device-add API (the methods just
-don't show under `dir()` — ScriptObject is a CLR proxy). Discovered the real
+The old code wrongly claimed there's no device-add API (the methods don't
+show under `dir()` because ScriptObject is a CLR proxy). Discovered the real
 surface and added:
-- **`device.tree`** — list device nodes with type/id/version.
-- **`device.add`** — add a device by `device_name` (repo lookup, highest
+- **`device.tree`**: list device nodes with type/id/version.
+- **`device.add`**: add a device by `device_name` (repo lookup, highest
   version) or explicit `type`+`id`(+`version`); `parent` selects the node
   (use `/` for a top-level PLC). Verified live: built a full
   PLC → Ethernet → EtherNet/IP Scanner chain.
-- **`device.update`** — change a device's version. **This is the real fix for
-  the IoStandard build failure**: the legacy PLCWinNT descriptor (3.1.3.0)
+- **`device.update`**: change a device's version. This is the fix for
+  the IoStandard build failure: the legacy PLCWinNT descriptor (3.1.3.0)
   pins an uninstalled IoStandard 3.1.3.1; updating the device to 3.5.22.10
   re-points it at the current library → build goes 16 errors → 0.
 - Fixed a latent `device.list_installed` bug: it read PascalCase `.Id`/
-  `.Version` (which raise) — DeviceId attributes are lowercase `.id`/
+  `.Version` (which raise). DeviceId attributes are lowercase `.id`/
   `.version`/`.type`.
 
-### 4. Online/runtime surface — three real bugs fixed
+### 4. Online/runtime surface: three real bugs fixed
 - `_resolve_app` matched `"application" in <type>` but `type` is a GUID, so it
   never found the app → now matches the Application type GUID
   `639b491f-5557-464c-af91-1471bac9f549`.
@@ -508,16 +664,16 @@ surface and added:
 - Verified live to the connection boundary: `online.state` works,
   `online.login` reaches "Gateway not configured properly" (past app
   resolution + enum). Full download needs the soft PLC service started
-  (elevation) + comm path — environmental, not code.
+  (elevation) + comm path. That is a matter of the environment, not the code.
 
 ### 5. Automated pytest integration harness
-- `tests/integration/` — live end-to-end suite (the pytest port of
+- `tests/integration/`: live end-to-end suite (the pytest port of
   build_full_project.ps1). Spawns/adopts the watcher, runs the full tool
   surface, asserts `device.update` takes the build 17 → 0. Gated by
   `MCPTOOLKIT_LIVE=1` (default `pytest` stays CODESYS-free via
   `collect_ignore_glob`). Runs the dialog guard so device.update doesn't wedge.
 
-### 6. LLM DX — structured error envelopes
+### 6. LLM DX: structured error envelopes
 - `error_envelope()` helper: every host-side failure is a parseable JSON
   object (`status`/`error_kind`/`error`/…extra), never a bare string. Server
   catch-all + IpcTimeout path use it.
@@ -525,38 +681,38 @@ surface and added:
   error Results while keeping the full trace.
 
 ### 7. Read-only observability dashboard (optional)
-- `mcptoolkit-for-codesys-dashboard` — stdlib-only (no new deps) localhost web page that
+- `mcptoolkit-for-codesys-dashboard`: stdlib-only (no new deps) localhost web page that
   tails the workdir: liveness, heartbeat (idle/busy + op), command/result
   queue depth, log tail, and any blocking modal. Strictly read-only.
 
 ### Tests
-- **160 unit tests** (up from 130) + **3 live integration tests** passing.
+- 160 unit tests (up from 130) + 3 live integration tests passing.
 
 ---
 
-## 0.2.0 — Phase 13: install_missing auto-fixes version pins
+## 0.2.0, Phase 13: install_missing auto-fixes version pins
 
 Built on Phase 12. When the project pins a specific version of an
-already-installed library (the IoStandard 3.1.3.1 case — installed but
+already-installed library (the IoStandard 3.1.3.1 case: installed, but
 only as 3.5.17.0 / 3.5.22.0 on disk), `library.install_missing` now
-*fixes the pin in place* instead of merely reporting it. New args:
+fixes the pin in place instead of only reporting it. New args:
 
-- `auto_fix_version` (default `true`) — on a `version_mismatch_on_disk`
+- `auto_fix_version` (default `true`): on a `version_mismatch_on_disk`
   outcome, the handler calls `library.remove` on the broken pinned
   reference (using the full display name `"Name, X.Y.Z (Vendor)"`) and
   `library.add` with the bare library name. CODESYS resolves the bare
-  name to the highest installed version automatically — the library
+  name to the highest installed version automatically, so the library
   reference moves from `IoStandard, 3.1.3.1 (System)` to `IoStandard`
   (wildcard).
-- `save_after_fix` (default `true`) — calls `project.save` after the
+- `save_after_fix` (default `true`): calls `project.save` after the
   remove+add round-trip so the change persists on disk.
 
-New outcome values surfaced in `actions[].outcome`:
+New outcome values in `actions[].outcome`:
 
-- `version_fixed` — pin replaced with wildcard; `target_version` field
+- `version_fixed`: pin replaced with wildcard; `target_version` field
   shows the now-resolving version.
-- `fix_failed_at_remove`, `fix_failed_at_add` — diagnostic granularity
-  when the round-trip fails partway through.
+- `fix_failed_at_remove`, `fix_failed_at_add`: name the step at which
+  the round-trip failed.
 
 ### Live verification
 
@@ -587,45 +743,44 @@ Refs:
 Some CODESYS device descriptors (e.g. `PLCWinNT V3` in the Standard
 template) declare specific library version dependencies directly in
 their `.devdesc` file. These pins are independent of the Library Manager
-and are NOT addressed by `install_missing` — a build of such a project
-will still fail with `PLCWinNT | Failed to insert library IoStandard,
-3.1.3.1 (System)` even after the Library Manager fix lands. That's a
-device-side issue and surfaces as a build error sourced from the device
+and are not addressed by `install_missing`. A build of such a project
+still fails with `PLCWinNT | Failed to insert library IoStandard,
+3.1.3.1 (System)` even after the Library Manager fix. That is a
+device-side issue. It shows up as a build error sourced from the device
 name, not the Library Manager. Future work: a `device.change_version`
 or `device.update` tool.
 
 ---
 
-## 0.2.0 — Phase 12: install-missing orchestrator + filesystem search + user repos
+## 0.2.0, Phase 12: install-missing orchestrator + filesystem search + user repos
 
-Closing the loop: now that `library.diagnose` identifies what's missing,
-add tooling to actually fix it.
+`library.diagnose` identifies what is missing. These tools fix it.
 
 ### New tools
 
-- **`codesys.library.find_on_disk`** (host-side) — scans known library
+- **`codesys.library.find_on_disk`** (host-side): scans known library
   locations (`C:\ProgramData\CODESYS\Managed Libraries` + the driven
   install's `Library` subdir, or user-supplied paths) for `.library` /
   `.compiled-library` / `.compiled-library-v3` files matching a name
-  pattern (normalized — spaces/underscores/case ignored) and/or exact
+  pattern (normalized: spaces, underscores and case ignored) and/or exact
   version. Parses each match's `{vendor, name, version}` from the
   standard `<Repo>/<Vendor>/<Name>/<Version>/<Name>.<ext>` layout.
   Returns matches plus a `by_name` rollup of available versions per
   library.
-- **`codesys.library.install_missing`** (host-side orchestrator) —
-  end-to-end remediation:
+- **`codesys.library.install_missing`** (host-side orchestrator) runs the
+  whole remediation:
     1. Calls `library.diagnose` for the missing list.
     2. For each missing entry, walks the filesystem search paths.
-    3. If an exact-version match is found AND it's not already in a
+    3. If an exact-version match is found and it's not already in a
        managed location, calls `library.install`.
     4. If only different versions are on disk, reports
        `version_mismatch_on_disk` with the available versions and
        advice to update the project's reference pin.
     5. Re-runs `library.diagnose` to verify.
-  Per-entry actions clearly categorized: `installed`,
+  Each entry's action is one of: `installed`,
   `version_mismatch_on_disk`, `candidate_found_not_installed`
   (dry-run mode), `install_failed`, `not_found`.
-- **`codesys.library.create_repository`** (watcher op) — programmatically
+- **`codesys.library.create_repository`** (watcher op): programmatically
   add an editable User repo via `lm.insert_repository(folder, name,
   index)`. Required pre-step on installs where only the read-only
   `System` repo exists. Live verified: creating a `User-Test` repo
@@ -652,9 +807,9 @@ actions: [{
 }]
 ```
 
-The "library not installed" error was misleading — IoStandard IS
-installed, just not at the version the Standard.project template pins.
-The orchestrator detects this and surfaces clear remediation guidance.
+The "library not installed" error was misleading. IoStandard is
+installed, but not at the version the Standard.project template pins.
+The orchestrator detects this and says how to fix it.
 
 ### Complete missing-library workflow
 
@@ -662,8 +817,8 @@ The orchestrator detects this and surfaces clear remediation guidance.
    { name: "User", folder: "..." }`.
 2. **Open a project**: `project.open` auto-attaches `library_diagnostics`
    if any refs are unresolved (Phase 11).
-3. **Auto-remediate**: `library.install_missing` — installs matching
-   files, surfaces version mismatches with advice.
+3. **Auto-remediate**: `library.install_missing` installs matching
+   files and reports version mismatches with advice.
 4. **If a library is missing entirely** (not on disk at any searched
    location): use `system.install_package` (with a `.package` file from
    the CODESYS Store), `library.install` (with a `.library` file you
@@ -672,12 +827,12 @@ The orchestrator detects this and surfaces clear remediation guidance.
 
 ### Tests
 
-- **130 tests** passing in 3.3s (up from 127).
+- 130 tests passing in 3.3s (up from 127).
 - Registry presence for the 3 new tools.
 
 ---
 
-## 0.2.0 — Phase 11: auto-diagnose missing libraries
+## 0.2.0, Phase 11: auto-diagnose missing libraries
 
 User report: opening a project surfaces a CODESYS error like
 
@@ -685,13 +840,13 @@ User report: opening a project surfaces a CODESYS error like
 > library 'IoStandard, 3.1.3.1 (System)' has not been installed to the
 > system.)
 
-The MCP server should turn that into actionable data instead of making
-the user dig through the IDE Messages window.
+The MCP server should turn that into structured data, so the user does
+not have to search the IDE Messages window.
 
 ### New tool: `codesys.library.diagnose`
 
 Scans the IDE's Library Manager message category (GUID
-`56a60174-4139-411b-86c7-df0da1cfc088` — verified at runtime) for the
+`56a60174-4139-411b-86c7-df0da1cfc088`, verified at runtime) for the
 canonical "library has not been installed" error, parses each
 `Name, version (Vendor)` display string into structured pieces, and
 cross-references against the project's `lm.references` list. Returns:
@@ -716,18 +871,18 @@ cross-references against the project's `lm.references` list. Returns:
 }
 ```
 
-The watcher reads from the *real* signal — the IDE's own error
-messages. `ref.managed_library` was probed but is unreliable: it
-returns stub objects with `<err>` attrs even for bogus refs, so
-detecting unresolved-ness purely from reference metadata is impossible.
+The watcher reads the IDE's own error messages. `ref.managed_library`
+was probed but is unreliable: it returns stub objects with `<err>` attrs
+even for bogus refs, so an unresolved reference cannot be detected from
+reference metadata alone.
 
 ### `project.open` auto-runs the diagnostic
 
 When the response would otherwise be clean (`opened: true`), the
-handler now scans for the library errors and tacks on a
-`library_diagnostics` block IF and only if missing libraries are
-detected. Default behavior; pass `diagnose_libraries: false` to
-suppress. Adds ~25ms to `project.open` on healthy projects (the scan
+handler now scans for the library errors and adds a
+`library_diagnostics` block only if missing libraries are
+detected. This is the default. Pass `diagnose_libraries: false` to
+suppress it. Adds ~25ms to `project.open` on healthy projects (the scan
 returns empty fast).
 
 Live verification on SP22: opened a project with an unresolved
@@ -739,12 +894,12 @@ remediation advice string pointing at the right next tool to call.
 
 The `advice` string in the diagnostic points the caller at:
 
-1. `codesys.library.install` — if you have the `.library` /
+1. `codesys.library.install`: if you have the `.library` /
    `.compiled-library` file on disk.
-2. `codesys.system.install_package` — if you have a `.package` /
+2. `codesys.system.install_package`: if you have a `.package` /
    `.cdsv3pkg` containing the library (typical CODESYS Store download).
-3. `codesys.library.resolve_missing` — invokes the IDE's "Download
-   missing libraries..." workflow (online fetch, prompts suppressed —
+3. `codesys.library.resolve_missing`: invokes the IDE's "Download
+   missing libraries..." workflow (online fetch, prompts suppressed,
    best-effort).
 
 After any of these, call `library.diagnose` again to confirm the
@@ -752,29 +907,29 @@ missing list is empty.
 
 ### Caveat
 
-The diagnostic relies on CODESYS having actually attempted to load
+The diagnostic relies on CODESYS having attempted to load
 the library and emitted the "not installed" error. For refs added
 mid-session that haven't been touched yet (no build, no compile),
-CODESYS may not have emitted the error yet — the diagnostic won't see
+CODESYS may not have emitted the error yet, and the diagnostic won't see
 them. Trigger a `build.build` or `build.generate_code` to force the
 load attempts, then re-diagnose.
 
 ### Tests + final state
 
-- **127 tests** (up from 126), ~3.2s.
+- 127 tests (up from 126), ~3.2s.
 - `codesys.library.diagnose` added to the registry-presence checks.
 
 ---
 
-## 0.2.0 — Phase 10: system discovery + package install + PLCopenXML round-trip
+## 0.2.0, Phase 10: system discovery + package install + PLCopenXML round-trip
 
-System and device inventory tools so the LLM can answer "what's installed
-on this machine?" and respond appropriately ("install the missing
-package", "find a Modbus device", "drop in this EtherNet/IP scanner").
+System and device inventory tools, so the LLM can tell what is installed
+on this machine and act on it: install a missing package, find a Modbus
+device, add an EtherNet/IP scanner.
 
-### New tools — device repository
+### New tools: device repository
 
-- **`codesys.device.list_installed`** — search the system device
+- **`codesys.device.list_installed`**: search the system device
   repository (3018 devices on this install). Filter by `name` /
   `vendor` / `description` / `family` (case-insensitive substring),
   `category` (integer id), or `keywords` (list, all must match). Each
@@ -788,47 +943,47 @@ package", "find a Modbus device", "drop in this EtherNet/IP scanner").
   - `name="ethernet/ip scanner"` returned 3 EtherNet/IP scanners
     (DeviceID type=100).
   - `category=100` returns all EtherNet/IP Scanner-category devices.
-- **`codesys.device.categories`** — enumerate the 50 device categories
+- **`codesys.device.categories`**: enumerate the 50 device categories
   the repo knows about (CANbus, CANopenManager, ModbusTCP Server,
   EtherNet/IP Scanner, etc.). Resolved via `get_device_category(id)`.
 
-### New tools — system / installer
+### New tools: system / installer
 
-- **`codesys.system.list_installations`** — wraps
+- **`codesys.system.list_installations`**: wraps
   `APInstaller.CLI --getInstallations`. Returns the parsed JSON list
   of installed CODESYS Development System instances on this machine.
   Useful for verifying which install the server is driving + spotting
   older instances that may have stale device packages.
-- **`codesys.system.install_package`** — installs a `.package` /
+- **`codesys.system.install_package`**: installs a `.package` /
   `.cdsv3pkg` file via `APInstaller.CLI --install <path>` (falls
   back to legacy `--installpackage`). The CODESYS Store ships
   device packages and add-ons in this format. After install, the
-  watcher needs a fresh CODESYS to see new content — kick
+  watcher needs a fresh CODESYS to see new content, so run
   `build.force_recompile` or restart Claude Desktop.
 
-### New tools — library repositories
+### New tools: library repositories
 
-- **`codesys.library.repositories`** — list library repositories
+- **`codesys.library.repositories`**: list library repositories
   visible to `librarymanager`. Each entry has `name`, `root_folder`,
   `editable`. Most fresh installs only ship the read-only `System` repo;
   installing into an editable User repo is a separate setup step.
-- **`codesys.library.install`** — install a `.library` /
+- **`codesys.library.install`**: install a `.library` /
   `.compiled-library` file into a library repository. Requires at least
-  one editable repo; surfaces a clear error if none configured.
-- **`codesys.library.resolve_missing`** — invokes the IDE's "Download
-  missing libraries..." command with prompts suppressed. Best-effort —
-  if libraries can't be auto-located, falls back silently; query
+  one editable repo, and returns an error if none is configured.
+- **`codesys.library.resolve_missing`**: invokes the IDE's "Download
+  missing libraries..." command with prompts suppressed. Best-effort:
+  if libraries can't be auto-located, it falls back silently. Query
   `library.list_project` after calling to see what changed.
 
-### New tools — PLCopenXML round-trip
+### New tools: PLCopenXML round-trip
 
-- **`codesys.project.export_xml`** — export tree objects to PLCopenXML
+- **`codesys.project.export_xml`**: export tree objects to PLCopenXML
   (TC6 v2.0.0 schema). Pass `objects` list of names/paths to scope;
   empty = whole project. Pairs with `project.import_xml`:
   - Live test on SP22: exported one FB → 1571-byte XML file with
-    proper PLCopen schema; imported into a fresh project; the FB
+    PLCopen schema; imported into a fresh project; the FB
     appears in the tree with declaration + implementation intact.
-- **`codesys.project.import_xml`** — fixed the call signature.
+- **`codesys.project.import_xml`**: fixed the call signature.
   Previously used invalid `(path, True, True)` shape; the correct SP22
   overload is `(String dataOrPath, Boolean bImportFolderStructure)`.
   Discovered via CLR reflection on `proj.import_xml`. Also adds a
@@ -843,25 +998,25 @@ ScriptProject, ScriptApplication, or any tree node (verified via
 `system.commands["Add Device..."]` (three variants) all open
 interactive wizard dialogs.
 
-The clean workflow is therefore:
-1. `device.list_installed` — find the device's DeviceID + name
+The workflow is therefore:
+1. `device.list_installed`: find the device's DeviceID + name
 2. Build a PLCopenXML snippet containing the device addition
    (export from a working project via `project.export_xml`, save
     to your CI repo)
-3. `project.import_xml` — replay the snippet into target projects
+3. `project.import_xml`: replay the snippet into target projects
 
 Live-verified end-to-end: exported FB from project A → re-imported
 into fresh project B → FB present with correct content.
 
 ### Tests + final state
 
-- **126 tests** (up from 118), ~3.3s.
+- 126 tests (up from 118), ~3.3s.
 - Registry presence checks for all 8 new tools.
 - All Phase 10 work end-to-end smoke tested against live SP22.
 
 ---
 
-## 0.2.0 — Phase 9: library API rewritten + PLCopenXML import
+## 0.2.0, Phase 9: library API rewritten + PLCopenXML import
 
 ### Library API rewritten against verified SP22 surface
 
@@ -870,29 +1025,29 @@ defended against in Phase 6 was a different shape than I'd guessed.
 Re-probed the real surface and rewrote:
 
 - **`library.add`** now calls `lm.add_library(name)` (the canonical SP22
-  method — takes exactly 1 string arg, no version). With
+  method, which takes exactly 1 string arg and no version). With
   `placeholder=<name>`, calls `lm.add_placeholder(placeholder, name)`
   instead. Verified end-to-end against a Standard.project: adding
-  `Util` produces a real reference (128ms); adding `3SLicense` as
+  `Util` produces a reference (128ms); adding `3SLicense` as
   placeholder `MyLic` produces a placeholder ref pointing at 3SLicense
   (77ms).
-- **`library.remove`** now calls `lm.remove_library(name_string)` —
-  SP22's method takes a STRING, not the reference object. The handler
-  first checks the project's `lm.references` and surfaces a clear "not
-  found" error with the list of actual ref names if you miss; otherwise
-  removes (84ms).
+- **`library.remove`** now calls `lm.remove_library(name_string)`.
+  SP22's method takes a string, not the reference object. The handler
+  first checks the project's `lm.references` and returns a "not
+  found" error with the list of actual ref names if the name is not
+  there. Otherwise it removes the reference (84ms).
 - The Phase 6 `allow_unresolved` arg is kept for back-compat but is
   now a no-op: the IDE's `add_library` doesn't validate existence
-  pre-add (matching IDE behavior — you can add unresolved refs with a
+  pre-add (matching IDE behavior: you can add unresolved refs with a
   warning icon). The Phase 6 `find_library(name)` pre-check turned
-  out to expect a FULL display name like
+  out to expect a full display name like
   `"Util, 3.5.17.0 (3S - Smart Software Solutions GmbH)"`, not the
   short name users want to pass; it raised `SystemError: stDisplayName`
-  every call. Real safety lives at compile time.
+  every call. The real check happens at compile time.
 
 ### New: `codesys.project.import_xml`
 
-The clean path for adding devices and any other complex tree
+A way to add devices and other complex tree
 structures without invoking interactive IDE wizards: feed a
 PLCopenXML file through `proj.import_xml(path)`. Typical workflow:
 
@@ -906,22 +1061,22 @@ goes through the same `validate_object_path` rules as POU targets.
 Tries multiple `import_xml` argument shapes for SP version tolerance.
 
 This is the API that replaces the would-be `device.add` /
-`device.replace` tools, which we found cannot be cleanly invoked from
-the script API — the relevant `system.commands["Add Device..."]` open
-interactive wizard dialogs that require `script_prompt_handling`
-configuration. PLCopenXML import sidesteps all of that.
+`device.replace` tools, which cannot be invoked cleanly from
+the script API, because the relevant `system.commands["Add Device..."]`
+open interactive wizard dialogs that require `script_prompt_handling`
+configuration. PLCopenXML import avoids that.
 
 ### Tests
 
 - 5 new tests for the import_xml validation (path missing/relative/
   wrong extension/parent traversal) + presence check for the new tool.
-- **118 tests** total, ~3.3s.
+- 118 tests total, ~3.3s.
 
 ---
 
-## 0.2.0 — Phase 8: mirror export, project metadata, lifecycle fixes
+## 0.2.0, Phase 8: mirror export, project metadata, lifecycle fixes
 
-### `codesys.project.mirror_export` — git-friendly source dump
+### `codesys.project.mirror_export`: git-friendly source dump
 
 Walks the project tree and writes one source file per code-bearing
 object to a filesystem mirror. Each POU/DUT/GVL becomes a `<name>.st`
@@ -947,18 +1102,18 @@ POUs/
 Args: `out_dir` (absolute, required), `clean` (wipe before writing,
 default false), `dryrun` (returns the file list without writing,
 default false). Path is validated host-side with the same rules as
-project paths (absolute, no null bytes). Tested end-to-end on SP22 —
+project paths (absolute, no null bytes). Tested end-to-end on SP22:
 6 files emitted for a Standard.project with one Function Block + a
 method + a property.
 
-### `codesys.project.set_info` — project metadata update
+### `codesys.project.set_info`: project metadata update
 
 Update Project Information fields (title, version, author, company,
 description). Supplied fields overwrite; omitted fields are
 preserved by merging against the current values via
 `get_project_info()`. Tries `set_project_info` / `update_project_info`
 on the project first; falls back to direct attribute assignment on
-the ScriptProjectInfo object (which is what SP22 actually requires —
+the ScriptProjectInfo object (which is what SP22 requires, because
 the dedicated setter method isn't exposed).
 
 Useful for CI bump-version workflows: after building, call
@@ -995,7 +1150,7 @@ without libraries → save → close → open (the kwarg fix). All green.
 
 ---
 
-## 0.2.0 — Phase 7: validation plumbing, CI, structured logs
+## 0.2.0, Phase 7: validation plumbing, CI, structured logs
 
 ### Host-side input validation now in front of every path-bearing handler
 
@@ -1007,47 +1162,47 @@ error_kind, data}` envelope the watcher uses for its own errors.
 
 Plumbed:
 
-- `codesys.project.open` — path absolute + `.project` ext + file exists
-- `codesys.project.create` — path absolute + `.project` ext + parent dir
+- `codesys.project.open`: path absolute + `.project` ext + file exists
+- `codesys.project.create`: path absolute + `.project` ext + parent dir
   exists
-- `codesys.project.create_standard` — same path rules + template name
+- `codesys.project.create_standard`: same path rules + template name
   passes `validate_template_name` (no `/`, no `\`, no `..`, restricted
   charset)
-- `codesys.project.save_as` — `new_path` absolute + `.project` ext +
+- `codesys.project.save_as`: `new_path` absolute + `.project` ext +
   parent dir
-- `codesys.project.save_archive` — `path` absolute + `.projectarchive`
+- `codesys.project.save_archive`: `path` absolute + `.projectarchive`
   ext + parent dir
 - `codesys.pou.create` / `create_dut` / `create_gvl` / `create_folder` /
-  `create_method` / `create_property` — `parent` path rejects `..` /
+  `create_method` / `create_property`: `parent` path rejects `..` /
   `.` segments and null bytes (when supplied; the field is optional)
-- `codesys.pou.set_text` / `get_text` / `delete` / `rename` / `find` —
+- `codesys.pou.set_text` / `get_text` / `delete` / `rename` / `find`:
   `target` path rejects `..` / `.` segments, null bytes, empty strings
   even though the field is required by JSON schema (defense in depth)
 
 Empty strings now reach the validator (previously the wrapper treated
 them as "not supplied" and let them through). `target=""` no longer
-silently silently produces a "found nothing" error on the watcher side
-— it fails fast on the host.
+silently produces a "found nothing" error on the watcher side.
+It fails fast on the host.
 
 ### Tests
 
-- **`tests/test_handler_validation.py`** (14 new tests) — drives the
+- **`tests/test_handler_validation.py`** (14 new tests): drives the
   real handler functions through a stub `ToolContext` whose `IpcClient`
   raises if called. If validation works, IPC is never reached. If a
-  handler regresses, the test fails with a loud "IPC should not have
+  handler regresses, the test fails with an "IPC should not have
   been called" message.
-- Total **107 tests** passing in ~3.4s.
+- Total 107 tests passing in ~3.4s.
 
 ### CI
 
-- **`.github/workflows/test.yml`** — runs the host-side pytest suite
+- **`.github/workflows/test.yml`**: runs the host-side pytest suite
   against Python 3.11 / 3.12 / 3.13 on push/PR. Also AST-parses every
   file under `scripts/` so obvious syntax mistakes in watcher code get
-  caught even though it actually runs on IronPython 2.7.
+  caught even though it runs on IronPython 2.7.
 
 ### Structured watcher logging
 
-Every `log_info` / `log_warn` / `log_error` now writes ONE JSON line to
+Every `log_info` / `log_warn` / `log_error` now writes one JSON line to
 `<workdir>/log/watcher.log` in addition to the IDE Messages window:
 
 ```json
@@ -1058,62 +1213,61 @@ Every `log_info` / `log_warn` / `log_error` now writes ONE JSON line to
 
 - Log rotates at ~5MB by simple `watcher.log` → `watcher.log.1` rename.
 - Each dispatched op emits one entry with `op`, `id`, `elapsed_ms`,
-  `status` — useful for after-the-fact analysis of slow / failing
-  tools. Success entries DON'T write_message to the IDE (would be too
-  chatty); they only go to the structured file.
-- Failure entries go to BOTH so they're also visible in the IDE.
+  `status`, for analysing slow or failing tools after the fact.
+  Success entries are not written to the IDE Messages window (too
+  chatty). They only go to the structured file.
+- Failure entries go to both, so they're also visible in the IDE.
 - Tail with `Get-Content $workdir\log\watcher.log -Wait | ConvertFrom-Json`
   if you want a live structured view in PowerShell.
 
 ---
 
-## 0.2.0 — Phase 6: enterprise-grade polish
+## 0.2.0, Phase 6: tests, validation, health probe, library tools
 
-This phase adds the operational scaffolding that makes the server safe to
-run unattended: tests, license, validation, health probe, and four
+This phase adds tests, a license, validation, a health probe and four
 library-management tools.
 
 ### New tools (4)
 
-- **`codesys.library.list_installed`** — enumerate libraries in the
+- **`codesys.library.list_installed`**: enumerate libraries in the
   system-wide repositories (`librarymanager.get_all_libraries`).
   Supports `pattern` filter and `limit`.
-- **`codesys.library.list_project`** — list references on the current
+- **`codesys.library.list_project`**: list references on the current
   project. Walks the tree to find the Library Manager object by its
   stable type GUID (`adb5cb65-8e1d-4a00-b70a-375ea27582f3`) so it works
   regardless of localization.
-- **`codesys.library.add`** — add a library reference, with safety check
+- **`codesys.library.add`**: add a library reference, with safety check
   against the system repos (override with `allow_unresolved=true`).
   Tries multiple SP-version-tolerant call shapes.
-- **`codesys.library.remove`** — remove a reference by name. Looks up
+- **`codesys.library.remove`**: remove a reference by name. Looks up
   the ref then tries `ref.remove()` / `lm.remove_reference(ref)` /
   `lm.remove(ref)` in order.
 
 ### New tool (1)
 
-- **`codesys.health`** — host+watcher liveness snapshot. Host side
+- **`codesys.health`**: host+watcher liveness snapshot. Host side
   reports CODESYS PID, watcher.ready file age, command/result queue
   depth. Watcher side reports uptime, primary project, open project
   count, current build message count, and the count of CODESYS-injected
   globals visible to helpers (sanity for the `register_injected`
   bridge). Watcher view returns `status: "unreachable"` if the IPC is
-  wedged — use it as your first diagnostic call.
+  wedged. Use it as the first diagnostic call.
 
 ### Validation
 
-- **`mcptoolkit_for_codesys/_validation.py`** — host-side input validators:
+- **`mcptoolkit_for_codesys/_validation.py`**: host-side input validators:
   `validate_project_path`, `validate_object_path`,
   `validate_template_name`, `validate_workdir`. Raise `ValidationError`
-  with actionable messages. Not yet plumbed into tool handlers (next
+  with messages that name the problem. Not yet plumbed into tool handlers (next
   phase) but the helpers + 23 tests are in place.
 
 ### Tests
 
-- **`tests/`** — pytest suite, **93 tests** covering:
+- **`tests/`**: pytest suite, 93 tests covering:
   - Pydantic schemas (`Command` / `Result` round-trip, error shapes,
     watcher-emitted dict parsing).
   - `WatcherManager._parse_installations` against synthetic APInstaller
-    JSON — including the Phase 2 patch-parsing fix (was always 0 before
+    JSON, including the Phase 2 patch-parsing fix (was always 0 before
     we started reading `Setup.Version.Patch`).
   - Full tool registry: no duplicate names, every tool has a valid JSON
     schema with `additionalProperties: false`, every `required` field
@@ -1135,23 +1289,23 @@ library-management tools.
 
 ---
 
-## 0.2.0 — Phase 1 + Phase 2 + Phase 3 + Phase 4 + Phase 5
+## 0.2.0, Phase 1 + Phase 2 + Phase 3 + Phase 4 + Phase 5
 
 ### Phase 5: build pipeline root cause and fix
 
-**The "build no-op after first call" was a MISDIAGNOSIS.** Builds were
-running correctly on every call; we just weren't capturing the messages
-they emit. Found during a deeper probe round (`MCPTOOLKIT_DEV=1` +
+The "build no-op after first call" was a misdiagnosis. Builds were
+running correctly on every call, but the messages they emit were not
+captured. Found during a deeper probe round (`MCPTOOLKIT_DEV=1` +
 `_eval`) of the message-service API.
 
-What actually happens:
+What happens:
 
-- `system.get_message_categories()` returns `System.Guid` instances, NOT
+- `system.get_message_categories()` returns `System.Guid` instances, not
   category objects with `.get_messages()` methods. Calling
   `cat.get_messages()` on a Guid throws `'Guid' object has no
-  attribute 'get_messages'` — which the previous `_drain_messages`
-  silently swallowed in a try/except. Result: every build returned
-  empty messages, masking the real compiler output.
+  attribute 'get_messages'`, which the previous `_drain_messages`
+  silently swallowed in a try/except. So every build returned
+  empty messages and hid the compiler output.
 - The correct API is `system.get_message_objects(category_guid)` or
   `system.get_messages(category_guid)`. Both take a Guid.
 - The Build category GUID on SP22 is
@@ -1159,7 +1313,7 @@ What actually happens:
   to know about, with their descriptions (discovered at runtime):
     - `97f48d64-…` Build
     - `194b48a9-…` Script Messages
-    - `d4129827-…` Model Context Protocol Server *(our own [mcp] log!)*
+    - `d4129827-…` Model Context Protocol Server (our own [mcp] log)
     - `56a60174-…` Library Manager
     - `40f0865b-…` Devices
     - `936e1a33-…` Application Composer
@@ -1174,7 +1328,7 @@ Fix:
 - **`_clear_build_messages` clears only the Build category** (was
   `Guid.Empty` which would have wiped the Library / Devices / MCP-log
   categories too).
-- **`_classify_severity` recognizes `Severity.Text`** — used for build-
+- **`_classify_severity` recognizes `Severity.Text`**: used for build-
   log section headers like `"------ Build started: ... -------"` and
   `"Typify code..."`. These are mapped to severity `"status"` so they
   don't inflate the info-message counts. Also handles
@@ -1193,11 +1347,11 @@ End-to-end verification on a Standard.project with broken ST in
     - `"The code 'INVALID;' has no effect. Is this the intent?"` (the
       warning)
     - `"Compile complete -- 31 errors, 1 warnings"` (status trailer)
-- After fixing the ST: `build.build` drops to `{errors: 16, warnings: 0}`
-  — the 15 parse errors gone, only the device-not-installed cascade
+- After fixing the ST: `build.build` drops to `{errors: 16, warnings: 0}`.
+  The 15 parse errors are gone and only the device-not-installed cascade
   remains.
 
-**The 16 leftover errors are environmental, not a server bug.** The
+The 16 leftover errors come from the environment, not from a server bug. The
 Standard.project template instantiates a `PLCWinNT` device, and this
 machine doesn't have the `CODESYS Control Win V3` device package
 installed. CODESYS reports `"Device not installed to the system. No
@@ -1208,34 +1362,33 @@ device package is missing. Install the relevant device package via
 APInstaller to make them go away.
 
 `codesys.build.force_recompile` (added in Phase 4) is now mostly
-redundant — `build.build` works correctly on every call. Keeping the
-tool as a power-user escape hatch (forces a fully fresh CODESYS session
-for cases where the in-memory state is suspect) but it shouldn't be
-needed in normal use.
+redundant, because `build.build` works correctly on every call. The
+tool stays for cases where the in-memory state is suspect (it forces a
+fresh CODESYS session), but it shouldn't be needed in normal use.
 
 ### Other Phase 5 changes
 
 - **Dev-ops gate** also accepts a `<workdir>/dev.flag` sentinel file
   (in addition to the `MCPTOOLKIT_DEV=1` env var). Either mechanism
   enables `_introspect` and `_eval`. Useful when you can't restart
-  Claude Desktop to set an env var — just `touch <workdir>/dev.flag`.
+  Claude Desktop to set an env var: run `touch <workdir>/dev.flag`.
 
 ---
 
-## 0.2.0 — Phase 1 + Phase 2 + Phase 3 + Phase 4
+## 0.2.0, Phase 1 + Phase 2 + Phase 3 + Phase 4
 
 ### Phase 3 additions
 
-**New tools (4 — total now 41 registered ops):**
+**New tools (4, total now 41 registered ops):**
 
-- **`codesys.pou.create_folder`** — create a folder under a parent or at
+- **`codesys.pou.create_folder`**: create a folder under a parent or at
   the project root. Use to organize POUs/DUTs/GVLs into a tree. Uses
   positional `create_folder(name)` to dodge phobicdotno's `name=`-kwarg
   bug.
-- **`codesys.pou.create_method`** — create a method on a Function Block
+- **`codesys.pou.create_method`**: create a method on a Function Block
   parent. Pass `return_type` (e.g. `"BOOL"`) or omit for a void method.
   Optionally sets declaration + implementation in the same call.
-- **`codesys.pou.create_property`** — create a property on a Function
+- **`codesys.pou.create_property`**: create a property on a Function
   Block parent. Returns the property container; the Get/Set accessors are
   auto-created as children (set their bodies via `pou.set_text` with
   paths like `FB_Counter/Current/Get`).
@@ -1247,15 +1400,15 @@ helper now filters those candidates by type GUID (task-reference =
 expose `textual_declaration`" when needed. `pou.set_text target="PLC_PRG"`
 now works without forcing a full path.
 
-**Smart path resolution.** `_find_by_path` now resolves the FIRST path
+**Path resolution.** `_find_by_path` now resolves the first path
 component via recursive search (`proj.find`), then walks subsequent
 components as direct children. Three usable syntaxes:
 
-- `"PLC_PRG"` — bare name, recursive lookup (preferred for short paths).
-- `"FB_Counter/Current/Get"` — first component anywhere in tree, rest
+- `"PLC_PRG"`: bare name, recursive lookup (preferred for short paths).
+- `"FB_Counter/Current/Get"`: first component anywhere in tree, rest
   relative to that match. Lets you reference deeply-nested objects
   without spelling out the device/PlcLogic/Application chain.
-- `"/POUs/FB_Counter"` — leading `/` forces root-relative semantics
+- `"/POUs/FB_Counter"`: leading `/` forces root-relative semantics
   (direct children of project root only). Use this when the first
   component has multiple matches in the tree and you specifically want
   one at the top.
@@ -1265,14 +1418,14 @@ components as direct children. Three usable syntaxes:
 `verbose=true`. Default response is small enough for an LLM to reread
 each call without bloating context.
 
-**`codesys.build.force_recompile`** — host-side workaround for the SP22
+**`codesys.build.force_recompile`.** A host-side workaround for the SP22
 build-no-op-after-first-call limitation. Saves the current project,
 kills CODESYS, respawns it, reopens the project, and runs the build.
-Because every fresh CODESYS session's first build is real, this
-delivers a working recompile at the cost of ~30-60s wall-clock. Not for
+The first build of a fresh CODESYS session is real, so this
+gives a working recompile at the cost of ~30 to 60 s wall-clock. Not for
 interactive editing; for CI-style verification after a batch of source
-edits. Implemented purely host-side using the existing `manager.stop()`
-and `ensure_started()` machinery — no new watcher op.
+edits. Implemented host-side using the existing `manager.stop()`
+and `ensure_started()` machinery, with no new watcher op.
 
 **`pou.create_folder` summary fix.** `parent.create_folder(name)` on SP22
 returns None (void method), not the folder ScriptObject. The handler now
@@ -1281,32 +1434,32 @@ the response payload has the correct name/guid/type instead of empty
 strings.
 
 **Dev ops gating.** `_introspect` and `_eval` (the diagnostic ops used
-heavily during Phase 1-3) now register only when `MCPTOOLKIT_DEV=1` is
+heavily during Phase 1 to 3) now register only when `MCPTOOLKIT_DEV=1` is
 set in the environment. Default registry is 39 production ops; with
-dev=1 it's 41. `_eval` is powerful enough to evaluate arbitrary
-IronPython in the watcher's namespace — fine for local development on
-your own machine, but you don't want it exposed by default in any
+dev=1 it's 41. `_eval` can evaluate arbitrary
+IronPython in the watcher's namespace. That is fine for local development
+on your own machine, but it should not be exposed by default in a
 deployed setting.
 
 ### Phase 3 deferred to Phase 4
 
 - **`build.build` no-op investigation.** Confirmed: first build per
   CODESYS session takes ~1.3s (real compile, fresh project), subsequent
-  builds return in 17–60ms with no errors or messages even when
+  builds return in 17 to 60 ms with no errors or messages even when
   `pou.set_text` writes broken ST. `app.build`/`rebuild`/`generate_code`/
   `clean`+`build`/`system.commands['Build'].execute()` all no-op the
   same way. `app.get_signature_crc()` reports "No compile context found
   for application PLCWinNT.Plc Logic.Application" on the non-fresh path.
   `proj.dirty` does flip to True after `pou.set_text` (so the dirty mark
   works) but builds skip anyway. Close+reopen the project mid-session
-  produced 234ms — neither full no-op nor full compile — so SOMETHING is
-  happening, just not error generation. Likely needs a different API
+  produced 234ms, which is neither a full no-op nor a full compile, so
+  something is happening, but not error generation. Likely needs a different API
   entry point that explicitly establishes the compile context, or the
   build is async-queued onto a UI dispatcher that requires a message-
   loop pump we can't issue from inside the watcher's UI-thread script.
-- **`OnlineChangeOption` mapping in `online_h.py`** — still misaligned
+- **`OnlineChangeOption` mapping in `online_h.py`**: still misaligned
   for online tools. Defer with online (needs PLC).
-- **`codesys_version` cosmetic** — still reports `"0.0"`.
+- **`codesys_version` cosmetic**: still reports `"0.0"`.
 - **`pou.create_folder` summary** returns `{name: "<unnamed>", guid: ""}`
   even though the folder is correctly created and visible in
   `project.tree`. Looks like the wrapper returned from `create_folder`
@@ -1314,7 +1467,7 @@ deployed setting.
 
 ---
 
-## 0.2.0 — Phase 1 + Phase 2 (complete)
+## 0.2.0, Phase 1 + Phase 2 (complete)
 
 Worked end-to-end against a live CODESYS V3.5 SP22 Patch 1 install. The
 inherited 0.1.0 scaffold parsed clean but had never been run; this version
@@ -1322,7 +1475,7 @@ turns it into a working server.
 
 ### Headline new capability
 
-- **`codesys.project.create_standard`** — creates a project from CODESYS's
+- **`codesys.project.create_standard`**: creates a project from CODESYS's
   built-in `Templates/Standard.project` (Device + Plc Logic + Application +
   MainTask + PLC_PRG). Replaces the previous empty-shell `project.create`
   as the right starting point for anything that needs to compile or run.
@@ -1333,7 +1486,7 @@ turns it into a working server.
 
 - **Lazy CODESYS spawn.** `_serve()` no longer awaits `manager.start()`
   during `initialize`. The first MCP `initialize` request has a 60s client
-  timeout; CODESYS takes 30–90s to load, so init was always timing out.
+  timeout; CODESYS takes 30 to 90 s to load, so init was always timing out.
   Spawn now runs lazily inside `call_tool` via a new
   `WatcherManager.ensure_started()` (async-locked, idempotent).
   `mcptoolkit_for_codesys/server.py`, `mcptoolkit_for_codesys/watcher_manager.py`,
@@ -1349,10 +1502,10 @@ turns it into a working server.
 
 ### Architecture fixes (watcher)
 
-- **`register_injected(globals())` bridge** — biggest single bug. CODESYS
+- **`register_injected(globals())` bridge**: the biggest bug. CODESYS
   injects scripting globals (`projects`, `system`, `online`,
   `device_repository`, `librarymanager`, all the enums) into the runscript
-  module's globals — NOT into `__builtin__`. Imported helper modules
+  module's globals, not into `__builtin__`. Imported helper modules
   couldn't see them, so every handler going through `_codesys_helpers._g`
   failed with "CODESYS global 'X' not found". `watcher.py` now calls
   `_codesys_helpers.register_injected(globals())` at startup so the bridge
@@ -1362,14 +1515,14 @@ turns it into a working server.
   and other CLR/COM values into json-serializable Python. Applied to every
   result before `json.dumps` in the watcher's `_process_one`. Preempts
   phobicdotno's known `compile_messages` long-serialization bug.
-- **`_introspect` op** — diagnostic only. Returns `dir()` and type info for
+- **`_introspect` op**: diagnostic only. Returns `dir()` and type info for
   a list of named globals. Used during the smoke test to discover the
   actual API surface SP22 exposes (vs. what the 0.1.0 code assumed).
   Callable via direct file IPC (not via MCP) to avoid Claude Desktop
   registration churn during development.
-- **`_eval` op** — diagnostic only. Evaluates a Python expression or runs
+- **`_eval` op**: diagnostic only. Evaluates a Python expression or runs
   a script inside the watcher's namespace with all injected globals
-  available. The single most valuable tool for figuring out the Script API
+  available. The most useful tool for working out the Script API
   during development.
 
 ### Enum drift fixes (watcher)
@@ -1391,15 +1544,15 @@ Verified at runtime via the diagnostic ping's `enum_members` field.
 ### Build pipeline fixes
 
 - **`_find_application`** rewritten. The previous version walked
-  `proj.get_children` looking for `"application"` substring in `ch.type`
-  — but `type` returns a GUID string, not a name. Worse, the walked
+  `proj.get_children` looking for `"application"` substring in `ch.type`,
+  but `type` returns a GUID string, not a name. Also, the walked
   ScriptObject doesn't have the build extension methods on it (only the
   generic IScriptObject interface). The fix uses `proj.active_application`,
-  which returns the SAME application but with the build extensions
+  which returns the same application but with the build extensions
   resolvable via dynamic dispatch. For multi-application projects,
   `proj.set_active_application(target)` then return `active_application`.
 - **Message service drift.** `_drain_messages` was calling
-  `system.get_message_service().get_message_categories()` — but
+  `system.get_message_service().get_message_categories()`, but
   `system.get_message_service()` doesn't exist on SP22. The message
   accessors are direct methods on `system`: `get_message_objects()`,
   `get_messages()`, `get_message_categories()`, `clear_messages()`.
@@ -1422,12 +1575,12 @@ Verified at runtime via the diagnostic ping's `enum_members` field.
   that should fail compilation. Investigated mechanisms: `app.build()`
   returns None, `app.rebuild()` same, `app.clean()` + `app.build()` same,
   `system.commands['Build'].execute()` same, `app.generate_code()` same.
-  Smoking gun: probing `app.get_signature_crc()` directly returns
-  *"No compile context found for application PLCWinNT.Plc Logic.Application"*
-  — the compile context isn't being established. Likely root cause is one
+  The clue: probing `app.get_signature_crc()` directly returns
+  *"No compile context found for application PLCWinNT.Plc Logic.Application"*,
+  so the compile context isn't being established. Likely root cause is one
   of: (a) the application needs to be opened via a different API path that
   initializes the compile context, (b) builds are queued onto a UI thread
-  dispatcher that requires a `process_messageloop()` pump after — but
+  dispatcher that requires a `process_messageloop()` pump after, but
   pumping from inside the watcher's UI-thread runscript deadlocks. Need a
   fresh look in Phase 3.
 - **`pou.find_object` ambiguity.** A Standard.project contains two
@@ -1438,7 +1591,7 @@ Verified at runtime via the diagnostic ping's `enum_members` field.
   task-reference share a name.
 - **`OnlineChangeOption` mapping in `online_h.py` is misaligned.** The
   handler expected members like `login_on_download_no_change_no_oc` but
-  the real enum is `Force`/`Keep`/`Never`/`Try` — completely different
+  the real enum is `Force`/`Keep`/`Never`/`Try`, a different
   shape (login modes vs. online-change behavior). Won't matter until
   online tools are exercised against a PLC; defer.
 - **Pou ring-1 gaps.** `pou.create_property`, `pou.create_method`,
@@ -1462,11 +1615,11 @@ on SP22:
 - `Severity` enum has the expected `Information`/`Warning`/`Error` members
   (plus extras: `FatalError`, `SuppressedInformation`, `SuppressedWarning`,
   `Text`). The fallback `_Sev` class in `scripts/watcher.py` is never
-  exercised — `Severity` is always injected.
+  exercised, because `Severity` is always injected.
 - `DutType`, `OnlineChangeOption`, `ResetOption` all exist as injected
   globals; only the member-name casing was wrong (now fixed for the first
   three; OnlineChangeOption is more involved, deferred).
-- SP21 P5 supposedly removed `system.execute_on_primary_thread` — but SP22
+- SP21 P5 supposedly removed `system.execute_on_primary_thread`, but SP22
   still has it listed on `system`. We don't use it (the threading model
   forbids it), but the absence-of-method assumption in the README is no
   longer accurate.
@@ -1482,10 +1635,10 @@ parsing fix, the `project.create_standard` tool registration):
 3. The new tool `codesys.project.create_standard` appears in the tool list.
 
 Watcher-side changes are picked up automatically on the next CODESYS
-spawn — `_stage_scripts` re-copies the source on every `start()`.
+spawn, because `_stage_scripts` re-copies the source on every `start()`.
 
 The diagnostic `_eval` and `_introspect` ops registered in the watcher are
 not exposed as MCP tools (they don't have host-side `ToolSpec`s). They
 remain callable via direct file IPC (write a command JSON into
-`<workdir>/commands/`) which is intentional — useful for development but
-not for LLM clients.
+`<workdir>/commands/`). That is intentional: they are useful for
+development but not for LLM clients.

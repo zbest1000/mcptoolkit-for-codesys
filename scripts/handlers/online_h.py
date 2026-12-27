@@ -165,13 +165,19 @@ def op_login(args):
         msg = str(exc)
         low = msg.lower()
         creds_given = bool(args.get("username"))
+        if "compile error" in low:
+            # CODESYS words this as "Login failed: Compile errors occurred",
+            # which the check below would take for a password problem.
+            raise RuntimeError(
+                "Login failed: the application does not compile. Run build.build, "
+                "fix the errors it lists, then log in again. [detail: " + msg[:300] + "]")
         # Auth/policy failures should steer the caller to ASK THE USER for
         # credentials rather than invent any. We never auto-create a user here.
         if any(k in low for k in ("password", "credential", "user name",
                                   "username", "authentication", "not authorized",
                                   "login failed")):
             hint = (
-                " — the runtime requires authentication. Ask the USER for the "
+                ". The runtime requires authentication. Ask the USER for the "
                 "device username and password and pass them as `username`/"
                 "`password`. Do NOT invent credentials. To CREATE a new device "
                 "user on a fresh runtime, the user must explicitly opt in via "
@@ -180,7 +186,7 @@ def op_login(args):
             )
             if creds_given:
                 hint = (
-                    " — the supplied credentials were rejected (wrong user/"
+                    ". The supplied credentials were rejected (wrong user/"
                     "password, or password fails the runtime policy). Ask the "
                     "USER to confirm the correct device credentials."
                 )
@@ -209,9 +215,33 @@ def op_logout(args):
 
 @_registry.handler("online.start")
 def op_start(args):
-    _, oapp = _online_app(args)
+    app, oapp = _online_app(args)
+    if _start_with_breakpoints(app):
+        h.system_obj().delay(300)
+        return {"started": True, "state": str(getattr(oapp, "application_state", "")),
+                "note": "Breakpoints are set: the application halts when it reaches "
+                        "one. online.where shows where it stands."}
     oapp.start()
     return {"started": True, "state": str(getattr(oapp, "application_state", ""))}
+
+
+def _start_with_breakpoints(app):
+    """Start without waiting for the run state, when breakpoints are set.
+
+    The script interface's start() waits until the application reports
+    "run". With a breakpoint in the first cycle it halts before that, and
+    start() fails with a timeout a minute later. The IDE's own start
+    returns at once. False means: nothing was done, start the normal way.
+    """
+    try:
+        from handlers import internal_h
+        bpm = internal_h._service("_3S.CoDeSys.Breakpoints.IBPManager")
+        if not list(bpm.GetBreakpoints(app.guid)):
+            return False
+        internal_h._system_instance("OnlineMgr").GetApplication(app.guid).Start()
+        return True
+    except Exception:
+        return False
 
 
 @_registry.handler("online.stop")
@@ -609,3 +639,205 @@ def op_watch(args):
         "summary": dict((e, h.series_summary(columns[e])) for e in exprs),
         "samples": samples,
     }
+
+
+# The IDE's "Single Cycle" command (Debug menu). The script API has no call
+# for it, so the command itself is run. It acts on the active application.
+_SINGLE_CYCLE_NAMES = ("Single Cycle", "Einzelzyklus")
+
+
+def _single_cycle_command():
+    for cmd in h.system_obj().commands:
+        try:
+            if str(cmd.name) in _SINGLE_CYCLE_NAMES:
+                return cmd
+        except Exception:
+            continue
+    return None
+
+
+@_registry.handler("online.single_cycle")
+def op_single_cycle(args):
+    """Run the application for one cycle, then stop again."""
+    app, oapp = _online_app(args)
+    if not oapp.is_logged_in:
+        raise RuntimeError("online.single_cycle: not logged in. Log in first.")
+    state = str(getattr(oapp, "application_state", "")).lower()
+    if state.endswith("run"):
+        raise RuntimeError(
+            "online.single_cycle: the application is running. Stop it first; "
+            "a single cycle is run from the stopped state.")
+    proj = h.resolve_project(args)
+    active = getattr(proj, "active_application", None)
+    if active is None or str(active.guid) != str(app.guid):
+        raise RuntimeError(
+            "online.single_cycle: the IDE runs a single cycle on the active "
+            "application, and that is not %s. Nothing was done."
+            % _target(app)["application"])
+    cmd = _single_cycle_command()
+    if cmd is None:
+        raise RuntimeError("online.single_cycle: this CODESYS has no 'Single Cycle' command.")
+    cycles = max(1, min(int(args.get("cycles") or 1), 100))
+    done = 0
+    for _ in range(cycles):
+        cmd.execute()
+        # The command returns before the cycle has run. Wait for the
+        # application to be stopped again, or the next cycle is swallowed.
+        if not _wait_stopped(oapp, 10.0):
+            raise RuntimeError(
+                "online.single_cycle: after %d of %d cycles the application did "
+                "not return to stop (state: %s). It may be at a breakpoint or "
+                "in an endless loop." % (done, cycles,
+                                         str(getattr(oapp, "application_state", ""))))
+        done += 1
+    return {"cycles_run": done, "state": str(getattr(oapp, "application_state", "")),
+            "target": _target(app)}
+
+
+def _wait_stopped(oapp, timeout_s):
+    import time
+    system = h.system_obj()
+    end = time.time() + timeout_s
+    first = True
+    while time.time() < end:
+        # system.delay keeps the IDE's message loop running, which the state
+        # change needs; a plain sleep would block it.
+        try:
+            system.delay(50 if first else 100)
+        except Exception:
+            time.sleep(0.1)
+        first = False
+        state = str(getattr(oapp, "application_state", "")).lower()
+        if state.endswith("stop"):
+            return True
+    return False
+
+
+# ---------------------------------------------------------------------------
+# Test cases in simulation
+# ---------------------------------------------------------------------------
+
+def _iec(value):
+    if isinstance(value, bool):
+        return "TRUE" if value else "FALSE"
+    return str(value)
+
+
+@_registry.handler("online.test")
+def op_test(args):
+    """Run test cases against the simulated application: set inputs, run
+    exact cycles, compare values."""
+    cases = args.get("cases") or []
+    if not isinstance(cases, list) or not cases:
+        raise RuntimeError("online.test: 'cases' is required: a list of test cases.")
+    if len(cases) > 100:
+        raise RuntimeError("online.test: at most 100 cases per call.")
+    app, oapp = _online_app(args)
+    if not oapp.is_logged_in:
+        raise RuntimeError("online.test: not logged in. Log in first.")
+    target = _target(app)
+    if not target.get("simulation"):
+        raise RuntimeError(
+            "online.test: refused. Tests write values and run cycles, and this "
+            "application is connected to a controller (%s), not to the "
+            "simulation. Switch the device to simulation mode "
+            "(device.set_communication with simulation: true) and log in again."
+            % target.get("address", "?"))
+    if str(getattr(oapp, "application_state", "")).lower().endswith("run"):
+        raise RuntimeError("online.test: the application is running. Stop it first; "
+                           "a test runs exact cycles from the stopped state.")
+    stop_on_fail = bool(args.get("stop_on_fail", False))
+    results, passed, failed, cycles_total = [], 0, 0, 0
+    task_names = _task_names(app)
+
+    def mismatches(step, case, number):
+        found = []
+        tolerance = step.get("tolerance", case.get("tolerance", 0))
+        for expr, expected in (step.get("expect") or {}).items():
+            try:
+                actual = str(oapp.read_value(expr))
+            except Exception as exc:  # noqa: BLE001
+                found.append({"step": number + 1, "expression": expr, "expected": expected,
+                              "error": "not readable: " + str(exc)[:160]})
+                continue
+            if not h.values_match(actual, expected, tolerance):
+                found.append({"step": number + 1, "expression": expr,
+                              "expected": expected, "actual": actual})
+        return found
+    for index, case in enumerate(cases):
+        name = case.get("name") or "case %d" % (index + 1)
+        steps = case.get("steps")
+        if not steps:
+            steps = [dict((k, case[k]) for k in ("set", "cycles", "expect", "tolerance", "until")
+                          if k in case)]
+        failures, error = [], None
+        try:
+            if case.get("reset", True):
+                op_reset(dict(args, kind="cold"))
+            for number, step in enumerate(steps):
+                values = step.get("set") or {}
+                if values:
+                    _commit_values(oapp, dict((k, _iec(v)) for k, v in values.items()),
+                                   oapp.write_prepared_values, "test", False)
+                cycles = min(int(step.get("cycles", 1)), 100)
+                if step.get("until"):
+                    # Cycle until the expectations hold, at most `cycles` times.
+                    wrong = mismatches(step, case, number)
+                    used = 0
+                    while wrong and used < cycles:
+                        op_single_cycle(dict(args, cycles=1))
+                        used += 1
+                        cycles_total += 1
+                        wrong = mismatches(step, case, number)
+                    for row in wrong:
+                        row["after_cycles"] = used
+                    failures.extend(wrong)
+                    continue
+                if cycles > 0:
+                    op_single_cycle(dict(args, cycles=cycles))
+                    cycles_total += cycles
+                failures.extend(mismatches(step, case, number))
+        except Exception as exc:  # noqa: BLE001
+            error = str(exc)[:400]
+        ok = not failures and error is None
+        row = {"name": name, "passed": ok}
+        if failures:
+            row["failures"] = failures
+        if error is not None:
+            row["error"] = error
+        results.append(row)
+        if ok:
+            passed += 1
+        else:
+            failed += 1
+            if stop_on_fail:
+                break
+    out = {"passed": passed, "failed": failed, "not_run": len(cases) - len(results),
+           "all_passed": failed == 0 and len(results) == len(cases),
+           "cycles_run": cycles_total, "cases": results, "target": target,
+           "state": str(getattr(oapp, "application_state", ""))}
+    if len(task_names) > 1:
+        out["warning"] = (
+            "The application has %d tasks (%s). A single cycle runs the task "
+            "that is due, so not every cycle runs every task: `cycles` is an "
+            "upper bound for one task, not an exact count. Use `until: true` "
+            "in a step to cycle until its expectations hold."
+            % (len(task_names), ", ".join(task_names)))
+    return out
+
+
+def _task_names(app):
+    names = []
+
+    def visit(o):
+        try:
+            children = list(o.get_children(False))
+        except Exception:
+            children = []
+        for ch in children:
+            if str(getattr(ch, "type", "")).lower() == "98a2708a-9b18-4f31-82ed-a1465b24fa2d":
+                names.append(h._safe_name(ch))
+            visit(ch)
+
+    visit(app)
+    return names

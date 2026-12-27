@@ -16,10 +16,10 @@ async def _call(ctx: ToolContext, op: str, args: dict[str, Any], timeout: float 
 # "confirm destructive actions" pattern, enforced at the MCP boundary before
 # anything reaches CODESYS.
 _CONFIRM_REQUIRED = {
-    "online.start": "START the PLC application — the controlled equipment may move/run",
+    "online.start": "START the PLC application: the controlled equipment may move/run",
     "online.reset": "RESET the PLC application",
-    "online.write": "WRITE values to the LIVE PLC — can change outputs / move actuators",
-    "online.force": "FORCE values on the LIVE PLC — overrides program logic on outputs",
+    "online.write": "WRITE values to the LIVE PLC: can change outputs / move actuators",
+    "online.force": "FORCE values on the LIVE PLC: overrides program logic on outputs",
 }
 
 # What each kind of reset does, for the confirmation message. The watcher's
@@ -186,6 +186,10 @@ def _cred_props() -> dict:
 REGISTRY.register(ToolSpec(
     name="codesys.online.login",
     description=(
+        "On a device in simulation this always works. A REAL controller is "
+        "out of reach unless the person started the server with --plc-access "
+        "monitor or control (see codesys.info); otherwise the call returns "
+        "PlcAccessDenied. "
         "Log into the target device. Destructive unless `mode` is `keep`: "
         "every other mode changes the program on the controller and so "
         "requires `confirm: true`. Ask the user before confirming.\n"
@@ -204,7 +208,7 @@ REGISTRY.register(ToolSpec(
         "has several (by app name OR owning device name).\n"
         "\n"
         "CREDENTIALS: if the runtime requires authentication, pass `username` and "
-        "`password`. ALWAYS obtain these from the user — never invent, guess, "
+        "`password`. ALWAYS obtain these from the user. Never invent, guess, "
         "default, or reuse a hardcoded value. If you don't have them and login "
         "fails on auth, ASK THE USER for the device username and password and "
         "retry. Creating a NEW device user (on a fresh runtime with none) is a "
@@ -239,21 +243,21 @@ REGISTRY.register(ToolSpec(
                 "type": "boolean",
                 "description": (
                     "Must be true for any mode but `keep`, and for "
-                    "`delete_foreign_apps` — acknowledges the program on "
+                    "`delete_foreign_apps`: acknowledges the program on "
                     "the controller is changed."
                 ),
             },
             "username": {
                 "type": "string",
                 "description": (
-                    "Device user to authenticate as — supplied BY THE USER. "
+                    "Device user to authenticate as, supplied BY THE USER. "
                     "Never auto-generate or default this."
                 ),
             },
             "password": {
                 "type": "string",
                 "description": (
-                    "Device password — supplied BY THE USER. Never invent one. "
+                    "Device password, supplied BY THE USER. Never invent one. "
                     "Must satisfy the runtime policy (8+ chars, "
                     "upper+lower+digit+special) for new accounts."
                 ),
@@ -263,7 +267,7 @@ REGISTRY.register(ToolSpec(
                 "default": False,
                 "description": (
                     "Create `username` as the initial device user if the runtime "
-                    "has none. Off by default — only enable when the user has "
+                    "has none. Off by default. Only enable when the user has "
                     "explicitly asked to provision a new account, using "
                     "credentials they chose."
                 ),
@@ -284,7 +288,7 @@ REGISTRY.register(ToolSpec(
         "from login. A fresh CODESYS SP22 soft PLC ships with no user and "
         "enforces a password policy (8+ chars, upper+lower+digit+special).\n"
         "\n"
-        "ALWAYS get `username` and `password` FROM THE USER — never generate, "
+        "ALWAYS get `username` and `password` FROM THE USER. Never generate, "
         "guess, or hardcode them. `setup_initial_user` (default false) actually "
         "CREATES `username` on the runtime if it has none; only enable it when "
         "the user has explicitly asked to provision that account, with a "
@@ -329,7 +333,7 @@ REGISTRY.register(ToolSpec(
             "dry_run": _DRY_RUN,
             "confirm": {
                 "type": "boolean",
-                "description": "Must be true — acknowledges the PLC will run.",
+                "description": "Must be true: acknowledges the PLC will run.",
             },
             **_common(),
         },
@@ -370,7 +374,7 @@ REGISTRY.register(ToolSpec(
             "dry_run": _DRY_RUN,
             "confirm": {
                 "type": "boolean",
-                "description": "Must be true — acknowledges the reset; what it clears depends on `kind`.",
+                "description": "Must be true: acknowledges the reset; what it clears depends on `kind`.",
             },
             **_common(),
         },
@@ -437,7 +441,7 @@ REGISTRY.register(ToolSpec(
             "discard_prepared": _DISCARD_PREPARED,
             "confirm": {
                 "type": "boolean",
-                "description": "Must be true — acknowledges this changes live PLC values.",
+                "description": "Must be true: acknowledges this changes live PLC values.",
             },
             **_common(),
         },
@@ -470,7 +474,7 @@ REGISTRY.register(ToolSpec(
             "discard_prepared": _DISCARD_PREPARED,
             "confirm": {
                 "type": "boolean",
-                "description": "Must be true — forcing overrides program logic on live outputs.",
+                "description": "Must be true: forcing overrides program logic on live outputs.",
             },
             **_common(),
         },
@@ -496,7 +500,7 @@ REGISTRY.register(ToolSpec(
     name="codesys.online.snapshot",
     description=(
         "Read several live expressions at one instant, returning "
-        "`{timestamp, application_state, values}` — a monitoring snapshot. "
+        "`{timestamp, application_state, values}`, a monitoring snapshot. "
         "For a struct or array, list each member/element expression "
         "(`PLC_PRG.st.member`, `arr[1]`); SP22 returns one string per "
         "expression. Read-only."
@@ -573,4 +577,262 @@ REGISTRY.register(ToolSpec(
     description="Embed the project source archive on the target device.",
     input_schema={"type": "object", "properties": _common(), "additionalProperties": False},
     handler=lambda ctx, args: _call(ctx, "online.source_download", args, 600.0),
+))
+
+
+async def _single_cycle(ctx: ToolContext, args: dict[str, Any]) -> str:
+    args = dict(args or {})
+    if not bool(args.pop("confirm", False)):
+        return error_envelope(
+            "ConfirmationRequired",
+            "This will RUN the PLC application for one cycle: inputs are read "
+            "and outputs are written, so controlled equipment may move. "
+            "Re-call with confirm: true to proceed.",
+            requires="confirm: true",
+        )
+    return format_result(await ctx.ipc.call("online.single_cycle", args, timeout_s=60.0))
+
+
+REGISTRY.register(ToolSpec(
+    name="codesys.online.single_cycle",
+    description=(
+        "Run the logged-in, stopped application for exactly one cycle (or "
+        "`cycles` of them, one after the other), then leave it stopped. For "
+        "stepping through logic and reading the values in between. "
+        "Physical-impact: each cycle reads inputs and writes outputs, so it "
+        "requires `confirm: true`. It works on the IDE's active application."
+    ),
+    input_schema={
+        "type": "object",
+        "properties": {
+            "cycles": {"type": "integer", "default": 1, "minimum": 1, "maximum": 100},
+            "confirm": {"type": "boolean",
+                        "description": "Must be true: acknowledges the PLC will run a cycle."},
+            **_common(),
+        },
+        "additionalProperties": False,
+    },
+    handler=_single_cycle,
+))
+
+
+# ---------------------------------------------------------------------------
+# Breakpoints, stepping, device log.
+#
+# These go through components of the IDE that CODESYS does not document for
+# scripting (see scripts/handlers/internal_h.py). They answer "not available"
+# on a CODESYS version that lacks them.
+# ---------------------------------------------------------------------------
+
+def _gated(op: str, warning: str, timeout: float):
+    async def handler(ctx: ToolContext, args: dict[str, Any]) -> str:
+        args = dict(args or {})
+        if not bool(args.pop("confirm", False)):
+            return error_envelope("ConfirmationRequired", warning, requires="confirm: true")
+        return format_result(await ctx.ipc.call(op, args, timeout_s=timeout))
+    return handler
+
+
+async def _plain(ctx: ToolContext, op: str, args: dict[str, Any], timeout: float) -> str:
+    return format_result(await ctx.ipc.call(op, dict(args or {}), timeout_s=timeout))
+
+
+REGISTRY.register(ToolSpec(
+    name="codesys.online.set_breakpoint",
+    description=(
+        "Set a breakpoint on a line of a POU's Structured Text "
+        "implementation. Physical-impact: when the application reaches the "
+        "line it HALTS, and its outputs stop being updated until it is "
+        "resumed, so it requires `confirm: true`. Use it in simulation or "
+        "on a machine that may stop. `line` has to hold a statement; the "
+        "error names the lines that do. Then `online.where` shows where the "
+        "application stands, `online.step` goes on line by line, "
+        "`online.start` resumes, `online.clear_breakpoint` removes it."
+    ),
+    input_schema={
+        "type": "object",
+        "required": ["target", "line"],
+        "properties": {
+            "target": {"type": "string", "description": "The POU, method or action."},
+            "line": {"type": "integer", "minimum": 1,
+                     "description": "Line of the implementation, from 1."},
+            "confirm": {"type": "boolean",
+                        "description": "Must be true: acknowledges the application will halt."},
+            **_common(),
+        },
+        "additionalProperties": False,
+    },
+    handler=_gated(
+        "online.set_breakpoint",
+        "A breakpoint HALTS the application when it is reached: the program "
+        "stops and outputs are no longer updated. Controlled equipment may "
+        "stop in an unsafe position. Re-call with confirm: true to proceed.",
+        60.0),
+))
+
+
+REGISTRY.register(ToolSpec(
+    name="codesys.online.clear_breakpoint",
+    description=(
+        "Remove a breakpoint (`target` and `line`), every breakpoint of one "
+        "POU (`target` alone), or all of them (`all: true`). A halted "
+        "application stays halted until `online.start`."
+    ),
+    input_schema={
+        "type": "object",
+        "properties": {
+            "target": {"type": "string"},
+            "line": {"type": "integer", "minimum": 1},
+            "all": {"type": "boolean", "default": False},
+            **_common(),
+        },
+        "additionalProperties": False,
+    },
+    handler=lambda ctx, args: _plain(ctx, "online.clear_breakpoint", args, 60.0),
+))
+
+
+REGISTRY.register(ToolSpec(
+    name="codesys.online.breakpoints",
+    description="List the breakpoints set in the application, with their line of code.",
+    input_schema={
+        "type": "object",
+        "properties": {**_common()},
+        "additionalProperties": False,
+    },
+    handler=lambda ctx, args: _plain(ctx, "online.breakpoints", args, 60.0),
+))
+
+
+REGISTRY.register(ToolSpec(
+    name="codesys.online.where",
+    description=(
+        "Where a halted application stands: the POU, the line and its code, "
+        "the instance, and which steps are possible. For a running "
+        "application it says so. With breakpoints set it waits up to "
+        "`wait_ms` for the application to reach one."
+    ),
+    input_schema={
+        "type": "object",
+        "properties": {
+            "wait_ms": {"type": "integer", "default": 1000, "minimum": 0, "maximum": 10000},
+            **_common(),
+        },
+        "additionalProperties": False,
+    },
+    handler=lambda ctx, args: _plain(ctx, "online.where", args, 60.0),
+))
+
+
+REGISTRY.register(ToolSpec(
+    name="codesys.online.step",
+    description=(
+        "Step a halted application: `over` the current line, `into` the "
+        "call on it, or `out` of the current POU. Physical-impact: the code "
+        "it runs writes outputs, so it requires `confirm: true`. Returns "
+        "where the application stands afterwards. Read values in between "
+        "with `online.read`."
+    ),
+    input_schema={
+        "type": "object",
+        "properties": {
+            "kind": {"type": "string", "enum": ["over", "into", "out"], "default": "over"},
+            "confirm": {"type": "boolean",
+                        "description": "Must be true: acknowledges code will run."},
+            **_common(),
+        },
+        "additionalProperties": False,
+    },
+    handler=_gated(
+        "online.step",
+        "A step RUNS code of the PLC application: outputs may change and "
+        "controlled equipment may move. Re-call with confirm: true to proceed.",
+        60.0),
+))
+
+
+REGISTRY.register(ToolSpec(
+    name="codesys.online.device_log",
+    description=(
+        "Read the controller's log: time, severity, component and text of "
+        "each entry, newest last. Needs a login. `min_severity` (info, "
+        "warning, error, exception) and `contains` narrow it; `limit` caps "
+        "it to the newest entries."
+    ),
+    input_schema={
+        "type": "object",
+        "properties": {
+            "limit": {"type": "integer", "default": 100, "minimum": 1, "maximum": 1000},
+            "min_severity": {"type": "string",
+                             "enum": ["info", "warning", "error", "exception"]},
+            "contains": {"type": "string"},
+            "logger": {"type": "string", "description": "Default: the controller's first log."},
+            **_common(),
+        },
+        "additionalProperties": False,
+    },
+    handler=lambda ctx, args: _plain(ctx, "online.device_log", args, 90.0),
+))
+
+
+_TEST_STEP = {
+    "set": {"type": "object",
+            "description": "Values to write first: {expression: value}."},
+    "cycles": {"type": "integer", "minimum": 0, "maximum": 100, "default": 1,
+               "description": "Cycles to run after writing."},
+    "expect": {"type": "object",
+               "description": "Values to compare afterwards: {expression: value}."},
+    "tolerance": {"type": "number", "description": "Allowed difference for numbers."},
+    "until": {"type": "boolean", "default": False,
+              "description": "Cycle until `expect` holds, at most `cycles` times, "
+                             "instead of exactly `cycles` times."},
+}
+
+
+REGISTRY.register(ToolSpec(
+    name="codesys.online.test",
+    description=(
+        "Run test cases against the application in SIMULATION: for each case, "
+        "write inputs (`set`), run an exact number of `cycles`, and compare "
+        "values (`expect`). Returns pass or fail per case with the actual "
+        "values. Refused unless the device is in simulation mode, so it "
+        "cannot reach a real controller. Each case starts from a cold reset "
+        "unless `reset: false`. A case with several phases uses `steps`, a "
+        "list of `{set, cycles, expect}`. Expressions are written as for "
+        "`online.read` (`PLC_PRG.fbMotor.xRun`). Numbers compare as numbers "
+        "(`5` equals `INT#5`, `true` equals `TRUE`). Cycles run as fast as "
+        "the simulation goes, so a timer needs real time: for time-based "
+        "logic, make the time an input of the block under test. With more "
+        "than one task (a visualization adds one) a single cycle runs the "
+        "task that is due, so `cycles` is not an exact count for one task: "
+        "use `until: true` in a step to cycle until `expect` holds. The "
+        "result carries a warning then. Needs a login and a stopped "
+        "application."
+    ),
+    input_schema={
+        "type": "object",
+        "required": ["cases"],
+        "properties": {
+            "cases": {
+                "type": "array", "minItems": 1, "maxItems": 100,
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string"},
+                        "reset": {"type": "boolean", "default": True,
+                                  "description": "Cold reset before the case."},
+                        "steps": {"type": "array", "items": {
+                            "type": "object", "properties": dict(_TEST_STEP),
+                            "additionalProperties": False}},
+                        **_TEST_STEP,
+                    },
+                    "additionalProperties": False,
+                },
+            },
+            "stop_on_fail": {"type": "boolean", "default": False},
+            **_common(),
+        },
+        "additionalProperties": False,
+    },
+    handler=lambda ctx, args: _plain(ctx, "online.test", args, 600.0),
 ))

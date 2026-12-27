@@ -42,6 +42,11 @@ HIGHLIGHTS = [
     ("Try it without a PLC",
      "Simulation mode runs the application inside CODESYS. Log in, start, "
      "read, write and watch values with no hardware."),
+    ("Real controllers are off by default",
+     "Out of the box the tools reach simulation only. You choose at start "
+     "whether the assistant may read a real controller or change it. "
+     "Changing one needs the controller named and an operator who types a "
+     "passphrase on the computer itself."),
     ("Safe on live equipment",
      "Starting, resetting, writing, forcing and a login that downloads need "
      "an explicit confirm. A dry run shows what a call would do, and on "

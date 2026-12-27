@@ -60,7 +60,7 @@ REGISTRY.register(ToolSpec(
         "Set a task's type and scheduling. `kind` is the task type; an "
         "`event` or `status` task is triggered by the BOOL variable named in "
         "`event`. `interval` is an IEC TIME literal "
-        "(`\"t#100ms\"`), `priority` a number 0–31 (sent as a string). "
+        "(`\"t#100ms\"`), `priority` a number 0 to 31 (sent as a string). "
         "`watchdog_enabled` / `watchdog_time` configure the watchdog. `name` "
         "selects the task (default the only one). Returns before/after per "
         "field."
@@ -72,7 +72,7 @@ REGISTRY.register(ToolSpec(
             "kind": _KIND,
             "event": _EVENT,
             "interval": {"type": "string", "description": "IEC TIME, e.g. 't#100ms'."},
-            "priority": {"type": ["integer", "string"], "description": "0–31."},
+            "priority": {"type": ["integer", "string"], "description": "0 to 31."},
             "watchdog_enabled": {"type": "boolean"},
             "watchdog_time": {"type": "string", "description": "IEC TIME for the watchdog."},
             **_common(),
