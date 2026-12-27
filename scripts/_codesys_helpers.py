@@ -1746,3 +1746,36 @@ def visu_spec_problems(spec, types, adding):
                 isinstance(p, (list, tuple)) and len(p) == 2 for p in points):
             problems.append("'points' is a list of [x, y] pairs")
     return problems
+
+
+# ---------------------------------------------------------------------------
+# Alarms
+# ---------------------------------------------------------------------------
+ALARM_OBSERVATIONS = {"digital": "Digital", "upper_limit": "UpperLimit", "lower_limit": "LowerLimit",
+                "change": "Change"}
+ALARM_KEYS = ("id", "type", "expression", "equals", "not_equal", "limit", "inclusive",
+              "hysteresis", "class", "message", "min_pending_time", "deactivation",
+              "latch_variables")
+
+
+def alarm_problems(spec, index):
+    """Why an alarm spec cannot be used, as a list of sentences."""
+    where = "alarms[%d]" % index
+    if not isinstance(spec, dict):
+        return [where + " is not an object."]
+    out = []
+    for key in spec:
+        if key not in ALARM_KEYS:
+            out.append("%s: '%s' is not known. Known: %s." % (where, key, ", ".join(ALARM_KEYS)))
+    if spec.get("id") in (None, ""):
+        out.append(where + " needs 'id'.")
+    kind = str(spec.get("type") or "digital").lower()
+    if kind not in ALARM_OBSERVATIONS:
+        out.append("%s: type is one of %s." % (where, ", ".join(sorted(ALARM_OBSERVATIONS))))
+    if not spec.get("expression"):
+        out.append(where + " needs 'expression': the variable or expression that is watched.")
+    if kind in ("upper_limit", "lower_limit") and spec.get("limit") in (None, ""):
+        out.append(where + " needs 'limit'.")
+    if len(spec.get("latch_variables") or []) > 2:
+        out.append(where + ": at most two latch variables.")
+    return out

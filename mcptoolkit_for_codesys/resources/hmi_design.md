@@ -135,6 +135,16 @@ Alarm colours are used for nothing else:
   and a short text. Use `alarm_variable` with the alarm colours.
 - Only an unacknowledged alarm blinks, and slowly.
 - Text says what is wrong and where: "P-101 discharge pressure high".
+- Define the alarms themselves with `alarm.write`: one group per plant
+  area, the condition, the class (priority) and the message. Give a limit
+  alarm a `hysteresis` or a `min_pending_time`, so a value at the limit
+  does not chatter.
+- Keep the classes few and distinct. CODESYS starts with Error, Warning
+  and Info.
+- Record the values an operator will ask about afterwards with
+  `trend.write`.
+- The alarm table and the trend element are placed on the screen in
+  CODESYS: the scripting interface cannot add them.
 
 ## Building it with these tools
 
@@ -152,8 +162,11 @@ Alarm colours are used for nothing else:
    alignment, small targets, weak contrast, colour without meaning. Then
    look at the real thing with `visu.screenshot`, when CODESYS runs with
    its window.
-7. `build.build`. The compiler checks every variable and expression.
-8. Test in simulation with `online.test` that the bound logic does what
+7. Texts that change at runtime or need translating go in a text list
+   (`textlist.write`), pictures in an image pool (`imagepool.set_image`).
+   Set the start screen and the client size with `visu.set_settings`.
+8. `build.build`. The compiler checks every variable and expression.
+9. Test in simulation with `online.test` that the bound logic does what
    the screen promises.
 
 A value with label and unit, in the palette:

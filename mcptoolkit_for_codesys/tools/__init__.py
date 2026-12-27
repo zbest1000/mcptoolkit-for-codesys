@@ -68,14 +68,16 @@ _READ_ONLY = {
     "codesys.online.device_log",
     "codesys.project.changes",
     "codesys.visu.info", "codesys.visu.list", "codesys.visu.elements",
-    "codesys.visu.element_properties",
+    "codesys.visu.element_properties", "codesys.visu.settings",
+    "codesys.textlist.list", "codesys.textlist.read", "codesys.imagepool.read",
+    "codesys.alarm.read", "codesys.trend.read", "codesys.pou.read_diagram",
 }
 
 # Irreversible or physically-actuating tools. Mirrors online.py's confirm-gated
 # set (start/reset/write/force — equipment may move / state may be cleared) plus
 # recursive tree deletion. Keep in sync when adding a high-impact op.
 _DESTRUCTIVE = {
-    "codesys.visu.remove_elements",
+    "codesys.visu.remove_elements", "codesys.imagepool.remove_image",
     "codesys.online.start", "codesys.online.reset",
     "codesys.online.write", "codesys.online.force",
     "codesys.pou.delete", "codesys.task.delete",
@@ -254,3 +256,5 @@ from . import task  # noqa: E402, F401
 from . import system  # noqa: E402, F401
 from . import batch  # noqa: E402, F401
 from . import visu  # noqa: E402, F401
+from . import hmi  # noqa: E402, F401
+from . import graph  # noqa: E402, F401

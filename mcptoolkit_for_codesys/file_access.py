@@ -27,6 +27,7 @@ FILE_ARGS: dict[str, tuple[str, ...]] = {
     "codesys.project.diff": ("base_dir", "compare_dir"),
     "codesys.visu.preview": ("path",),
     "codesys.visu.screenshot": ("path",),
+    "codesys.imagepool.set_image": ("file",),
     "codesys.library.find_on_disk": ("search_paths",),
     "codesys.library.install_missing": ("search_paths",),
     "codesys.library.create_repository": ("folder",),

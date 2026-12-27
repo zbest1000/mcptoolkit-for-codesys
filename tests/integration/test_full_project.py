@@ -1051,3 +1051,242 @@ async def test_visualization(ipc: IpcClient, scratch_project: str, templates_dir
     await _ok(ipc, "pou.delete", {"target": "Visu_Detail"})
     assert [v["name"] for v in (await _ok(ipc, "visu.list", {}))["visualizations"]] == ["Visu_Main"]
     await _ok(ipc, "project.close", {"discard_changes": True})
+
+
+_PNG = (b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00"
+        b"\x1f\x15\xc4\x89\x00\x00\x00\rIDATx\x9cc\xf8\xcf\xc0\xf0\x1f\x00\x05\x00\x01\xff"
+        b"\x89\x99=\x1d\x00\x00\x00\x00IEND\xaeB`\x82")
+
+
+@pytest.mark.asyncio
+async def test_ladder_fbd_and_sfc_programs(ipc: IpcClient, scratch_project: str, templates_dir: str):
+    """Programs in the graphical languages: written as PLCopenXML, imported
+    by CODESYS, compiled, read back, and run in simulation."""
+    from mcptoolkit_for_codesys import plcopen
+
+    await _ok(ipc, "project.create_standard", {
+        "path": scratch_project, "overwrite": True, "templates_dir": templates_dir,
+        "discard_changes": True,
+    }, timeout=120.0)
+    await _ok(ipc, "device.update", {"type": 4096, "id": "0000 0004"}, timeout=180.0)
+    await _ok(ipc, "pou.set_text", {
+        "target": "PLC_PRG",
+        "declaration": "PROGRAM PLC_PRG\nVAR\n\trLevel : REAL;\nEND_VAR",
+        "implementation": ("Motor(); Logic(); Filler();\n"
+                           "IF Filler.Fill.x THEN\n\trLevel := rLevel + 10.0;\nEND_IF"),
+    })
+    ladder = plcopen.ladder("Motor", [
+        {"title": "Latch", "comment": "Start latches, stop releases",
+         "logic": {"and": [{"or": ["xStart", "xRun"]}, "NOT xStop"]}, "coils": ["xRun"]},
+        {"logic": {"and": ["xRun", {"block": "TON", "instance": "tDelay",
+                                    "inputs": {"PT": "T#50MS"}}]},
+         "coils": [{"coil": "xDone", "kind": "set"}]},
+        {"logic": {"contact": "xStop", "edge": "rising"},
+         "coils": [{"coil": "xDone", "kind": "reset"}]},
+    ])
+    motor_decl = ("PROGRAM Motor\nVAR\n\txStart, xStop, xRun, xDone : BOOL;\n"
+                  "\ttDelay : TON;\nEND_VAR\n")
+    made = await _ok(ipc, "pou.write_diagram", {"name": "Motor", "xml": ladder,
+                                                "declaration": motor_decl})
+    assert made["written"].endswith("/Motor") and made["replaced"] is False
+    await _refused(ipc, "pou.write_diagram", {"name": "Motor", "xml": ladder}, "already has")
+    again = await _ok(ipc, "pou.write_diagram", {"name": "Motor", "xml": ladder,
+                                                 "declaration": motor_decl, "overwrite": True})
+    assert again["replaced"] is True
+
+    fbd = plcopen.fbd("Logic", [
+        {"title": "Gate", "assign": "y",
+         "expr": {"block": "OR", "inputs": [{"block": "AND", "inputs": ["a", "NOT b"]}, "c"]}},
+        {"assign": "z", "expr": {"block": "TON", "instance": "t1",
+                                 "inputs": {"IN": "c", "PT": "T#50MS"},
+                                 "outputs": {"ET": "et"}}},
+        {"assign": "n", "expr": {"block": "ADD", "inputs": ["n", 1]}},
+        {"assign": "w", "expr": {"not": "a"}},
+    ])
+    await _ok(ipc, "pou.write_diagram", {
+        "name": "Logic", "xml": fbd,
+        "declaration": ("PROGRAM Logic\nVAR\n\ta, b, c, y, z, w : BOOL;\n\tt1 : TON;\n"
+                        "\tet : TIME;\n\tn : INT;\nEND_VAR\n")})
+    sequence = [{"step": "Init"}, {"transition": "xGo"}, {"step": "Fill"},
+                {"transition": "rLevel > 90.0"}, {"step": "Done"}, {"transition": "NOT xGo"}]
+    await _ok(ipc, "pou.write_diagram", {
+        "name": "Filler", "xml": plcopen.sfc("Filler", sequence),
+        "declaration": "PROGRAM Filler\nVAR\n\txGo : BOOL;\n\trLevel : REAL;\nEND_VAR\n"})
+
+    # What CODESYS made of them, read back through its own export.
+    read = await _ok(ipc, "pou.read_diagram", {"target": "Motor"})
+    motor = plcopen.parse(read["xml"], "Motor")
+    assert motor["language"] == "LD" and len(motor["networks"]) == 3
+    assert (motor["networks"][0]["title"], motor["networks"][0]["comment"]) == (
+        "Latch", "Start latches, stop releases")
+    first = [(e["kind"], e.get("variable")) for e in motor["networks"][0]["elements"]]
+    assert ("contact", "xStart") in first and ("coil", "xRun") in first
+    assert [e for e in motor["networks"][1]["elements"] if e["kind"] == "block"][0]["type"] == "TON"
+    logic = plcopen.parse((await _ok(ipc, "pou.read_diagram", {"target": "Logic"}))["xml"], "Logic")
+    assert logic["language"] == "FBD" and len(logic["networks"]) == 4
+    assert logic["networks"][0]["title"] == "Gate"
+    filler = plcopen.parse((await _ok(ipc, "pou.read_diagram", {"target": "Filler"}))["xml"])
+    assert filler["sequence"] == sequence + [{"jump": "Init"}]
+    text = plcopen.parse((await _ok(ipc, "pou.read_diagram", {"target": "PLC_PRG"}))["xml"])
+    assert text["language"] == "ST" and "Filler.Fill.x" in text["text"]
+
+    build = await _ok(ipc, "build.build", {}, timeout=300.0)
+    assert build["errors"] == 0, build["messages"]
+
+    await _ok(ipc, "device.set_communication", {"simulation": True})
+    await _ok(ipc, "online.login", {"confirm": True}, timeout=180.0)
+    ran = await _ok(ipc, "online.test", {"cases": [
+        {"name": "ladder latch", "steps": [
+            {"set": {"Motor.xStart": True}, "cycles": 5, "until": True,
+             "expect": {"Motor.xRun": True}},
+            {"set": {"Motor.xStart": False}, "cycles": 3, "expect": {"Motor.xRun": True}},
+            {"set": {"Motor.xStop": True}, "cycles": 5, "until": True,
+             "expect": {"Motor.xRun": False}}]},
+        {"name": "fbd gate", "steps": [
+            {"set": {"Logic.a": True, "Logic.b": False, "Logic.c": False}, "cycles": 5,
+             "until": True, "expect": {"Logic.y": True, "Logic.w": False}},
+            {"set": {"Logic.b": True}, "cycles": 5, "until": True, "expect": {"Logic.y": False}},
+            {"set": {"Logic.c": True}, "cycles": 5, "until": True, "expect": {"Logic.y": True}}]},
+        {"name": "sfc sequence", "steps": [
+            {"cycles": 2, "expect": {"Filler.Init.x": True}},
+            {"set": {"Filler.xGo": True}, "cycles": 5, "until": True,
+             "expect": {"Filler.Fill.x": True}}]},
+    ]}, timeout=300.0)
+    assert ran["all_passed"] is True, ran
+    await _ok(ipc, "online.logout", {})
+    await _ok(ipc, "device.set_communication", {"simulation": False})
+    await _ok(ipc, "project.close", {"discard_changes": True})
+
+
+@pytest.mark.asyncio
+async def test_text_lists_image_pools_settings_alarms_and_trends(
+    ipc: IpcClient, scratch_project: str, templates_dir: str
+):
+    """What an operator screen needs besides the screen, and that the
+    application still compiles with it."""
+    import os
+
+    await _ok(ipc, "project.create_standard", {
+        "path": scratch_project, "overwrite": True, "templates_dir": templates_dir,
+        "discard_changes": True,
+    }, timeout=120.0)
+    await _ok(ipc, "device.update", {"type": 4096, "id": "0000 0004"}, timeout=180.0)
+    await _ok(ipc, "pou.set_text", {
+        "target": "PLC_PRG",
+        "declaration": "PROGRAM PLC_PRG\nVAR\n\txHigh, xFault : BOOL;\n\trLevel : REAL;\nEND_VAR",
+        "implementation": "rLevel := rLevel + 1.0;\nxHigh := rLevel > 90.0;",
+    })
+
+    # Text lists.
+    made = await _ok(ipc, "textlist.write", {"textlist": "Texts", "rows": [
+        {"id": "1", "text": "Start", "translations": {"de": "Start"}},
+        {"id": "2", "text": "Stop", "translations": {"de": "Halt"}}]})
+    assert made["created"] is True and made["languages"] == ["de"] and made["added"] == 2
+    changed = await _ok(ipc, "textlist.write", {"textlist": "Texts", "remove": ["1"], "rows": [
+        {"id": "2", "text": "Stop now"}, {"id": "3", "text": "Reset"}]})
+    assert (changed["added"], changed["updated"], changed["removed"]) == (1, 1, ["1"])
+    rows = (await _ok(ipc, "textlist.read", {"textlist": "Texts"}))["rows"]
+    assert rows == [{"id": "2", "text": "Stop now", "translations": {"de": "Halt"}},
+                    {"id": "3", "text": "Reset"}]
+    assert "Texts" in [t["name"] for t in (await _ok(ipc, "textlist.list", {}))["textlists"]]
+    await _refused(ipc, "textlist.read", {"textlist": "Nope"}, "Text list not found")
+
+    # Image pools.
+    png = os.path.join(os.path.dirname(scratch_project), "pump.png")
+    with open(png, "wb") as f:
+        f.write(_PNG)
+    image = await _ok(ipc, "imagepool.set_image", {"pool": "Images", "id": "pump", "file": png})
+    assert image["created_pool"] is True and image["use_as"] == "Images.pump"
+    again = await _ok(ipc, "imagepool.set_image", {"pool": "Images", "id": "pump", "file": png,
+                                                   "link": "linked"})
+    assert again["replaced"] is True and again["images"][0]["link"] == "linked"
+    pools = (await _ok(ipc, "imagepool.read", {}))["pools"]
+    assert [(p["name"], [i["id"] for i in p["images"]]) for p in pools] == [("Images", ["pump"])]
+    await _refused(ipc, "imagepool.set_image", {"pool": "Images", "id": "x",
+                                                "file": png + ".missing"}, "no such file")
+    await _refused(ipc, "imagepool.remove_image", {"pool": "Images", "id": "nope"}, "has no image")
+    assert (await _ok(ipc, "imagepool.remove_image", {"pool": "Images", "id": "pump"}))["images"] == []
+
+    # Alarms.
+    assert (await _ok(ipc, "alarm.read", {}))["configured"] is False
+    await _refused(ipc, "alarm.write", {"group": "Process", "alarms": [
+        {"id": "9", "type": "upper_limit", "expression": "PLC_PRG.rLevel"}]}, "needs 'limit'")
+    assert (await _ok(ipc, "alarm.read", {}))["configured"] is False     # refused before a change
+    alarms = await _ok(ipc, "alarm.write", {
+        "group": "Process",
+        "classes": [{"name": "Critical", "priority": 1, "acknowledge": "ACK_REP_ACK",
+                     "archiving": True}],
+        "alarms": [
+            {"id": "1", "expression": "PLC_PRG.xHigh", "message": "Level high in T-101"},
+            {"id": "2", "type": "upper_limit", "expression": "PLC_PRG.rLevel", "limit": 80,
+             "hysteresis": 5, "class": "Warning", "message": "Level above 80",
+             "min_pending_time": "T#2S"},
+            {"id": "3", "type": "lower_limit", "expression": "PLC_PRG.rLevel", "limit": 5,
+             "inclusive": True, "class": "Info", "message": "Level low",
+             "deactivation": "PLC_PRG.xFault"}]})
+    assert alarms["created"] == ["Alarm Configuration", "class Critical", "group Process"]
+    classes = dict((c["name"], c) for c in alarms["classes"])
+    assert {"Error", "Warning", "Info", "Critical"} <= set(classes)
+    assert classes["Critical"] == {"name": "Critical", "priority": 1,
+                                   "acknowledge": "ACK_REP_ACK", "archiving": True}
+    got = dict((a["id"], a) for a in alarms["groups"][0]["alarms"])
+    assert got["1"]["type"] == "digital" and got["1"]["message"] == "Level high in T-101"
+    assert "PLC_PRG.xHigh" in got["1"]["condition"] and got["1"]["class"] == "Error"
+    assert got["2"]["condition"] == "PLC_PRG.rLevel > 80" and got["2"]["min_pending_time"] == "T#2S"
+    assert got["3"]["condition"] == "PLC_PRG.rLevel <= 5"
+    assert got["3"]["deactivation"] == "PLC_PRG.xFault"
+    changed = await _ok(ipc, "alarm.write", {"group": "Process", "remove": ["3"], "alarms": [
+        {"id": "2", "type": "upper_limit", "expression": "PLC_PRG.rLevel", "limit": 85,
+         "class": "Critical", "message": "Level above 85"}]})
+    got = dict((a["id"], a) for a in changed["groups"][0]["alarms"])
+    assert sorted(got) == ["1", "2"]
+    assert (got["2"]["condition"], got["2"]["class"], got["2"]["message"]) == (
+        "PLC_PRG.rLevel > 85", "Critical", "Level above 85")
+    await _refused(ipc, "alarm.write", {"group": "Process", "alarms": [
+        {"id": "9", "expression": "PLC_PRG.xHigh", "class": "Nope"}]}, "no alarm class 'Nope'")
+
+    build = await _ok(ipc, "build.build", {}, timeout=300.0)
+    assert build["errors"] == 0, build["messages"]
+
+    # Trends. They use the visualization libraries, so the application
+    # compiles with one only once it has a visualization.
+    await _refused(ipc, "trend.write", {"trend": "T2", "task": "Nope"}, "There is no task 'Nope'")
+    trend = await _ok(ipc, "trend.write", {"trend": "Trend_Level", "task": "MainTask", "variables": [
+        {"variable": "PLC_PRG.rLevel", "description": "Level", "color": "#1F77B4"},
+        {"variable": "PLC_PRG.xHigh"}]})
+    assert trend["created"] == ["Trend Recording Manager", "trend Trend_Level"]
+    assert "does not compile until it has one" in trend["warning"]
+    assert trend["trend"]["task"] == "MainTask"
+    assert trend["trend"]["variables"][0] == {"variable": "PLC_PRG.rLevel", "description": "Level",
+                                              "color": "#1F77B4"}
+    trend = await _ok(ipc, "trend.write", {"trend": "Trend_Level", "remove": ["PLC_PRG.xHigh"],
+                                           "store_every_ms": 5000,
+                                           "variables": [{"variable": "PLC_PRG.rLevel", "color": "red"}]})
+    assert [v["variable"] for v in trend["trend"]["variables"]] == ["PLC_PRG.rLevel"]
+    assert trend["trend"]["variables"][0]["color"] == "#FF0000"
+    assert trend["trend"]["store_every_ms"] == 5000
+    assert len((await _ok(ipc, "trend.read", {}))["trends"]) == 1
+
+    # Settings of the Visualization Manager, where visualizations can be scripted.
+    info = await ipc.call("visu.info", {}, timeout_s=60.0)
+    if info.status == "ok":
+        await _ok(ipc, "visu.create", {"name": "Visu_Main"})
+        before = await _ok(ipc, "visu.settings", {})
+        assert before["web"]["update_rate_ms"] == 200
+        after = await _ok(ipc, "visu.set_settings", {
+            "start_visu": "Visu_Main",
+            "web": {"update_rate_ms": 150, "width": 800, "height": 480, "size_mode": "Specified"},
+            "manager": {"touch_handling": True, "max_clients": 5}})
+        now = after["settings"]
+        assert (now["web"]["update_rate_ms"], now["web"]["width"], now["web"]["height"]) == (150, 800, 480)
+        assert now["manager"]["touch_handling"] is True and now["manager"]["max_clients"] == 5
+        assert now["target"]["start_visu"] == "Visu_Main"
+        await _refused(ipc, "visu.set_settings", {"web": {"nonsense": 1}}, "has no setting 'nonsense'")
+        await _refused(ipc, "visu.set_settings", {"start_visu": "Nope"}, "No visualization named")
+        await _refused(ipc, "visu.set_settings", {"web": {"size_mode": "Huge"}}, "is one of")
+        assert "warning" not in await _ok(ipc, "trend.write", {"trend": "Trend_Level"})
+        build = await _ok(ipc, "build.build", {}, timeout=300.0)
+        assert build["errors"] == 0, build["messages"]
+    else:
+        await _refused(ipc, "visu.settings", {}, "has no Visualization Manager")
+    await _ok(ipc, "project.close", {"discard_changes": True})

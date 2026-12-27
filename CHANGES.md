@@ -67,8 +67,27 @@ Visualization:
 - A design guide for operator screens, after high-performance HMI practice
   (ISA-101), as the resource `codesys://guide/hmi-design` and as a skill in
   `skills/hmi-scada-design`.
-- Not included yet: alarm configuration, trends, image pools and text
-  lists, and the settings of the Visualization Manager.
+- `visu.settings` and `visu.set_settings` read and change the
+  Visualization Manager and its WebVisu and TargetVisu objects.
+- `textlist.list`, `textlist.read` and `textlist.write` handle text lists
+  with translations. `imagepool.read`, `imagepool.set_image` and
+  `imagepool.remove_image` handle image pools.
+- `alarm.read` and `alarm.write` handle the alarm configuration: classes,
+  groups and alarms. `trend.read` and `trend.write` handle trend recordings.
+  These two and the manager settings use the objects behind the CODESYS
+  editors, which CODESYS does not document for scripting.
+- Not included: placing an alarm table or a trend element on a screen. The
+  scripting interface of CODESYS has no such element types.
+
+Graphical languages:
+
+- `pou.write_ladder`, `pou.write_fbd` and `pou.write_sfc` write programs in
+  ladder diagram, function block diagram and sequential function chart.
+  `pou.read_diagram` reads them, and CFC, as elements and wiring.
+- CODESYS has no scripting calls for this. The tools write PLCopenXML and
+  let CODESYS import it.
+- Not included: writing CFC (CODESYS drops the wires of an imported CFC),
+  SFC branches and SFC step actions.
 
 Batch, checkpoints and simulation tests:
 

@@ -29,7 +29,7 @@ libraries, and log into a live PLC to read, write, and force variables.
 **Status — v0.2.2, verified end-to-end on a real CODESYS V3.5 SP22 Patch 1
 instance.** Everything from creating a project through the full online cycle
 (login → run → read live values → write → stop → logout) works against a running
-soft PLC, driven through the server's **135 tools**. It is covered by a host
+soft PLC, driven through the server's **151 tools**. It is covered by a host
 unit test suite and a live integration suite. You can run the live one yourself
 (see [Install](#install)). SP19 Patch 7 and SP20 Patch 1 have been run through
 the same live suite and pass it, the online cycle included (in simulation
@@ -96,9 +96,9 @@ service packs:
 - **Pydantic-validated wire contracts** on the host side, so a malformed call
   fails cleanly before it ever reaches CODESYS.
 - **Self-registering handler modules** — each tool group is one small Python file
-  that registers itself, which keeps the 135-tool surface easy to extend.
+  that registers itself, which keeps the 151-tool surface easy to extend.
 
-Breadth (135 tools across 10 areas), dependable unattended operation (see
+Breadth (151 tools across 10 areas), dependable unattended operation (see
 [Reliability](#reliability--modal-dialog-defense)), and a documented safety model
 (see [Security model](#security-model)) round it out — each covered in its own
 section below rather than repeated here.
@@ -284,7 +284,7 @@ window. More things you can just ask for:
 - *"Export the project as a git-friendly source tree under `.\src`."* →
   `project.mirror_export`.
 
-The full list of 135 tools is in [Tools](#tools) below.
+The full list of 151 tools is in [Tools](#tools) below.
 
 ## Remote access over SSH
 
@@ -401,12 +401,12 @@ Pair with `codesys.health` / `codesys.diagnose` for fast liveness probes:
 
 ## Tools
 
-135 tools across 10 areas. Each is namespaced `codesys.<area>.<verb>`. Tool
+151 tools across 10 areas. Each is namespaced `codesys.<area>.<verb>`. Tool
 descriptions (returned by `list_tools`) carry the per-argument detail; this is
 the map.
 
 <details>
-<summary><b>Browse all 135 tools by area</b></summary>
+<summary><b>Browse all 151 tools by area</b></summary>
 <br>
 
 ### Meta
@@ -481,6 +481,23 @@ the map.
   compiler resolves to it. A same-named variable in another POU is left
   alone. Needs a project that compiles.
 - `codesys.pou.move` — move a POU, DUT, GVL or folder under another parent.
+- `codesys.pou.write_ladder` — a program in ladder diagram from a list of
+  rungs: contacts in series and parallel, normally closed and edge contacts,
+  coils (normal, negated, set, reset), function blocks such as timers.
+- `codesys.pou.write_fbd` — a program in function block diagram from a list
+  of networks: operators, functions and function blocks, nested, with
+  negated inputs.
+- `codesys.pou.write_sfc` — a program in sequential function chart as one
+  sequence of steps and transitions with a jump back. Branches and step
+  actions are not written.
+- `codesys.pou.read_diagram` — read a ladder, FBD, SFC or CFC program as a
+  list of elements and their wiring.
+
+  CODESYS has no scripting calls for the content of a graphical program, so
+  these write and read PLCopenXML and let CODESYS import and export it.
+  Continuous function chart (CFC) is read only: CODESYS drops the wires of
+  an imported CFC. `codesys.pou.create` makes an empty program in any
+  language.
 
 **Path syntax** for `target=...` arguments: a bare name (recursive search
 across the project, with task-reference shadows filtered out), a
@@ -583,6 +600,25 @@ SP19 do not, and the tools then say so.
   `skills/hmi-scada-design/SKILL.md` for clients that load skills.
 - `codesys.visu.info` — element types, events, action kinds, short property
   names and colour names.
+- `codesys.visu.settings` / `set_settings` — the Visualization Manager and
+  its WebVisu and TargetVisu objects: start visualization, client size and
+  scaling, update rate, touch handling.
+- `codesys.textlist.list` / `read` / `write` — text lists with translations,
+  for dynamic texts and language switching.
+- `codesys.imagepool.read` / `set_image` / `remove_image` — image pools. An
+  Image element shows `Pool.id`.
+- `codesys.alarm.read` / `write` — the alarm configuration: classes, groups
+  and alarms (digital, upper limit, lower limit, change) with message, class,
+  minimum pending time and deactivation. CODESYS adds the classes Error,
+  Warning and Info, the alarm storage and the alarm task itself.
+- `codesys.trend.read` / `write` — trend recordings: the task that records
+  and the variables. A trend uses the visualization libraries, so the
+  application compiles with one only once it has a visualization.
+
+  Text lists and image pools use CODESYS's scripting interface. The manager
+  settings, alarms and trends use the objects behind the CODESYS editors,
+  which CODESYS does not document for scripting. The scripting interface has
+  no alarm table or trend element: place those on a screen in CODESYS.
 
 ### Library Manager
 - `codesys.library.list_installed` — enumerate libraries in the system repos.

@@ -500,6 +500,8 @@ def _load_handler_modules():
         "handlers.internal_h",
         "handlers.checkpoint_h",
         "handlers.visu_h",
+        "handlers.hmi_h",
+        "handlers.graph_h",
     ]
     for m in modules:
         try:
