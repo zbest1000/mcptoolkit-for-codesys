@@ -779,6 +779,9 @@ _TEST_STEP = {
     "expect": {"type": "object",
                "description": "Values to compare afterwards: {expression: value}."},
     "tolerance": {"type": "number", "description": "Allowed difference for numbers."},
+    "until": {"type": "boolean", "default": False,
+              "description": "Cycle until `expect` holds, at most `cycles` times, "
+                             "instead of exactly `cycles` times."},
 }
 
 
@@ -795,8 +798,12 @@ REGISTRY.register(ToolSpec(
         "`online.read` (`PLC_PRG.fbMotor.xRun`). Numbers compare as numbers "
         "(`5` equals `INT#5`, `true` equals `TRUE`). Cycles run as fast as "
         "the simulation goes, so a timer needs real time: for time-based "
-        "logic, make the time an input of the block under test. Needs a "
-        "login and a stopped application."
+        "logic, make the time an input of the block under test. With more "
+        "than one task (a visualization adds one) a single cycle runs the "
+        "task that is due, so `cycles` is not an exact count for one task: "
+        "use `until: true` in a step to cycle until `expect` holds. The "
+        "result carries a warning then. Needs a login and a stopped "
+        "application."
     ),
     input_schema={
         "type": "object",

@@ -27,6 +27,16 @@ RESOURCES: dict[str, tuple[str, str, str]] = {
         "each login mode and reset kind does, and which project operations "
         "cannot be undone.",
     ),
+    "codesys://guide/hmi-design": (
+        "hmi_design.md",
+        "Designing operator screens (HMI and SCADA)",
+        "How to design a visualization an operator can read at a glance and "
+        "operate without mistakes: high-performance HMI practice after "
+        "ISA-101. Screen hierarchy, layout, a colour palette, alarm "
+        "priorities, text sizes, touch targets, and how to build it with "
+        "the visu tools. Read it before creating or changing a "
+        "visualization.",
+    ),
 }
 
 

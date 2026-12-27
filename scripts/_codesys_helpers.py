@@ -1601,3 +1601,148 @@ def compare_snapshots(before, now):
         if guid not in before:
             rows.append({"change": "added", "object": new["path"], "after": new})
     return sorted(rows, key=lambda r: r["object"].lower())
+
+
+# ---------------------------------------------------------------------------
+# Visualizations: the parts that need no CODESYS
+# ---------------------------------------------------------------------------
+
+VISU_COLORS = {
+    "black": (0, 0, 0), "white": (255, 255, 255), "red": (255, 0, 0),
+    "green": (0, 160, 0), "blue": (0, 0, 255), "yellow": (255, 255, 0),
+    "orange": (255, 140, 0), "gray": (128, 128, 128), "grey": (128, 128, 128),
+    "lightgray": (211, 211, 211), "lightgrey": (211, 211, 211),
+    "darkgray": (64, 64, 64), "darkgrey": (64, 64, 64),
+    "cyan": (0, 255, 255), "magenta": (255, 0, 255),
+}
+
+
+def parse_color(value):
+    """(alpha, red, green, blue) from '#RRGGBB', '#AARRGGBB', a colour name,
+    or a list of three or four numbers. Raises ValueError with the forms
+    that are accepted."""
+    if isinstance(value, (list, tuple)) and len(value) in (3, 4):
+        parts = [int(x) for x in value]
+        if all(0 <= x <= 255 for x in parts):
+            return tuple([255] + parts) if len(parts) == 3 else tuple(parts)
+    text = str(value).strip().lower()
+    if text in VISU_COLORS:
+        return (255,) + VISU_COLORS[text]
+    if text == "transparent":
+        return (0, 255, 255, 255)
+    digits = text[1:] if text.startswith("#") else ""
+    if len(digits) in (6, 8) and all(c in "0123456789abcdef" for c in digits):
+        numbers = [int(digits[i:i + 2], 16) for i in range(0, len(digits), 2)]
+        return tuple([255] + numbers) if len(numbers) == 3 else tuple(numbers)
+    raise ValueError(
+        "%r is not a colour. Use '#RRGGBB', '#AARRGGBB', [r, g, b] or one of: %s."
+        % (value, ", ".join(sorted(VISU_COLORS))))
+
+
+VISU_EVENTS = {
+    "click": "OnMouseClick", "down": "OnMouseDown", "up": "OnMouseUp",
+    "move": "OnMouseMove", "enter": "OnMouseEnter", "leave": "OnMouseLeave",
+    "value_changed": "OnValueChanged", "dialog_closed": "OnDialogClosed",
+}
+
+VISU_ALIGN = {
+    "left": 0, "center": 1, "centre": 1, "centered": 1, "right": 2,
+    "top": 0, "middle": 1, "bottom": 2,
+}
+
+# A short name for the properties most screens need. Each lists the places
+# the property lives in the different element types, first match wins.
+VISU_SHORT = {
+    "name": ["Element name"],
+    "x": ["Position.X"], "y": ["Position.Y"],
+    "width": ["Position.Width"], "height": ["Position.Height"],
+    "text": ["Texts.Text"], "tooltip": ["Texts.Tooltip"],
+    "text_variable": ["Text variables.Text variable"],
+    "tooltip_variable": ["Text variables.Tooltip variable"],
+    "variable": ["Variable", "Button state variable.Digital variable"],
+    "fill_color": ["Colors.Normal state.Fill color", "Colors.Color"],
+    "frame_color": ["Colors.Normal state.Frame color", "Colors.Color"],
+    "alarm_fill_color": ["Colors.Alarm state.Fill color", "Colors.Alarm color"],
+    "alarm_frame_color": ["Colors.Alarm state.Frame color", "Colors.Alarm color"],
+    "color": ["Colors.Color", "Colors.Normal state.Fill color"],
+    "alarm_color": ["Colors.Alarm color", "Colors.Alarm state.Fill color"],
+    "alarm_variable": ["Color variables.Toggle color"],
+    "invisible_variable": ["State variables.Invisible"],
+    "disable_variable": ["State variables.Deactivate inputs"],
+    "toggle_variable": ["Input configuration.Toggle.Variable"],
+    "tap_variable": ["Input configuration.Tap.Variable"],
+    "line_width": ["Appearance.Line width"],
+    "h_align": ["Text properties.Horizontal alignment"],
+    "v_align": ["Text properties.Vertical alignment"],
+    "font": ["Text properties.Font"],
+    "begin": ["Begin"], "end": ["End"],
+    "begin_variable": ["Variable for begin"], "end_variable": ["Variable for end"],
+    "image": ["Static ID", "Bitmap info.Static ID", "Background.Image"],
+    "switch_variable": ["Switch frame variable.Variable"],
+    "move_x_variable": ["Absolute movement.Movement.X"],
+    "move_y_variable": ["Absolute movement.Movement.Y"],
+    "rotation_variable": ["Absolute movement.Rotation"],
+}
+
+# Keys of an element description that are not properties.
+VISU_SPEC_KEYS = ("type", "element", "points", "visualizations", "actions", "properties")
+
+
+def visu_spec_problems(spec, types, adding):
+    """What is wrong with one element description, before CODESYS sees it."""
+    problems = []
+    if not isinstance(spec, dict):
+        return ["an element is described by an object, got %r" % (spec,)]
+    if adding:
+        kind = spec.get("type")
+        if not kind:
+            problems.append("'type' is missing")
+        elif str(kind).lower() not in [t.lower() for t in types]:
+            problems.append("unknown type %r; the types are: %s" % (kind, ", ".join(types)))
+    elif spec.get("element") in (None, ""):
+        problems.append("'element' is missing: the id or name of the element to change")
+    for key in spec:
+        if key not in VISU_SHORT and key not in VISU_SPEC_KEYS:
+            problems.append("unknown key %r; for a property without a short name use "
+                            "'properties': {\"<path>\": value}" % key)
+    for key in ("fill_color", "frame_color", "alarm_fill_color", "alarm_frame_color",
+                "color", "alarm_color"):
+        if key in spec:
+            try:
+                parse_color(spec[key])
+            except ValueError as exc:
+                problems.append("%s: %s" % (key, exc))
+    for key in ("h_align", "v_align"):
+        if key in spec and not isinstance(spec[key], int) \
+                and str(spec[key]).lower() not in VISU_ALIGN:
+            problems.append("%s: %r is not one of %s" % (
+                key, spec[key], ", ".join(sorted(VISU_ALIGN))))
+    for action in spec.get("actions") or []:
+        if not isinstance(action, dict) or not action.get("kind"):
+            problems.append("an action needs a 'kind'")
+            continue
+        if str(action.get("event", "click")).lower() not in VISU_EVENTS:
+            problems.append("action event %r is not one of %s" % (
+                action.get("event"), ", ".join(sorted(VISU_EVENTS))))
+        needs = {"write_variable": ["variable"], "execute_st": ["code"],
+                 "change_visualization": [], "open_dialog": ["dialog"],
+                 "close_dialog": ["dialog"], "switch_frame": ["frame", "index"]}
+        kind = str(action["kind"]).lower()
+        if kind not in needs:
+            problems.append("unknown action kind %r; the kinds are: %s" % (
+                action["kind"], ", ".join(sorted(needs))))
+            continue
+        for key in needs[kind]:
+            if action.get(key) in (None, ""):
+                problems.append("action %s needs '%s'" % (kind, key))
+        if kind == "change_visualization" and not (
+                action.get("visualization") or action.get("expression")
+                or action.get("go") in ("previous", "next")):
+            problems.append("action change_visualization needs 'visualization', "
+                            "'expression' or 'go': 'previous' | 'next'")
+    points = spec.get("points")
+    if points is not None:
+        if not isinstance(points, list) or not all(
+                isinstance(p, (list, tuple)) and len(p) == 2 for p in points):
+            problems.append("'points' is a list of [x, y] pairs")
+    return problems

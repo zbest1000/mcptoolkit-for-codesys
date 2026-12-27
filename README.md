@@ -29,7 +29,7 @@ libraries, and log into a live PLC to read, write, and force variables.
 **Status — v0.2.2, verified end-to-end on a real CODESYS V3.5 SP22 Patch 1
 instance.** Everything from creating a project through the full online cycle
 (login → run → read live values → write → stop → logout) works against a running
-soft PLC, driven through the server's **125 tools**. It is covered by a host
+soft PLC, driven through the server's **135 tools**. It is covered by a host
 unit test suite and a live integration suite. You can run the live one yourself
 (see [Install](#install)). SP19 Patch 7 and SP20 Patch 1 have been run through
 the same live suite and pass it, the online cycle included (in simulation
@@ -96,9 +96,9 @@ service packs:
 - **Pydantic-validated wire contracts** on the host side, so a malformed call
   fails cleanly before it ever reaches CODESYS.
 - **Self-registering handler modules** — each tool group is one small Python file
-  that registers itself, which keeps the 125-tool surface easy to extend.
+  that registers itself, which keeps the 135-tool surface easy to extend.
 
-Breadth (125 tools across 10 areas), dependable unattended operation (see
+Breadth (135 tools across 10 areas), dependable unattended operation (see
 [Reliability](#reliability--modal-dialog-defense)), and a documented safety model
 (see [Security model](#security-model)) round it out — each covered in its own
 section below rather than repeated here.
@@ -284,7 +284,7 @@ window. More things you can just ask for:
 - *"Export the project as a git-friendly source tree under `.\src`."* →
   `project.mirror_export`.
 
-The full list of 125 tools is in [Tools](#tools) below.
+The full list of 135 tools is in [Tools](#tools) below.
 
 ## Remote access over SSH
 
@@ -401,12 +401,12 @@ Pair with `codesys.health` / `codesys.diagnose` for fast liveness probes:
 
 ## Tools
 
-125 tools across 10 areas. Each is namespaced `codesys.<area>.<verb>`. Tool
+135 tools across 10 areas. Each is namespaced `codesys.<area>.<verb>`. Tool
 descriptions (returned by `list_tools`) carry the per-argument detail; this is
 the map.
 
 <details>
-<summary><b>Browse all 125 tools by area</b></summary>
+<summary><b>Browse all 135 tools by area</b></summary>
 <br>
 
 ### Meta
@@ -557,6 +557,32 @@ rest walked as direct children), or `/leading/slash/forces/root/relative`.
 > `codesys.device.scan_network` lists the PLCs a gateway can reach. Setting
 > the path this way has been checked to store it in the project; a login to a
 > real PLC through a path set this way has not been tested yet.
+
+### Visualization
+Operator screens, through CODESYS's own scripting interface for
+visualizations. Newer CODESYS versions have it: V3.5 SP22 does, SP20 and
+SP19 do not, and the tools then say so.
+- `codesys.visu.create` — create a visualization, optionally with its
+  elements in the same call. CODESYS adds the Visualization Manager itself.
+- `codesys.visu.add_elements` / `set_properties` / `remove_elements` —
+  rectangles, ellipses, lines, polygons, buttons, lamps, switches, pies,
+  images and frames. Position, text, colours and font. Bind variables for
+  shown values, alarm colours, visibility, toggle and tap. Input actions:
+  write a variable, run ST, change the shown visualization, open or close a
+  dialog, switch a frame.
+- `codesys.visu.list` / `elements` / `element_properties` — what exists, what
+  is on a screen, and every property of an element with its path.
+- `codesys.visu.preview` — a sketch of the screen as SVG to check the
+  layout, with a list of overlapping elements and design notes (small touch
+  targets, weak contrast, colour without an alarm, edges that almost line
+  up). Not CODESYS's own rendering.
+- `codesys.visu.screenshot` — the screen as CODESYS itself draws it, as a
+  PNG. Needs CODESYS running with its window.
+- The resource `codesys://guide/hmi-design` is a design guide for operator
+  screens after high-performance HMI practice (ISA-101). The same text is in
+  `skills/hmi-scada-design/SKILL.md` for clients that load skills.
+- `codesys.visu.info` — element types, events, action kinds, short property
+  names and colour names.
 
 ### Library Manager
 - `codesys.library.list_installed` — enumerate libraries in the system repos.

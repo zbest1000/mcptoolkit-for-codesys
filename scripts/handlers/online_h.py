@@ -165,6 +165,12 @@ def op_login(args):
         msg = str(exc)
         low = msg.lower()
         creds_given = bool(args.get("username"))
+        if "compile error" in low:
+            # CODESYS words this as "Login failed: Compile errors occurred",
+            # which the check below would take for a password problem.
+            raise RuntimeError(
+                "Login failed: the application does not compile. Run build.build, "
+                "fix the errors it lists, then log in again. [detail: " + msg[:300] + "]")
         # Auth/policy failures should steer the caller to ASK THE USER for
         # credentials rather than invent any. We never auto-create a user here.
         if any(k in low for k in ("password", "credential", "user name",
@@ -742,11 +748,27 @@ def op_test(args):
                            "a test runs exact cycles from the stopped state.")
     stop_on_fail = bool(args.get("stop_on_fail", False))
     results, passed, failed, cycles_total = [], 0, 0, 0
+    task_names = _task_names(app)
+
+    def mismatches(step, case, number):
+        found = []
+        tolerance = step.get("tolerance", case.get("tolerance", 0))
+        for expr, expected in (step.get("expect") or {}).items():
+            try:
+                actual = str(oapp.read_value(expr))
+            except Exception as exc:  # noqa: BLE001
+                found.append({"step": number + 1, "expression": expr, "expected": expected,
+                              "error": "not readable: " + str(exc)[:160]})
+                continue
+            if not h.values_match(actual, expected, tolerance):
+                found.append({"step": number + 1, "expression": expr,
+                              "expected": expected, "actual": actual})
+        return found
     for index, case in enumerate(cases):
         name = case.get("name") or "case %d" % (index + 1)
         steps = case.get("steps")
         if not steps:
-            steps = [dict((k, case[k]) for k in ("set", "cycles", "expect", "tolerance")
+            steps = [dict((k, case[k]) for k in ("set", "cycles", "expect", "tolerance", "until")
                           if k in case)]
         failures, error = [], None
         try:
@@ -757,22 +779,24 @@ def op_test(args):
                 if values:
                     _commit_values(oapp, dict((k, _iec(v)) for k, v in values.items()),
                                    oapp.write_prepared_values, "test", False)
-                cycles = int(step.get("cycles", 1))
+                cycles = min(int(step.get("cycles", 1)), 100)
+                if step.get("until"):
+                    # Cycle until the expectations hold, at most `cycles` times.
+                    wrong = mismatches(step, case, number)
+                    used = 0
+                    while wrong and used < cycles:
+                        op_single_cycle(dict(args, cycles=1))
+                        used += 1
+                        cycles_total += 1
+                        wrong = mismatches(step, case, number)
+                    for row in wrong:
+                        row["after_cycles"] = used
+                    failures.extend(wrong)
+                    continue
                 if cycles > 0:
-                    op_single_cycle(dict(args, cycles=min(cycles, 100)))
-                    cycles_total += min(cycles, 100)
-                tolerance = step.get("tolerance", case.get("tolerance", 0))
-                for expr, expected in (step.get("expect") or {}).items():
-                    try:
-                        actual = str(oapp.read_value(expr))
-                    except Exception as exc:  # noqa: BLE001
-                        failures.append({"step": number + 1, "expression": expr,
-                                         "expected": expected,
-                                         "error": "not readable: " + str(exc)[:160]})
-                        continue
-                    if not h.values_match(actual, expected, tolerance):
-                        failures.append({"step": number + 1, "expression": expr,
-                                         "expected": expected, "actual": actual})
+                    op_single_cycle(dict(args, cycles=cycles))
+                    cycles_total += cycles
+                failures.extend(mismatches(step, case, number))
         except Exception as exc:  # noqa: BLE001
             error = str(exc)[:400]
         ok = not failures and error is None
@@ -788,7 +812,32 @@ def op_test(args):
             failed += 1
             if stop_on_fail:
                 break
-    return {"passed": passed, "failed": failed, "not_run": len(cases) - len(results),
-            "all_passed": failed == 0 and len(results) == len(cases),
-            "cycles_run": cycles_total, "cases": results, "target": target,
-            "state": str(getattr(oapp, "application_state", ""))}
+    out = {"passed": passed, "failed": failed, "not_run": len(cases) - len(results),
+           "all_passed": failed == 0 and len(results) == len(cases),
+           "cycles_run": cycles_total, "cases": results, "target": target,
+           "state": str(getattr(oapp, "application_state", ""))}
+    if len(task_names) > 1:
+        out["warning"] = (
+            "The application has %d tasks (%s). A single cycle runs the task "
+            "that is due, so not every cycle runs every task: `cycles` is an "
+            "upper bound for one task, not an exact count. Use `until: true` "
+            "in a step to cycle until its expectations hold."
+            % (len(task_names), ", ".join(task_names)))
+    return out
+
+
+def _task_names(app):
+    names = []
+
+    def visit(o):
+        try:
+            children = list(o.get_children(False))
+        except Exception:
+            children = []
+        for ch in children:
+            if str(getattr(ch, "type", "")).lower() == "98a2708a-9b18-4f31-82ed-a1465b24fa2d":
+                names.append(h._safe_name(ch))
+            visit(ch)
+
+    visit(app)
+    return names

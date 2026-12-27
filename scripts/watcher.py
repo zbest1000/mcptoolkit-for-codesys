@@ -499,6 +499,7 @@ def _load_handler_modules():
         "handlers.task_h",
         "handlers.internal_h",
         "handlers.checkpoint_h",
+        "handlers.visu_h",
     ]
     for m in modules:
         try:

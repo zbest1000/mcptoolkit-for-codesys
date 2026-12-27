@@ -880,6 +880,14 @@ async def test_checkpoint_revert_and_simulation_tests(
             {"set": {"PLC_PRG.xUp": True}, "expect": {"PLC_PRG.fbCount.iCount": 1}},
         ]}, timeout=120.0)
         assert (stopped["failed"], stopped["not_run"]) == (1, 1)
+        assert "warning" not in stopped              # one task: counts are exact
+        until = await _ok(ipc, "online.test", {"cases": [
+            {"name": "reaches the maximum", "set": {"PLC_PRG.xUp": True}, "cycles": 50,
+             "until": True, "expect": {"PLC_PRG.fbCount.xFull": True}},
+            {"name": "never gets there", "set": {"PLC_PRG.xUp": True}, "cycles": 4,
+             "until": True, "expect": {"PLC_PRG.fbCount.iCount": 9}}]}, timeout=120.0)
+        assert [c["passed"] for c in until["cases"]] == [True, False]
+        assert until["cycles_run"] == 3 + 4 and until["cases"][1]["failures"][0]["after_cycles"] == 4
         await _ok(ipc, "online.start", {})
         await _refused(ipc, "online.test", {"cases": [{"cycles": 1}]}, "is running")
         await _ok(ipc, "online.stop", {})
@@ -888,4 +896,158 @@ async def test_checkpoint_revert_and_simulation_tests(
 
     await _ok(ipc, "device.set_communication", {"simulation": False})
     await _refused(ipc, "online.test", {"cases": [{"cycles": 1}]}, "not logged in")
+    await _ok(ipc, "project.close", {"discard_changes": True})
+
+
+@pytest.mark.asyncio
+async def test_visualization(ipc: IpcClient, scratch_project: str, templates_dir: str):
+    """An operator screen: elements, bound variables, input actions, changes
+    and removal; then the application with its screen runs in simulation.
+    A CODESYS without the visualization scripting interface says so."""
+    await _ok(ipc, "project.create_standard", {
+        "path": scratch_project, "overwrite": True, "templates_dir": templates_dir,
+        "discard_changes": True,
+    }, timeout=120.0)
+    await _ok(ipc, "device.update", {"type": 4096, "id": "0000 0004"}, timeout=180.0)
+    info = await ipc.call("visu.info", {}, timeout_s=60.0)
+    if info.status != "ok":
+        assert "no scripting interface for visualizations" in (info.error or "")
+        await _refused(ipc, "visu.create", {"name": "Visu_Main"}, "no scripting interface")
+        await _refused(ipc, "visu.list", {}, "no scripting interface")
+        await _ok(ipc, "project.close", {"discard_changes": True})
+        return
+    assert {"Rectangle", "Ellipse", "Button", "Lamp", "Frame"} <= set(info.data["element_types"])
+
+    await _ok(ipc, "pou.set_text", {
+        "target": "PLC_PRG",
+        "declaration": ("PROGRAM PLC_PRG\nVAR\n\ti : INT;\n\trLevel : REAL;\n"
+                        "\txRun, xAlarm, xHide, xStart : BOOL;\nEND_VAR"),
+        "implementation": "i := i + 1;\nIF xStart THEN\n\txRun := TRUE;\nEND_IF",
+    })
+    assert (await _ok(ipc, "visu.list", {}))["visualizations"] == []
+    await _ok(ipc, "visu.create", {"name": "Visu_Detail"})
+    made = await _ok(ipc, "visu.create", {"name": "Visu_Main", "elements": [
+        {"type": "rectangle", "name": "Title", "x": 10, "y": 10, "width": 400, "height": 40,
+         "text": "Tank 1", "fill_color": "#003366", "frame_color": "black", "h_align": "left",
+         "font": {"size": 16, "bold": True, "color": "white"}},
+        {"type": "Rectangle", "name": "Count", "x": 10, "y": 60, "width": 200, "height": 40,
+         "text": "Count %d", "text_variable": "PLC_PRG.i",
+         "alarm_variable": "PLC_PRG.xAlarm", "alarm_fill_color": "red"},
+        {"type": "Button", "name": "Start", "x": 10, "y": 110, "width": 120, "height": 40,
+         "text": "Start", "tap_variable": "PLC_PRG.xStart",
+         "actions": [{"event": "click", "kind": "execute_st", "code": "PLC_PRG.i := 0;"}]},
+        {"type": "Button", "name": "Detail", "x": 140, "y": 110, "width": 120, "height": 40,
+         "text": "Detail",
+         "actions": [{"kind": "change_visualization", "visualization": "Visu_Detail"}]},
+        {"type": "Lamp", "name": "Running", "x": 300, "y": 60, "width": 40, "height": 40,
+         "variable": "PLC_PRG.xRun"},
+        {"type": "Line", "points": [[10, 160], [400, 160]], "line_width": 2, "color": "gray"},
+        {"type": "Ellipse", "name": "Dot", "x": 300, "y": 110, "width": 40, "height": 40,
+         "fill_color": [0, 160, 0], "invisible_variable": "PLC_PRG.xHide"},
+        {"type": "Frame", "name": "Sub", "x": 10, "y": 170, "width": 400, "height": 200,
+         "visualizations": ["Visu_Detail"]},
+        {"type": "Rectangle", "name": "Setpoint", "x": 220, "y": 60, "width": 70, "height": 40,
+         "text": "%2.1f", "text_variable": "PLC_PRG.rLevel",
+         "actions": [{"kind": "write_variable", "variable": "PLC_PRG.rLevel",
+                      "min": "0", "max": "100", "title": "Level"}]},
+    ]})
+    assert [e["type"] for e in made["elements"]] == [
+        "Rectangle", "Rectangle", "Button", "Button", "Lamp", "Line", "Ellipse", "Frame",
+        "Rectangle"]
+
+    detail = await _ok(ipc, "visu.elements", {"visu": "Visu_Main", "detail": True})
+    by_name = dict((e["name"], e) for e in detail["elements"])
+    title = by_name["Title"]
+    assert (title["fill_color"], title["h_align"]) == ("#003366", 0)
+    assert title["font"]["size"] == 16.0 and title["font"]["bold"] is True
+    assert title["font"]["color"] == "#FFFFFF"
+    assert by_name["Count"]["text_variable"] == "PLC_PRG.i"
+    assert by_name["Count"]["alarm_variable"] == "PLC_PRG.xAlarm"
+    assert by_name["Start"]["tap_variable"] == "PLC_PRG.xStart"
+    assert by_name["Running"]["variable"] == "PLC_PRG.xRun"
+    assert by_name["Dot"]["fill_color"] == "#00A000"
+    assert [e for e in detail["elements"] if e["type"] == "Line"][0]["points"] == [
+        [10, 160], [400, 160]]
+
+    props = await _ok(ipc, "visu.element_properties", {
+        "visu": "Visu_Main", "element": "Count", "contains": "alarm state"})
+    assert {"path": "Colors.Alarm state.Fill color", "value": "#FF0000", "kind": "color"} in [
+        dict((k, p[k]) for k in ("path", "value", "kind")) for p in props["properties"]]
+
+    await _ok(ipc, "visu.set_properties", {"visu": "Visu_Main", "elements": [
+        {"element": "Count", "x": 15, "text": "N = %d", "properties": {"Appearance.Line width": 3}},
+        {"element": by_name["Running"]["id"], "x": 310}]})
+    after = dict((e["name"], e) for e in (await _ok(ipc, "visu.elements", {
+        "visu": "Visu_Main", "detail": True}))["elements"])
+    assert (after["Count"]["x"], after["Count"]["text"], after["Count"]["line_width"]) == (
+        15, "N = %d", 3)
+    assert after["Running"]["x"] == 310
+
+    # A rejected call leaves the screen as it was.
+    await _refused(ipc, "visu.add_elements", {"visu": "Visu_Main", "elements": [
+        {"type": "Rectangle", "x": 1}, {"type": "Rectangle", "properties": {"No.Such": 1}}]},
+        "no property 'No.Such'")
+    await _refused(ipc, "visu.add_elements", {"visu": "Visu_Main", "elements": [
+        {"type": "Blob"}]}, "unknown type 'Blob'")
+    await _refused(ipc, "visu.add_elements", {"visu": "Visu_Main", "elements": [
+        {"type": "Lamp", "text": "x"}]}, "does not apply to a Lamp")
+    await _refused(ipc, "visu.set_properties", {"visu": "Visu_Main", "elements": [
+        {"element": "Count", "properties": {"Appearance.Line style": "Dashes"}}]},
+        "takes a whole number")
+    await _refused(ipc, "visu.elements", {"visu": "Nope"}, "No visualization named")
+    await _refused(ipc, "visu.create", {"name": "Visu_Main"}, "already exists")
+    assert (await _ok(ipc, "visu.elements", {"visu": "Visu_Main"}))["count"] == 9
+
+    # CODESYS does not keep a colour's transparency; "transparent" is done
+    # with the editor's own no-fill and invisible-line settings.
+    await _ok(ipc, "visu.set_properties", {"visu": "Visu_Main", "elements": [
+        {"element": "Title", "fill_color": "transparent", "frame_color": "transparent"}]})
+    seen = dict((e["name"], e) for e in (await _ok(ipc, "visu.elements", {
+        "visu": "Visu_Main", "detail": True}))["elements"])["Title"]
+    assert (seen["fill_color"], seen["frame_color"]) == ("transparent", "transparent")
+    await _ok(ipc, "visu.set_properties", {"visu": "Visu_Main", "elements": [
+        {"element": "Title", "fill_color": "#003366"}]})
+    seen = dict((e["name"], e) for e in (await _ok(ipc, "visu.elements", {
+        "visu": "Visu_Main", "detail": True}))["elements"])["Title"]
+    assert (seen["fill_color"], seen["frame_color"]) == ("#003366", "transparent")
+    await _refused(ipc, "visu.set_properties", {"visu": "Visu_Main", "elements": [
+        {"element": "Running", "fill_color": "transparent"}]}, "cannot have a transparent fill")
+
+    # The editor's own drawing, when CODESYS runs with its window.
+    import os
+    png = os.path.join(os.path.dirname(scratch_project), "visu_main.png")
+    shot = await ipc.call("visu.screenshot", {"visu": "Visu_Main", "path": png}, timeout_s=120.0)
+    if shot.status == "ok":
+        with open(png, "rb") as f:
+            assert f.read(8) == b"\x89PNG\r\n\x1a\n"
+        assert shot.data["width"] > 300 and shot.data["height"] > 100
+        os.remove(png)
+    else:
+        assert "runs without one" in (shot.error or "")
+
+    added = await _ok(ipc, "visu.add_elements", {"visu": "Visu_Main", "elements": [
+        {"type": "Pie", "name": "Gauge", "x": 350, "y": 60, "width": 50, "height": 50,
+         "begin": 0, "end": 270}]})
+    assert added["count_now"] == 10
+    removed = await _ok(ipc, "visu.remove_elements", {"visu": "Visu_Main", "elements": ["Gauge"]})
+    assert removed["count_now"] == 9
+
+    assert (await _ok(ipc, "build.build", {}, timeout=240.0))["errors"] == 0
+    await _ok(ipc, "project.save", {})
+    await _ok(ipc, "device.set_communication", {"simulation": True})
+    await _ok(ipc, "online.login", {}, timeout=240.0)
+    try:
+        result = await _ok(ipc, "online.test", {"cases": [
+            {"set": {"PLC_PRG.xStart": True}, "cycles": 30, "until": True,
+             "expect": {"PLC_PRG.i": 3, "PLC_PRG.xRun": True}}]}, timeout=120.0)
+        assert result["all_passed"] is True
+        # The visualization brought a second task, and the result says what
+        # that means for counting cycles.
+        assert "tasks" in result["warning"] and result["cycles_run"] >= 3
+    finally:
+        await ipc.call("online.logout", {}, timeout_s=60.0)
+
+    await _ok(ipc, "visu.remove_elements", {"visu": "Visu_Main", "elements": ["Sub", "Detail"]})
+    await _ok(ipc, "pou.delete", {"target": "Visu_Detail"})
+    assert [v["name"] for v in (await _ok(ipc, "visu.list", {}))["visualizations"]] == ["Visu_Main"]
     await _ok(ipc, "project.close", {"discard_changes": True})

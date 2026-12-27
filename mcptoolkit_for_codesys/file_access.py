@@ -25,6 +25,8 @@ FILE_ARGS: dict[str, tuple[str, ...]] = {
     "codesys.project.import_xml": ("path",),
     "codesys.project.mirror_export": ("out_dir",),
     "codesys.project.diff": ("base_dir", "compare_dir"),
+    "codesys.visu.preview": ("path",),
+    "codesys.visu.screenshot": ("path",),
     "codesys.library.find_on_disk": ("search_paths",),
     "codesys.library.install_missing": ("search_paths",),
     "codesys.library.create_repository": ("folder",),
@@ -43,6 +45,7 @@ WRITES: frozenset[str] = frozenset({
     "codesys.project.save_as", "codesys.project.save_archive",
     "codesys.project.export_xml", "codesys.project.mirror_export",
     "codesys.library.create_repository", "codesys.device.io_export_csv",
+    "codesys.visu.preview", "codesys.visu.screenshot",
 })
 
 # Arguments that are not file paths although their name looks like one.

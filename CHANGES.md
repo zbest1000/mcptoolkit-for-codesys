@@ -51,6 +51,25 @@ Server:
 - Two MCP resources: a CODESYS Structured Text reference and a guide to
   working safely with a controller.
 
+Visualization:
+
+- `visu.create`, `visu.add_elements`, `visu.set_properties`,
+  `visu.remove_elements`, `visu.list`, `visu.elements`,
+  `visu.element_properties`, `visu.preview` and `visu.info` build operator
+  screens: elements with position, text, colours and font, variables bound
+  for values, alarm colours and visibility, and input actions.
+- They use CODESYS's own scripting interface for visualizations. CODESYS
+  V3.5 SP22 has it. SP20 and SP19 do not, and the tools say so there.
+- `visu.preview` draws a sketch from the element list. It is not CODESYS's
+  own rendering. It also returns design notes.
+- `visu.screenshot` saves the screen as the CODESYS editor draws it. It
+  needs CODESYS running with its window.
+- A design guide for operator screens, after high-performance HMI practice
+  (ISA-101), as the resource `codesys://guide/hmi-design` and as a skill in
+  `skills/hmi-scada-design`.
+- Not included yet: alarm configuration, trends, image pools and text
+  lists, and the settings of the Visualization Manager.
+
 Batch, checkpoints and simulation tests:
 
 - `codesys.batch` runs up to 50 tool calls in one request. Every call is
@@ -60,7 +79,9 @@ Batch, checkpoints and simulation tests:
   one object's text back.
 - `online.test` runs test cases in simulation: write inputs, run exact
   cycles, compare values. It is refused unless the device is in simulation
-  mode.
+  mode. With more than one task a single cycle runs the task that is due,
+  so the count is not exact for one task. The result says so, and a step
+  can use `until: true` to cycle until its expectations hold.
 
 Debugging, exact rename, library signatures, device log and selection:
 

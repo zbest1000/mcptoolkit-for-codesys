@@ -67,12 +67,15 @@ _READ_ONLY = {
     "codesys.online.breakpoints", "codesys.online.where",
     "codesys.online.device_log",
     "codesys.project.changes",
+    "codesys.visu.info", "codesys.visu.list", "codesys.visu.elements",
+    "codesys.visu.element_properties",
 }
 
 # Irreversible or physically-actuating tools. Mirrors online.py's confirm-gated
 # set (start/reset/write/force — equipment may move / state may be cleared) plus
 # recursive tree deletion. Keep in sync when adding a high-impact op.
 _DESTRUCTIVE = {
+    "codesys.visu.remove_elements",
     "codesys.online.start", "codesys.online.reset",
     "codesys.online.write", "codesys.online.force",
     "codesys.pou.delete", "codesys.task.delete",
@@ -250,3 +253,4 @@ from . import symbol  # noqa: E402, F401
 from . import task  # noqa: E402, F401
 from . import system  # noqa: E402, F401
 from . import batch  # noqa: E402, F401
+from . import visu  # noqa: E402, F401
