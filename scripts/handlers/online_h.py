@@ -177,7 +177,7 @@ def op_login(args):
                                   "username", "authentication", "not authorized",
                                   "login failed")):
             hint = (
-                " — the runtime requires authentication. Ask the USER for the "
+                ". The runtime requires authentication. Ask the USER for the "
                 "device username and password and pass them as `username`/"
                 "`password`. Do NOT invent credentials. To CREATE a new device "
                 "user on a fresh runtime, the user must explicitly opt in via "
@@ -186,7 +186,7 @@ def op_login(args):
             )
             if creds_given:
                 hint = (
-                    " — the supplied credentials were rejected (wrong user/"
+                    ". The supplied credentials were rejected (wrong user/"
                     "password, or password fails the runtime policy). Ask the "
                     "USER to confirm the correct device credentials."
                 )

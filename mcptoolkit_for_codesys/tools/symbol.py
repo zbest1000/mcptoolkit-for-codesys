@@ -39,8 +39,8 @@ REGISTRY.register(ToolSpec(
         "returned (pass `force: true` to add another).\n"
         "\n"
         "Selecting WHICH variables are exported is done with the declaration "
-        "pragma `{attribute 'symbol' := 'readwrite'}` (or 'read'/'write'/'none') "
-        "— set it with `symbol.set`, which never doubles a pragma; the "
+        "pragma `{attribute 'symbol' := 'readwrite'}` (or 'read'/'write'/'none'). "
+        "Set it with `symbol.set`, which never doubles a pragma; the "
         "configuration collects the marked symbols at build time. SP22 has "
         "no per-symbol scripting API."
     ),

@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import asyncio
 
+from pathlib import Path
+
 import pytest
 
 from mcptoolkit_for_codesys.ipc import IpcClient
@@ -379,7 +381,16 @@ async def test_online_cycle_in_simulation(ipc: IpcClient, scratch_project: str, 
         assert path["after"]["gateway"] == "mcptoolkit-test"
         no_such = await ipc.call("device.set_communication", {"gateway": "NoSuchGateway", "address": "0301"})
         assert no_such.status == "error" and "mcptoolkit-test" in (no_such.error or "")
-        scan = await _ok(ipc, "device.scan_network", {"gateway": "mcptoolkit-test"}, timeout=120.0)
+        # Looking for controllers on the network needs the monitor level.
+        from mcptoolkit_for_codesys import plc_access
+        await _refused(ipc, "device.scan_network", {"gateway": "mcptoolkit-test"},
+                       "simulation only")
+        ipc.plc_policy = plc_access.PlcPolicy(level="monitor")
+        try:
+            scan = await _ok(ipc, "device.scan_network", {"gateway": "mcptoolkit-test"},
+                             timeout=120.0)
+        finally:
+            ipc.plc_policy = None
         assert scan["count"] == len(scan["targets"])
     finally:
         removed = await _ok(ipc, "device.remove_gateway", {"name": "mcptoolkit-test"})
@@ -1289,4 +1300,75 @@ async def test_text_lists_image_pools_settings_alarms_and_trends(
         assert build["errors"] == 0, build["messages"]
     else:
         await _refused(ipc, "visu.settings", {}, "has no Visualization Manager")
+    await _ok(ipc, "project.close", {"discard_changes": True})
+
+
+@pytest.mark.asyncio
+async def test_a_real_controller_is_out_of_reach_by_default(
+    ipc: IpcClient, scratch_project: str, templates_dir: str
+):
+    """Without the access level for it, nothing goes to a device that is not
+    in simulation. The refusal comes before CODESYS tries to connect."""
+    import json
+    import os
+
+    from mcptoolkit_for_codesys import plc_access
+
+    await _ok(ipc, "project.create_standard", {
+        "path": scratch_project, "overwrite": True, "templates_dir": templates_dir,
+        "discard_changes": True,
+    }, timeout=120.0)
+    await _ok(ipc, "device.update", {"type": 4096, "id": "0000 0004"}, timeout=180.0)
+    await _ok(ipc, "device.set_communication", {"simulation": False})
+
+    async def refused(op, args, reason, needle):
+        r = await ipc.call(op, args, timeout_s=60.0)
+        assert r.status == "error" and r.error_kind == "PlcAccessDenied", (op, r)
+        assert r.data["reason"] == reason and needle in r.error, (op, r.error)
+        return r
+
+    # The default: simulation only.
+    assert ipc.plc_policy is None
+    state = await _ok(ipc, "online.state", {})          # not connected: reaches nothing
+    assert state["is_logged_in"] is False
+    for op, args in (("online.login", {"confirm": True}), ("online.login", {"mode": "keep"}),
+                     ("online.start", {"confirm": True}), ("online.read", {"expression": "PLC_PRG.x"}),
+                     ("online.write", {"expression": "PLC_PRG.x", "value": 1, "confirm": True}),
+                     ("online.device_log", {}), ("device.scan_network", {})):
+        await refused(op, args, "level", "simulation only")
+    # A level in the arguments does not help: the client drops it.
+    await refused("online.start", {"confirm": True, "_plc": {"level": "control",
+                                                             "allow": ["plcwinnt"]}},
+                  "level", "simulation only")
+    try:
+        # Monitor: reading is let through to CODESYS, changing is not.
+        ipc.plc_policy = plc_access.PlcPolicy(level="monitor")
+        r = await refused("online.start", {"confirm": True}, "level", "not change it")
+        assert r.data["need"] == "control" and "PLCWinNT" in r.data["controller"]
+        await refused("online.login", {"confirm": True}, "level", "not change it")
+        # Monitor limited to another controller.
+        ipc.plc_policy = plc_access.PlcPolicy(level="monitor", allow=["line2"])
+        await refused("online.read", {"expression": "PLC_PRG.x"}, "allowlist", "line2")
+        # Control without the operator: the client sends monitor, the window
+        # is declined, and the call is not sent again.
+        asked = []
+        ipc.plc_policy = plc_access.PlcPolicy(
+            level="control", allow=["plcwinnt"], ask=lambda q: asked.append(q),
+            passphrase_file=plc_access.set_passphrase(
+                "a passphrase for the test",
+                Path(os.path.dirname(scratch_project)) / "operator.json"))
+        r = await refused("online.start", {"confirm": True}, "level", "did not approve")
+        assert len(asked) == 1 and "PLCWinNT" in asked[0]
+    finally:
+        ipc.plc_policy = None
+
+    # In simulation the same calls are not held back.
+    await _ok(ipc, "device.set_communication", {"simulation": True})
+    r = await ipc.call("online.state", {}, timeout_s=60.0)
+    assert r.error_kind != "PlcAccessDenied", r
+
+    with open(os.path.join(str(ipc.workdir), "plc_audit.log"), encoding="utf-8") as f:
+        lines = [json.loads(line) for line in f if line.strip()]
+    starts = [x for x in lines if x.get("op") == "online.start" and x.get("outcome") == "refused"]
+    assert starts and starts[0]["need"] == "control" and "PLCWinNT" in starts[0]["controller"]
     await _ok(ipc, "project.close", {"discard_changes": True})

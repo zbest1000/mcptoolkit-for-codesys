@@ -211,7 +211,7 @@ REGISTRY.register(ToolSpec(
                 "description": (
                     "Template basename (without .project extension). "
                     "Defaults to 'Standard'. Other valid values depend on what "
-                    "ships with the CODESYS install — typically 'Empty' is "
+                    "ships with the CODESYS install. Typically 'Empty' is "
                     "also available."
                 ),
             },
@@ -356,7 +356,7 @@ REGISTRY.register(ToolSpec(
     name="codesys.project.set_info",
     description=(
         "Update Project Information fields (title, version, author, company, "
-        "description). Only the fields you supply are updated — others are "
+        "description). Only the fields you supply are updated. Others are "
         "preserved. Useful for CI bump-version workflows."
     ),
     input_schema={
@@ -418,7 +418,7 @@ REGISTRY.register(ToolSpec(
     name="codesys.project.export_xml",
     description=(
         "Export tree objects to a PLCopenXML file. The complement to "
-        "`project.import_xml` — useful for building snippet libraries "
+        "`project.import_xml`. Useful for building snippet libraries "
         "of device templates, application skeletons, library reference "
         "sets. Export from a working project once, save the .xml next "
         "to your CI, then re-import into target projects. Default "

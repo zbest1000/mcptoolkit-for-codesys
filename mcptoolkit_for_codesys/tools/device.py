@@ -21,7 +21,7 @@ REGISTRY.register(ToolSpec(
     name="codesys.device.list_installed",
     description=(
         "Enumerate devices in the system device repository (typically 3000+ "
-        "entries on a base SP22 install — Modbus masters/slaves, EtherNet/"
+        "entries on a base SP22 install: Modbus masters/slaves, EtherNet/"
         "IP scanners/adapters, EtherCAT slaves, PROFINET devices, Soft PLCs, "
         "etc.). Filter by `name`/`vendor`/`description` (case-insensitive "
         "substrings), `family`, or `category` (integer id from "
@@ -91,7 +91,7 @@ REGISTRY.register(ToolSpec(
         "point for `device.update` (what's plugged where, at which version) "
         "and for choosing a `parent` for `device.add`. Many projects' build "
         "errors trace to an old device version dragging in an uninstalled "
-        "library — this surfaces those versions."
+        "library. This lists those versions."
     ),
     input_schema={
         "type": "object",
@@ -116,7 +116,7 @@ REGISTRY.register(ToolSpec(
         "triple from `device.list_installed`. `name` is the new node's instance "
         "name. `parent` is the tree path to add under (default: the single root "
         "PLC node). NOTE: fieldbus devices (e.g. an EtherNet/IP scanner) must be "
-        "added under a compatible bus/adapter node, not directly under the PLC — "
+        "added under a compatible bus/adapter node, not directly under the PLC. "
         "check `device.tree` for the structure and pass `parent` accordingly."
     ),
     input_schema={
@@ -153,7 +153,7 @@ REGISTRY.register(ToolSpec(
 REGISTRY.register(ToolSpec(
     name="codesys.device.parameters",
     description=(
-        "List a device's parameters across its connectors — both configuration "
+        "List a device's parameters across its connectors, both configuration "
         "parameters (IPAddress, SubnetMask, DeviceName, comms settings) and I/O "
         "channels (`is_mappable_io: true`, with `channel_type` and whether "
         "they're `mapped`). Filter by `name` (substring) or `mappable_only`. "
@@ -179,7 +179,7 @@ REGISTRY.register(ToolSpec(
 REGISTRY.register(ToolSpec(
     name="codesys.device.set_parameter",
     description=(
-        "Set a device parameter's value by name — e.g. configure a fieldbus "
+        "Set a device parameter's value by name, for example to configure a fieldbus "
         "adapter's `IPAddress` to `\"[192, 168, 0, 10]\"`, `DeviceName` to "
         "`\"'plc1'\"`, or `WebServer` to `\"true\"`. The `value` is the "
         "parameter's textual representation; call `device.parameters` first to "
@@ -226,8 +226,8 @@ REGISTRY.register(ToolSpec(
                 "type": "string",
                 "description": "Desired version; default highest installed for type+id.",
             },
-            "type": {"type": "integer", "description": "Optional — swap to a different device type."},
-            "id": {"type": "string", "description": "Optional — swap to a different device id."},
+            "type": {"type": "integer", "description": "Optional. Swap to a different device type."},
+            "id": {"type": "string", "description": "Optional. Swap to a different device id."},
             "module": {"type": "string", "description": "Optional module string (default '')."},
             "project_path": {"type": "string"},
         },

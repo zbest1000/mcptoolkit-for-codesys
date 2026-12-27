@@ -320,7 +320,7 @@ REGISTRY.register(ToolSpec(
     name="codesys.pou.create_property",
     description=(
         "Create a property on a Function Block. Returns the property container "
-        "object; the Get/Set accessors are children of this object — set their "
+        "object; the Get/Set accessors are children of this object. Set their "
         "bodies via `pou.set_text` targeting `<parent>/<name>/Get` and "
         "`<parent>/<name>/Set`."
     ),
@@ -376,7 +376,7 @@ REGISTRY.register(ToolSpec(
         "the whole declaration. `name` + `type` required; optional `init`, "
         "`comment`, `section` (default `VAR`), and `pragma`. Creates the section "
         "if it doesn't exist. Prefer this over `pou.set_text` for incremental "
-        "edits — it preserves the rest of the declaration."
+        "edits: it preserves the rest of the declaration."
     ),
     input_schema={
         "type": "object",

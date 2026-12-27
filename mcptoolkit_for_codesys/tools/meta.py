@@ -29,6 +29,9 @@ async def _info(ctx: ToolContext, args: dict[str, Any]) -> str:
         },
         "workdir": str(ctx.ipc.workdir),
     }
+    policy = getattr(ctx.ipc, "plc_policy", None)
+    info["plc_access"] = (policy.describe() if policy is not None
+                          else {"level": "simulation", "allowed_controllers": []})
     return format_result(info)
 
 
@@ -136,7 +139,7 @@ REGISTRY.register(
         name="codesys.info",
         description=(
             "Report which CODESYS installation the MCP server is driving and where "
-            "the IPC working directory lives. Host-side only — does not call into "
+            "the IPC working directory lives. Host-side only: it does not call into "
             "CODESYS."
         ),
         input_schema={"type": "object", "properties": {}, "additionalProperties": False},
@@ -151,7 +154,7 @@ REGISTRY.register(
         description=(
             "Hang-proof health check. Reads only host-side signals (CODESYS "
             "PID liveness, the watcher heartbeat file, and an enumeration of "
-            "CODESYS's visible windows) — it never calls into the watcher and "
+            "CODESYS's visible windows). It never calls into the watcher and "
             "never starts or restarts CODESYS, so it returns at once even "
             "when every other tool is timing out, and what it reports is "
             "still on screen. "

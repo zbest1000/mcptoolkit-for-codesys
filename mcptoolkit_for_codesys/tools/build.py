@@ -37,13 +37,13 @@ async def _validate_handler(ctx: ToolContext, args: dict[str, Any]) -> str:
     flags = []
     err_text = " ".join((m.get("text") or "") for m in errors).lower()
     if "device not installed" in err_text:
-        flags.append("device_not_installed — a device package is missing or the "
+        flags.append("device_not_installed: a device package is missing or the "
                      "PLC descriptor is outdated; try device.update or "
                      "system.install_package")
     if "has not been installed" in err_text or "could not open library" in err_text:
-        flags.append("missing_library — see library.diagnose / library.install_missing")
+        flags.append("missing_library: see library.diagnose / library.install_missing")
     if "maximum number of tasks" in err_text:
-        flags.append("task_limit — the runtime's task limit was exceeded")
+        flags.append("task_limit: the runtime's task limit was exceeded")
 
     # Cross-check unresolved libraries (best-effort; ignore if unavailable).
     missing_libs = []
@@ -52,7 +52,7 @@ async def _validate_handler(ctx: ToolContext, args: dict[str, Any]) -> str:
         if diag.status == "ok":
             missing_libs = (diag.data or {}).get("missing", [])
             if missing_libs and not any(f.startswith("missing_library") for f in flags):
-                flags.append("missing_library — see library.diagnose")
+                flags.append("missing_library: see library.diagnose")
     except Exception:  # noqa: BLE001
         pass
 

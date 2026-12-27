@@ -3,6 +3,21 @@
 Read this before acting on a controller, deleting something, or changing a
 project someone else is working in.
 
+## Real controllers are off unless the person turned them on
+
+The server starts with access to simulation only. `codesys.info` shows the
+level under `plc_access`:
+
+- `simulation`: nothing reaches a real controller. Work in simulation.
+- `monitor`: you may connect with `online.login` in `keep` mode and read.
+- `control`: you may also change the controller, on the controllers that
+  are named, after the operator approved it in a window on their computer.
+
+A call beyond the level comes back as `PlcAccessDenied`. Tell the person what
+was refused and why. Only they can change the level, by restarting the server
+with other options. Do not look for another way to reach the controller, do
+not ask for the operator passphrase, and do not type one anywhere.
+
 ## Before anything that reaches a controller
 
 1. **Know which controller.** `online.state` and every `dry_run` name the

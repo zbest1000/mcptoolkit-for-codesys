@@ -1,41 +1,99 @@
 # Safety and security
 
-This server can command an industrial controller — start and stop a PLC, change
-live values, move real equipment. So it's built with guard rails, and there are a
-few things **you** need to keep right. This page explains them plainly.
+This server can command an industrial controller: start and stop a PLC, change
+live values, move real equipment. That part is switched off until you turn it
+on. This page explains the switch, the other guard rails, and the few things
+you need to keep right.
+
+## Real controllers are off by default
+
+Out of the box the server reaches no real controller. Every tool works on the
+project and in CODESYS's simulation, which runs the application inside
+CODESYS with no hardware. A call that would go to a device that is not in
+simulation is refused with `PlcAccessDenied` before CODESYS tries to connect.
+
+The person who starts the server chooses the level with `--plc-access`:
+
+| Level | What the tools may do to a real controller |
+|---|---|
+| `simulation` (default) | Nothing. |
+| `monitor` | Connect with `login` in `keep` mode, read values, read the log, scan the network. Nothing is changed and nothing is downloaded. |
+| `control` | Also start, stop, reset, write, force, single cycle, breakpoints and a login that downloads. |
+
+Asking for the state of a controller that is not connected reaches nothing
+and is always answered.
+
+The level is fixed when the server starts. No tool changes it, and a level
+written into a tool call is dropped.
+
+`control` has two more conditions:
+
+1. The controller is named when the server starts, with `--allow-plc`. The
+   name is the device name in the project or its address. Other controllers
+   stay out of reach. `--allow-plc` also limits `monitor` when it is given.
+2. An operator approves on the computer that runs the server. The first call
+   that would change the controller opens a window there. It names the tool,
+   the controller and the application, and asks for the operator passphrase.
+   The approval lasts 15 minutes (`--unlock-minutes`, 0 asks for every call).
+   Three wrong passphrases block approval for five minutes. If nobody answers
+   within two minutes the call is refused.
+
+Set the operator passphrase once, yourself, in a terminal:
+
+```
+mcptoolkit-for-codesys operator set-passphrase
+```
+
+It asks at the keyboard and does not accept input from a program. Only a
+salted hash is stored, under `%APPDATA%\mcptoolkit-for-codesys`. Do not type
+the passphrase into a chat with the assistant. `operator status` and
+`operator clear` show and remove it.
+
+Every decision about a real controller is written to `plc_audit.log` in the
+workdir: the time, the tool, the controller, and whether it was allowed,
+refused, approved or declined.
+
+The `confirm: true` rule below still applies on top of this.
+
+What this does not stop: a program that runs as your Windows user can start
+CODESYS and use its scripting without this server, or write into the workdir.
+That includes an assistant that has a shell on the same account. Against that,
+use the controller's own user management, so that a download or a start needs
+a device login the assistant does not have, and keep the passphrase and the
+device password out of chats and files it can read.
 
 ## The most important rule: protect the workdir
 
-The server and CODESYS talk through a shared folder (the **workdir** — see
-[concepts.md](concepts.md)). That channel has **no password by design**:
+The server and CODESYS talk through a shared folder (the workdir, see
+[concepts.md](concepts.md)). That channel has no password by design:
 anything that can write a file into `workdir/commands/` can make CODESYS do
 anything the tools allow.
 
-What protects it is ordinary **folder permissions**. So:
+What protects it is ordinary folder permissions. So:
 
-- Keep the workdir on a **private, per-user folder** on a local drive.
-- **Never** put it on a shared drive, a network folder, or any location other
+- Keep the workdir on a private, per-user folder on a local drive.
+- Never put it on a shared drive, a network folder, or any location other
   people (or other machines) can write to.
 
 The default location (a per-user temp folder) is already private. If you change
 it, keep that property.
 
-## The developer gate (`_eval` / `_introspect`) — off by default
+## The developer gate (`_eval` / `_introspect`): off by default
 
-There are two hidden developer operations that can run **arbitrary code inside
-CODESYS**. They exist for debugging the integration, and they are **off unless
-you deliberately turn them on** (by setting `MCPTOOLKIT_DEV=1` or placing a file
+There are two hidden developer operations that can run arbitrary code inside
+CODESYS. They exist for debugging the integration, and they are off unless
+you deliberately turn them on (by setting `MCPTOOLKIT_DEV=1` or placing a file
 named `dev.flag` in the workdir).
 
-- They are **not** exposed as normal tools — Claude can't call them.
-- Leave them **off** in any shared or production setting. Don't ship a `dev.flag`.
+- They are not exposed as normal tools, so Claude can't call them.
+- Leave them off in any shared or production setting. Don't ship a `dev.flag`.
 
 *Why they exist at all:* when adapting to a new CODESYS version, a developer
 sometimes needs to poke at the live scripting API. That's the only use.
 
 ## Confirmation for anything that moves equipment
 
-These operations can have a physical effect on a running machine —
+These operations can have a physical effect on a running machine:
 **start**, **reset**, **write** (a live value), **force** (override a value),
 and a **login** that can download the program (every mode except `keep`, which
 only attaches). They refuse to run unless the call explicitly includes
@@ -82,21 +140,21 @@ unless the call says `discard_changes: true`.
 
 ## Credentials are yours, and kept out of the chat log
 
-Logging into a controller needs a username and password. The server **never
-invents or stores** them — you supply them. Better still, you can pass the
+Logging into a controller needs a username and password. The server never
+invents or stores them. You supply them. You can also pass the
 *names* of environment variables that hold them (`username_env` / `password_env`)
 instead of the secrets themselves, so the actual password never appears in the
 conversation transcript.
 
 (The password does pass through a command file in the workdir for a moment before
-use, then is removed — another reason the workdir must be private.)
+use, then is removed. This is another reason the workdir must be private.)
 
 ## The dialog guard won't make risky choices
 
 The automatic pop-up handler (see [reliability.md](reliability.md)) only clicks
 safe, routine buttons (Yes/OK on things like "save?" or "upgrade format?"). It
-refuses to touch any dialog whose wording looks destructive (delete, overwrite,
-erase, reset…) or that mentions a download, an online change, a login or the
+refuses to touch any dialog whose wording looks destructive (words like delete, overwrite,
+erase, reset) or that mentions a download, an online change, a login or the
 controller, and any dialog whose text it cannot read. Those are left for a
 human to decide. It only acts while CODESYS is starting or a tool call is
 waiting: a dialog you opened yourself in a visible CODESYS is not touched.
@@ -110,7 +168,7 @@ dialog text) without any password.
 
 ## Running over SSH (remote)
 
-If you drive CODESYS on another machine, do it over **SSH** (see
+If you drive CODESYS on another machine, do it over SSH (see
 [../REMOTE.md](../REMOTE.md)). SSH provides the encryption and login the local
 file channel deliberately lacks, and keeps PLC control off the open network. Use
 key-based login and keep it on a private network or VPN.

@@ -39,6 +39,7 @@ from .watcher_manager import (
     pick_install,
 )
 from .tools import REGISTRY, ToolContext, error_envelope
+from . import plc_access
 from .file_access import FileAccess, parse_allowed
 from .tools.batch import BATCH_TOOL, run_batch
 from . import resources as _resources
@@ -123,6 +124,30 @@ def _resolve_startup_timeout(explicit: float | None, headless: bool) -> float:
     return DEFAULT_HEADLESS_STARTUP_TIMEOUT_S if headless else DEFAULT_STARTUP_TIMEOUT_S
 
 
+def _plc_policy(args: argparse.Namespace) -> plc_access.PlcPolicy:
+    level = plc_access.parse_level(getattr(args, "plc_access", None),
+                                   os.environ.get("MCPTOOLKIT_PLC_ACCESS"))
+    allow = plc_access.parse_allowed(getattr(args, "allow_plc", None),
+                                     os.environ.get("MCPTOOLKIT_ALLOWED_PLCS"))
+    minutes = getattr(args, "unlock_minutes", None)
+    if minutes is None:
+        try:
+            minutes = float(os.environ.get("MCPTOOLKIT_UNLOCK_MINUTES") or "")
+        except ValueError:
+            minutes = plc_access.DEFAULT_UNLOCK_MINUTES
+    policy = plc_access.PlcPolicy(
+        level=level, allow=allow, unlock_minutes=minutes,
+        audit_file=Path(args.workdir) / "plc_audit.log",
+    )
+    log.info("access to real controllers: %s%s", level,
+             " (%s)" % ", ".join(allow) if allow else "")
+    if level == "control":
+        problem = policy.problem()
+        if problem:
+            log.warning("control of real controllers will be refused: %s", problem)
+    return policy
+
+
 def _build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="mcptoolkit-for-codesys")
     p.add_argument("--workdir", type=Path, default=_default_workdir())
@@ -133,6 +158,26 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Limit the files the tools may open or write to this folder and "
              "what is below it. Repeat for more folders. Default: no limit. "
              "Also MCPTOOLKIT_ALLOWED_DIRS (separated like PATH).",
+    )
+    p.add_argument(
+        "--plc-access", choices=list(plc_access.LEVELS), default=None,
+        help="What the tools may do to a REAL controller. simulation "
+             "(default): nothing, only CODESYS's simulation. monitor: connect "
+             "and read. control: also start, stop, write, force and download, "
+             "on controllers named with --allow-plc, after the operator typed "
+             "the operator passphrase in a window on this computer. "
+             "Also MCPTOOLKIT_PLC_ACCESS.",
+    )
+    p.add_argument(
+        "--allow-plc", action="append", default=None, metavar="NAME",
+        help="A controller the tools may reach: its device name in the "
+             "project or its address. Repeat for more. Needed for "
+             "--plc-access control. Also MCPTOOLKIT_ALLOWED_PLCS (commas).",
+    )
+    p.add_argument(
+        "--unlock-minutes", type=float, default=None,
+        help="How long an operator approval lasts (default: 15). 0 asks "
+             "for every call. Also MCPTOOLKIT_UNLOCK_MINUTES.",
     )
     p.add_argument(
         "--startup-timeout",
@@ -207,7 +252,7 @@ def _timeout_envelope(message: str, diag: dict) -> str:
         hang_diagnosis=diag,
         advice=(
             "CODESYS did not respond in time. If 'dialogs' lists a "
-            "modal window, the IDE is waiting for input — the dialog "
+            "modal window, the IDE is waiting for input. The dialog "
             "guard auto-confirms safe prompts; a hung watcher is "
             "killed and respawned on the next call. Retry shortly."
         ),
@@ -255,6 +300,7 @@ async def _serve(args: argparse.Namespace) -> None:
         workdir=args.workdir,
         timeout_scale=_resolve_timeout_scale(args.timeout_scale),
     )
+    ipc.plc_policy = _plc_policy(args)
     ctx = (
         ToolContext(ipc=ipc, install=install, manager=manager)
         if install is not None
@@ -377,6 +423,8 @@ async def _serve(args: argparse.Namespace) -> None:
 
 
 def main() -> None:
+    if sys.argv[1:2] == ["operator"]:
+        raise SystemExit(plc_access.operator_cli(sys.argv[2:]))
     args = _build_parser().parse_args()
     logging.basicConfig(
         level=getattr(logging, str(args.log_level).upper(), logging.INFO),

@@ -1779,3 +1779,101 @@ def alarm_problems(spec, index):
     if len(spec.get("latch_variables") or []) > 2:
         out.append(where + ": at most two latch variables.")
     return out
+
+
+# ---------------------------------------------------------------------------
+# Access to a controller
+# ---------------------------------------------------------------------------
+# The server starts at "simulation": nothing reaches a real controller. The
+# person who starts the server can raise that to "monitor" (connect and read)
+# or "control" (start, stop, write, force, download). The host sends the level
+# with every command; a command without one is treated as "simulation".
+
+PLC_LEVELS = ("simulation", "monitor", "control")
+
+# These change what a controller does or what runs on it.
+PLC_CONTROL_OPS = frozenset([
+    "online.start", "online.stop", "online.reset", "online.write",
+    "online.force", "online.unforce_all", "online.create_boot",
+    "online.source_download", "online.single_cycle", "online.set_breakpoint",
+    "online.clear_breakpoint", "online.step",
+])
+# online.test is not here: it runs in simulation only and says so itself.
+
+# These connect to a controller or read from it.
+PLC_MONITOR_OPS = frozenset([
+    "online.state", "online.read", "online.preview", "online.snapshot",
+    "online.forced", "online.watch", "online.breakpoints", "online.where",
+    "online.device_log", "online.set_credentials", "device.scan_network",
+])
+
+# These have no application behind them: they are never "in simulation".
+PLC_NO_TARGET_OPS = frozenset(["device.scan_network"])
+
+
+def plc_need(op, args):
+    """The level an op needs on a real controller, or None for an op that
+    does not reach one."""
+    if op == "online.login":
+        args = args or {}
+        mode = str(args.get("mode") or "never").strip().lower()
+        plain = (mode == "keep" and not args.get("delete_foreign_apps")
+                 and not args.get("setup_initial_user"))
+        return "monitor" if plain else "control"
+    if op in PLC_CONTROL_OPS:
+        return "control"
+    if op in PLC_MONITOR_OPS:
+        return "monitor"
+    return None
+
+
+def plc_stamp(args):
+    """(level, allowed controllers) the host sent with a command. Anything
+    missing or malformed is the locked default."""
+    stamp = (args or {}).get("_plc")
+    if not isinstance(stamp, dict):
+        return "simulation", []
+    level = stamp.get("level")
+    if level not in PLC_LEVELS:
+        return "simulation", []
+    allow = stamp.get("allow")
+    if not isinstance(allow, (list, tuple)):
+        allow = []
+    return level, [str(a).strip().lower() for a in allow if str(a).strip()]
+
+
+def plc_refusal(op, need, level, simulation, names, allow):
+    """Why an op is refused, as (code, message), or None when it may run.
+
+    `simulation` is True only when the target is known to be simulated.
+    `names` are the names the target goes by: device name and address.
+    """
+    if need is None or simulation is True:
+        return None
+    where = " / ".join([n for n in names if n]) or "an unknown controller"
+    if PLC_LEVELS.index(level) < PLC_LEVELS.index(need):
+        if level == "simulation":
+            now = "This server works with simulation only."
+        else:
+            now = "This server may connect to a controller and read, not change it."
+        if op in PLC_NO_TARGET_OPS:
+            does = " looks for real controllers on the network"
+        else:
+            does = " would reach the real controller (" + where + ")"
+        return ("level", now + " " + op + does
+                + " and needs the access level '" + need + "'. Only the "
+                "person who starts the server can raise it, with --plc-access. "
+                "It cannot be changed from a tool call. Tell the user, and do "
+                "not look for another way.")
+    if level == "control" and not allow and op not in PLC_NO_TARGET_OPS:
+        return ("allowlist", "Changing a real controller needs it named when the "
+                "server is started (--allow-plc). None is named, so " + op
+                + " on " + where + " is refused.")
+    if allow and op not in PLC_NO_TARGET_OPS:
+        known = [str(n).strip().lower() for n in names if n]
+        if not [n for n in known if n in allow]:
+            return ("allowlist", op + " would reach " + where + ", which is not "
+                    "one of the controllers this server may use ("
+                    + ", ".join(allow) + "). Only the person who starts the "
+                    "server can change that, with --allow-plc.")
+    return None

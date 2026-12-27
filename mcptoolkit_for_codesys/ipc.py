@@ -84,6 +84,8 @@ class IpcClient:
         timeout_scale: float = 1.0,
     ):
         self.workdir = Path(workdir).resolve()
+        # Who may reach a real controller. None: nobody (simulation only).
+        self.plc_policy = None
         self.commands_dir = self.workdir / "commands"
         self.results_dir = self.workdir / "results"
         self.poll_interval_s = poll_interval_s
@@ -128,11 +130,32 @@ class IpcClient:
         args: dict | None = None,
         timeout_s: float = 120.0,
     ) -> Result:
+        """Send one command and wait for its result.
+
+        The access level for real controllers goes along with every command
+        (see plc_access). A caller cannot set it: whatever `_plc` the
+        arguments carry is dropped. Without a policy nothing is sent and the
+        watcher stays at simulation only.
+        """
+        args = dict(args or {})
+        args.pop("_plc", None)
+        policy = self.plc_policy
+        if policy is None:
+            return await self._call_once(op, args, timeout_s)
+        result = await self._call_once(op, dict(args, _plc=policy.stamp()), timeout_s)
+        if policy.wants_operator(result):
+            why_not = await policy.ask_operator(op, result)
+            if why_not is None:
+                return await self._call_once(op, dict(args, _plc=policy.stamp()), timeout_s)
+            result.error = (result.error or "") + " " + why_not
+        return result
+
+    async def _call_once(self, op: str, args: dict, timeout_s: float) -> Result:
         timeout_s = timeout_s * self.timeout_scale
         cmd = Command(
             id=self.new_id(),
             op=op,
-            args=args or {},
+            args=args,
             deadline_s=timeout_s,
             host_pid=os.getpid(),
             created_ts=time.time(),

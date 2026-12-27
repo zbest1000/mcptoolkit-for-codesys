@@ -512,6 +512,88 @@ def _load_handler_modules():
 
 
 # ----------------------------------------------------------------------------
+# Access to a controller
+# ----------------------------------------------------------------------------
+
+
+def _plc_target(args):
+    """(simulation, names, label, connected) of the controller an online op
+    is aimed at.
+
+    simulation is True only when CODESYS says the device is simulated.
+    Anything that cannot be found out counts as a real controller.
+    """
+    h = _codesys_helpers
+    try:
+        app = h.resolve_application(h.resolve_project(args), args.get("application"))
+        dev = h.owning_device(app)
+    except Exception:
+        return None, [], None, None
+    if dev is None:
+        return None, [], None, None
+    names = [h._safe_name(dev)]
+    try:
+        names.append(str(dev.get_address()))
+    except Exception:
+        pass
+    try:
+        simulation = bool(dev.get_simulation_mode())
+    except Exception:
+        simulation = None
+    try:
+        connected = bool(h.online_obj().create_online_application(app).is_logged_in)
+    except Exception:
+        connected = None
+    return (simulation, names,
+            h.application_label(h._safe_name(app), h._safe_name(dev)), connected)
+
+
+def _plc_audit(record):
+    """One line per decision about a real controller. Best effort."""
+    try:
+        record["ts"] = time.strftime("%Y-%m-%dT%H:%M:%S")
+        with open(os.path.join(_read_workdir_from_args(), "plc_audit.log"), "ab") as f:
+            f.write(_json_payload(record))
+            f.write(_codesys_helpers.utf8_bytes("\n"))
+    except Exception:
+        pass
+
+
+def _plc_guard(op, args):
+    """Refuse an op that would reach a real controller without the access
+    level for it. Returns the error result, or None when the op may run."""
+    h = _codesys_helpers
+    level, allow = h.plc_stamp(args)
+    if isinstance(args, dict):
+        args.pop("_plc", None)
+    need = h.plc_need(op, args)
+    if need is None:
+        return None
+    if op in h.PLC_NO_TARGET_OPS:
+        simulation, names, label = False, [], None
+    else:
+        simulation, names, label, connected = _plc_target(args)
+        # Asking for the state while not connected reaches no controller:
+        # it answers "not logged in" and names the target.
+        if op == "online.state" and connected is False:
+            return None
+    if simulation is True:
+        return None
+    refusal = h.plc_refusal(op, need, level, simulation, names, allow)
+    record = {"op": op, "need": need, "level": level, "controller": names,
+              "application": label, "outcome": "refused" if refusal else "allowed"}
+    if refusal is not None:
+        record["reason"] = refusal[0]
+    _plc_audit(record)
+    if refusal is None:
+        return None
+    return {"status": "error",
+            "data": {"need": need, "level": level, "reason": refusal[0],
+                     "controller": names, "application": label},
+            "error": refusal[1], "error_kind": "PlcAccessDenied"}
+
+
+# ----------------------------------------------------------------------------
 # Dispatcher
 # ----------------------------------------------------------------------------
 
@@ -532,6 +614,12 @@ def _dispatch(cmd):
             "error_kind": "UnknownOp",
             "elapsed_ms": int((time.time() - started) * 1000),
         }
+
+    refused = _plc_guard(op, args)
+    if refused is not None:
+        refused.update({"id": cmd_id,
+                        "elapsed_ms": int((time.time() - started) * 1000)})
+        return refused
 
     try:
         data = fn(args)
@@ -838,7 +926,7 @@ def main():
                 _write_heartbeat("idle")  # throttled
                 system.delay(_IDLE_DELAY_MS)  # noqa: F821
         except KeyboardInterrupt:
-            log_warn("KeyboardInterrupt — exiting watcher.")
+            log_warn("KeyboardInterrupt: exiting watcher.")
             break
         except Exception:
             log_error("watcher loop exception:\n" + traceback.format_exc())

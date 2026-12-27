@@ -30,7 +30,7 @@ REGISTRY.register(ToolSpec(
         "repositories. These are libraries the IDE knows about and can "
         "add to projects. Filter with `pattern` (case-insensitive substring "
         "match against the display name / namespace). Caps at 200 by "
-        "default — set `limit` higher for a full dump."
+        "default. Set `limit` higher for a full dump."
     ),
     input_schema={
         "type": "object",
@@ -125,7 +125,7 @@ REGISTRY.register(ToolSpec(
 REGISTRY.register(ToolSpec(
     name="codesys.library.remove",
     description=(
-        "Remove a library reference from the project. Idempotent in spirit — "
+        "Remove a library reference from the project. Idempotent in spirit: "
         "raises if the reference isn't present, otherwise removes."
     ),
     input_schema={
@@ -299,7 +299,7 @@ REGISTRY.register(ToolSpec(
         "install's `Library` subdir) for `.library` / `.compiled-library` "
         "files matching `name` (substring, case-insensitive, ignores "
         "whitespace/underscores) and/or exact `version`. Pure host-side "
-        "filesystem walk — no CODESYS involvement. Use to confirm a "
+        "filesystem walk without CODESYS. Use to confirm a "
         "specific library file exists before invoking `library.install`, "
         "or to discover what versions of a library are available."
     ),
@@ -577,7 +577,7 @@ REGISTRY.register(ToolSpec(
         "  4. If only different versions are on disk (the project pins a "
         "version that's no longer installed), and `auto_fix_version=true` "
         "(default), the broken reference is removed and re-added at the "
-        "library's name — CODESYS resolves it to the highest installed "
+        "library's name. CODESYS resolves it to the highest installed "
         "version. The project is then saved (unless `save_after_fix=false`).\n"
         "  5. Re-runs diagnose to confirm what's now resolved.\n"
         "\n"
@@ -605,7 +605,7 @@ REGISTRY.register(ToolSpec(
                     "If true (default), when a project pins a version of "
                     "an already-installed library that no longer exists on "
                     "disk, remove the broken pin and re-add the library by "
-                    "name — letting CODESYS resolve to the highest "
+                    "name, letting CODESYS resolve to the highest "
                     "available installed version. The project is saved "
                     "afterwards. Set to false to keep the legacy "
                     "diagnostic-only behavior."
@@ -679,7 +679,7 @@ REGISTRY.register(ToolSpec(
         "open library ... has not been installed to the system' errors "
         "and cross-references each one against the project's lib refs. "
         "Returns a structured `missing` list with name/version/vendor "
-        "parsed from the message — feed each into `library.install` (if "
+        "parsed from the message. Feed each into `library.install` (if "
         "you have the .library file), `system.install_package` (if you "
         "have the .package), or `library.resolve_missing` (online fetch) "
         "to remediate. Call again after each install to confirm."

@@ -16,10 +16,10 @@ async def _call(ctx: ToolContext, op: str, args: dict[str, Any], timeout: float 
 # "confirm destructive actions" pattern, enforced at the MCP boundary before
 # anything reaches CODESYS.
 _CONFIRM_REQUIRED = {
-    "online.start": "START the PLC application — the controlled equipment may move/run",
+    "online.start": "START the PLC application: the controlled equipment may move/run",
     "online.reset": "RESET the PLC application",
-    "online.write": "WRITE values to the LIVE PLC — can change outputs / move actuators",
-    "online.force": "FORCE values on the LIVE PLC — overrides program logic on outputs",
+    "online.write": "WRITE values to the LIVE PLC: can change outputs / move actuators",
+    "online.force": "FORCE values on the LIVE PLC: overrides program logic on outputs",
 }
 
 # What each kind of reset does, for the confirmation message. The watcher's
@@ -186,6 +186,10 @@ def _cred_props() -> dict:
 REGISTRY.register(ToolSpec(
     name="codesys.online.login",
     description=(
+        "On a device in simulation this always works. A REAL controller is "
+        "out of reach unless the person started the server with --plc-access "
+        "monitor or control (see codesys.info); otherwise the call returns "
+        "PlcAccessDenied. "
         "Log into the target device. Destructive unless `mode` is `keep`: "
         "every other mode changes the program on the controller and so "
         "requires `confirm: true`. Ask the user before confirming.\n"
@@ -204,7 +208,7 @@ REGISTRY.register(ToolSpec(
         "has several (by app name OR owning device name).\n"
         "\n"
         "CREDENTIALS: if the runtime requires authentication, pass `username` and "
-        "`password`. ALWAYS obtain these from the user — never invent, guess, "
+        "`password`. ALWAYS obtain these from the user. Never invent, guess, "
         "default, or reuse a hardcoded value. If you don't have them and login "
         "fails on auth, ASK THE USER for the device username and password and "
         "retry. Creating a NEW device user (on a fresh runtime with none) is a "
@@ -239,21 +243,21 @@ REGISTRY.register(ToolSpec(
                 "type": "boolean",
                 "description": (
                     "Must be true for any mode but `keep`, and for "
-                    "`delete_foreign_apps` — acknowledges the program on "
+                    "`delete_foreign_apps`: acknowledges the program on "
                     "the controller is changed."
                 ),
             },
             "username": {
                 "type": "string",
                 "description": (
-                    "Device user to authenticate as — supplied BY THE USER. "
+                    "Device user to authenticate as, supplied BY THE USER. "
                     "Never auto-generate or default this."
                 ),
             },
             "password": {
                 "type": "string",
                 "description": (
-                    "Device password — supplied BY THE USER. Never invent one. "
+                    "Device password, supplied BY THE USER. Never invent one. "
                     "Must satisfy the runtime policy (8+ chars, "
                     "upper+lower+digit+special) for new accounts."
                 ),
@@ -263,7 +267,7 @@ REGISTRY.register(ToolSpec(
                 "default": False,
                 "description": (
                     "Create `username` as the initial device user if the runtime "
-                    "has none. Off by default — only enable when the user has "
+                    "has none. Off by default. Only enable when the user has "
                     "explicitly asked to provision a new account, using "
                     "credentials they chose."
                 ),
@@ -284,7 +288,7 @@ REGISTRY.register(ToolSpec(
         "from login. A fresh CODESYS SP22 soft PLC ships with no user and "
         "enforces a password policy (8+ chars, upper+lower+digit+special).\n"
         "\n"
-        "ALWAYS get `username` and `password` FROM THE USER — never generate, "
+        "ALWAYS get `username` and `password` FROM THE USER. Never generate, "
         "guess, or hardcode them. `setup_initial_user` (default false) actually "
         "CREATES `username` on the runtime if it has none; only enable it when "
         "the user has explicitly asked to provision that account, with a "
@@ -329,7 +333,7 @@ REGISTRY.register(ToolSpec(
             "dry_run": _DRY_RUN,
             "confirm": {
                 "type": "boolean",
-                "description": "Must be true — acknowledges the PLC will run.",
+                "description": "Must be true: acknowledges the PLC will run.",
             },
             **_common(),
         },
@@ -370,7 +374,7 @@ REGISTRY.register(ToolSpec(
             "dry_run": _DRY_RUN,
             "confirm": {
                 "type": "boolean",
-                "description": "Must be true — acknowledges the reset; what it clears depends on `kind`.",
+                "description": "Must be true: acknowledges the reset; what it clears depends on `kind`.",
             },
             **_common(),
         },
@@ -437,7 +441,7 @@ REGISTRY.register(ToolSpec(
             "discard_prepared": _DISCARD_PREPARED,
             "confirm": {
                 "type": "boolean",
-                "description": "Must be true — acknowledges this changes live PLC values.",
+                "description": "Must be true: acknowledges this changes live PLC values.",
             },
             **_common(),
         },
@@ -470,7 +474,7 @@ REGISTRY.register(ToolSpec(
             "discard_prepared": _DISCARD_PREPARED,
             "confirm": {
                 "type": "boolean",
-                "description": "Must be true — forcing overrides program logic on live outputs.",
+                "description": "Must be true: forcing overrides program logic on live outputs.",
             },
             **_common(),
         },
@@ -496,7 +500,7 @@ REGISTRY.register(ToolSpec(
     name="codesys.online.snapshot",
     description=(
         "Read several live expressions at one instant, returning "
-        "`{timestamp, application_state, values}` — a monitoring snapshot. "
+        "`{timestamp, application_state, values}`, a monitoring snapshot. "
         "For a struct or array, list each member/element expression "
         "(`PLC_PRG.st.member`, `arr[1]`); SP22 returns one string per "
         "expression. Read-only."
@@ -603,7 +607,7 @@ REGISTRY.register(ToolSpec(
         "properties": {
             "cycles": {"type": "integer", "default": 1, "minimum": 1, "maximum": 100},
             "confirm": {"type": "boolean",
-                        "description": "Must be true — acknowledges the PLC will run a cycle."},
+                        "description": "Must be true: acknowledges the PLC will run a cycle."},
             **_common(),
         },
         "additionalProperties": False,
@@ -653,7 +657,7 @@ REGISTRY.register(ToolSpec(
             "line": {"type": "integer", "minimum": 1,
                      "description": "Line of the implementation, from 1."},
             "confirm": {"type": "boolean",
-                        "description": "Must be true — acknowledges the application will halt."},
+                        "description": "Must be true: acknowledges the application will halt."},
             **_common(),
         },
         "additionalProperties": False,
@@ -734,7 +738,7 @@ REGISTRY.register(ToolSpec(
         "properties": {
             "kind": {"type": "string", "enum": ["over", "into", "out"], "default": "over"},
             "confirm": {"type": "boolean",
-                        "description": "Must be true — acknowledges code will run."},
+                        "description": "Must be true: acknowledges code will run."},
             **_common(),
         },
         "additionalProperties": False,
