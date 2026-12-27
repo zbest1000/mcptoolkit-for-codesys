@@ -29,7 +29,7 @@ libraries, and log into a live PLC to read, write, and force variables.
 **Status — v0.2.2, verified end-to-end on a real CODESYS V3.5 SP22 Patch 1
 instance.** Everything from creating a project through the full online cycle
 (login → run → read live values → write → stop → logout) works against a running
-soft PLC, driven through the server's **120 tools**. It is covered by a host
+soft PLC, driven through the server's **125 tools**. It is covered by a host
 unit test suite and a live integration suite. You can run the live one yourself
 (see [Install](#install)). SP19 Patch 7 and SP20 Patch 1 have been run through
 the same live suite and pass it, the online cycle included (in simulation
@@ -96,9 +96,9 @@ service packs:
 - **Pydantic-validated wire contracts** on the host side, so a malformed call
   fails cleanly before it ever reaches CODESYS.
 - **Self-registering handler modules** — each tool group is one small Python file
-  that registers itself, which keeps the 120-tool surface easy to extend.
+  that registers itself, which keeps the 125-tool surface easy to extend.
 
-Breadth (120 tools across 10 areas), dependable unattended operation (see
+Breadth (125 tools across 10 areas), dependable unattended operation (see
 [Reliability](#reliability--modal-dialog-defense)), and a documented safety model
 (see [Security model](#security-model)) round it out — each covered in its own
 section below rather than repeated here.
@@ -284,7 +284,7 @@ window. More things you can just ask for:
 - *"Export the project as a git-friendly source tree under `.\src`."* →
   `project.mirror_export`.
 
-The full list of 120 tools is in [Tools](#tools) below.
+The full list of 125 tools is in [Tools](#tools) below.
 
 ## Remote access over SSH
 
@@ -401,12 +401,12 @@ Pair with `codesys.health` / `codesys.diagnose` for fast liveness probes:
 
 ## Tools
 
-120 tools across 10 areas. Each is namespaced `codesys.<area>.<verb>`. Tool
+125 tools across 10 areas. Each is namespaced `codesys.<area>.<verb>`. Tool
 descriptions (returned by `list_tools`) carry the per-argument detail; this is
 the map.
 
 <details>
-<summary><b>Browse all 120 tools by area</b></summary>
+<summary><b>Browse all 125 tools by area</b></summary>
 <br>
 
 ### Meta
@@ -442,6 +442,12 @@ the map.
   paths.
 - `codesys.project.find_objects` — find objects by a glob on their tree path
   (`FB_*`, `**/Application/*`).
+- `codesys.batch` — up to 50 tool calls in one request, in order. Much
+  faster for a series of small steps. Each call is checked as if made on its
+  own; a call that needs `confirm: true` still needs it.
+- `codesys.project.checkpoint` — remember the code of every object.
+  `codesys.project.changes` shows what changed since, with line diffs, and
+  `codesys.project.revert_object` puts one object's text back.
 - `codesys.project.selection` — what is selected in the IDE's Devices and
   POUs trees, and which editor is in front.
 
@@ -530,6 +536,9 @@ rest walked as direct children), or `/leading/slash/forces/root/relative`.
   **`confirm: true`**.
 - `codesys.online.device_log` — the controller's log, with severity and
   text filters.
+- `codesys.online.test` — test cases in simulation: write inputs, run an
+  exact number of cycles, compare values. Pass or fail per case. Refused
+  unless the device is in simulation mode.
 - `codesys.online.watch` — sample expressions every `interval_ms` for
   `duration_s` (at most 60 s) and return the series with a per-expression
   summary: first, last, min, max, number of changes. Read-only.

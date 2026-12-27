@@ -769,3 +769,59 @@ REGISTRY.register(ToolSpec(
     },
     handler=lambda ctx, args: _plain(ctx, "online.device_log", args, 90.0),
 ))
+
+
+_TEST_STEP = {
+    "set": {"type": "object",
+            "description": "Values to write first: {expression: value}."},
+    "cycles": {"type": "integer", "minimum": 0, "maximum": 100, "default": 1,
+               "description": "Cycles to run after writing."},
+    "expect": {"type": "object",
+               "description": "Values to compare afterwards: {expression: value}."},
+    "tolerance": {"type": "number", "description": "Allowed difference for numbers."},
+}
+
+
+REGISTRY.register(ToolSpec(
+    name="codesys.online.test",
+    description=(
+        "Run test cases against the application in SIMULATION: for each case, "
+        "write inputs (`set`), run an exact number of `cycles`, and compare "
+        "values (`expect`). Returns pass or fail per case with the actual "
+        "values. Refused unless the device is in simulation mode, so it "
+        "cannot reach a real controller. Each case starts from a cold reset "
+        "unless `reset: false`. A case with several phases uses `steps`, a "
+        "list of `{set, cycles, expect}`. Expressions are written as for "
+        "`online.read` (`PLC_PRG.fbMotor.xRun`). Numbers compare as numbers "
+        "(`5` equals `INT#5`, `true` equals `TRUE`). Cycles run as fast as "
+        "the simulation goes, so a timer needs real time: for time-based "
+        "logic, make the time an input of the block under test. Needs a "
+        "login and a stopped application."
+    ),
+    input_schema={
+        "type": "object",
+        "required": ["cases"],
+        "properties": {
+            "cases": {
+                "type": "array", "minItems": 1, "maxItems": 100,
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string"},
+                        "reset": {"type": "boolean", "default": True,
+                                  "description": "Cold reset before the case."},
+                        "steps": {"type": "array", "items": {
+                            "type": "object", "properties": dict(_TEST_STEP),
+                            "additionalProperties": False}},
+                        **_TEST_STEP,
+                    },
+                    "additionalProperties": False,
+                },
+            },
+            "stop_on_fail": {"type": "boolean", "default": False},
+            **_common(),
+        },
+        "additionalProperties": False,
+    },
+    handler=lambda ctx, args: _plain(ctx, "online.test", args, 600.0),
+))

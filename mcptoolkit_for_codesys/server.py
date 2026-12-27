@@ -40,6 +40,7 @@ from .watcher_manager import (
 )
 from .tools import REGISTRY, ToolContext, error_envelope
 from .file_access import FileAccess, parse_allowed
+from .tools.batch import BATCH_TOOL, run_batch
 from . import resources as _resources
 
 
@@ -294,6 +295,13 @@ async def _serve(args: argparse.Namespace) -> None:
 
     @server.call_tool()
     async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
+        spec = REGISTRY.get(name)
+        if spec is not None and spec.name == BATCH_TOOL:
+            payload = await run_batch(arguments or {}, call_one)
+            return [TextContent(type="text", text=payload)]
+        return await call_one(name, arguments)
+
+    async def call_one(name: str, arguments: dict[str, Any]) -> list[TextContent]:
         spec = REGISTRY.get(name)
         if spec is None:
             return [TextContent(type="text", text=error_envelope(

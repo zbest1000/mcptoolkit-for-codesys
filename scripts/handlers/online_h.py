@@ -209,9 +209,33 @@ def op_logout(args):
 
 @_registry.handler("online.start")
 def op_start(args):
-    _, oapp = _online_app(args)
+    app, oapp = _online_app(args)
+    if _start_with_breakpoints(app):
+        h.system_obj().delay(300)
+        return {"started": True, "state": str(getattr(oapp, "application_state", "")),
+                "note": "Breakpoints are set: the application halts when it reaches "
+                        "one. online.where shows where it stands."}
     oapp.start()
     return {"started": True, "state": str(getattr(oapp, "application_state", ""))}
+
+
+def _start_with_breakpoints(app):
+    """Start without waiting for the run state, when breakpoints are set.
+
+    The script interface's start() waits until the application reports
+    "run". With a breakpoint in the first cycle it halts before that, and
+    start() fails with a timeout a minute later. The IDE's own start
+    returns at once. False means: nothing was done, start the normal way.
+    """
+    try:
+        from handlers import internal_h
+        bpm = internal_h._service("_3S.CoDeSys.Breakpoints.IBPManager")
+        if not list(bpm.GetBreakpoints(app.guid)):
+            return False
+        internal_h._system_instance("OnlineMgr").GetApplication(app.guid).Start()
+        return True
+    except Exception:
+        return False
 
 
 @_registry.handler("online.stop")
@@ -681,3 +705,90 @@ def _wait_stopped(oapp, timeout_s):
         if state.endswith("stop"):
             return True
     return False
+
+
+# ---------------------------------------------------------------------------
+# Test cases in simulation
+# ---------------------------------------------------------------------------
+
+def _iec(value):
+    if isinstance(value, bool):
+        return "TRUE" if value else "FALSE"
+    return str(value)
+
+
+@_registry.handler("online.test")
+def op_test(args):
+    """Run test cases against the simulated application: set inputs, run
+    exact cycles, compare values."""
+    cases = args.get("cases") or []
+    if not isinstance(cases, list) or not cases:
+        raise RuntimeError("online.test: 'cases' is required: a list of test cases.")
+    if len(cases) > 100:
+        raise RuntimeError("online.test: at most 100 cases per call.")
+    app, oapp = _online_app(args)
+    if not oapp.is_logged_in:
+        raise RuntimeError("online.test: not logged in. Log in first.")
+    target = _target(app)
+    if not target.get("simulation"):
+        raise RuntimeError(
+            "online.test: refused. Tests write values and run cycles, and this "
+            "application is connected to a controller (%s), not to the "
+            "simulation. Switch the device to simulation mode "
+            "(device.set_communication with simulation: true) and log in again."
+            % target.get("address", "?"))
+    if str(getattr(oapp, "application_state", "")).lower().endswith("run"):
+        raise RuntimeError("online.test: the application is running. Stop it first; "
+                           "a test runs exact cycles from the stopped state.")
+    stop_on_fail = bool(args.get("stop_on_fail", False))
+    results, passed, failed, cycles_total = [], 0, 0, 0
+    for index, case in enumerate(cases):
+        name = case.get("name") or "case %d" % (index + 1)
+        steps = case.get("steps")
+        if not steps:
+            steps = [dict((k, case[k]) for k in ("set", "cycles", "expect", "tolerance")
+                          if k in case)]
+        failures, error = [], None
+        try:
+            if case.get("reset", True):
+                op_reset(dict(args, kind="cold"))
+            for number, step in enumerate(steps):
+                values = step.get("set") or {}
+                if values:
+                    _commit_values(oapp, dict((k, _iec(v)) for k, v in values.items()),
+                                   oapp.write_prepared_values, "test", False)
+                cycles = int(step.get("cycles", 1))
+                if cycles > 0:
+                    op_single_cycle(dict(args, cycles=min(cycles, 100)))
+                    cycles_total += min(cycles, 100)
+                tolerance = step.get("tolerance", case.get("tolerance", 0))
+                for expr, expected in (step.get("expect") or {}).items():
+                    try:
+                        actual = str(oapp.read_value(expr))
+                    except Exception as exc:  # noqa: BLE001
+                        failures.append({"step": number + 1, "expression": expr,
+                                         "expected": expected,
+                                         "error": "not readable: " + str(exc)[:160]})
+                        continue
+                    if not h.values_match(actual, expected, tolerance):
+                        failures.append({"step": number + 1, "expression": expr,
+                                         "expected": expected, "actual": actual})
+        except Exception as exc:  # noqa: BLE001
+            error = str(exc)[:400]
+        ok = not failures and error is None
+        row = {"name": name, "passed": ok}
+        if failures:
+            row["failures"] = failures
+        if error is not None:
+            row["error"] = error
+        results.append(row)
+        if ok:
+            passed += 1
+        else:
+            failed += 1
+            if stop_on_fail:
+                break
+    return {"passed": passed, "failed": failed, "not_run": len(cases) - len(results),
+            "all_passed": failed == 0 and len(results) == len(cases),
+            "cycles_run": cycles_total, "cases": results, "target": target,
+            "state": str(getattr(oapp, "application_state", ""))}

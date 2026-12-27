@@ -735,3 +735,111 @@ REGISTRY.register(ToolSpec(
     input_schema={"type": "object", "properties": {}, "additionalProperties": False},
     handler=lambda ctx, args: _call(ctx, "project.selection", args, 30.0),
 ))
+
+
+# ---------------------------------------------------------------------------
+# Checkpoints
+# ---------------------------------------------------------------------------
+
+REGISTRY.register(ToolSpec(
+    name="codesys.project.checkpoint",
+    description=(
+        "Remember the code of every object as it is now. Afterwards "
+        "`project.changes` shows what was added, removed or changed since, "
+        "and `project.revert_object` puts one object's text back. Take one "
+        "before a larger change. One checkpoint is kept per project; a new "
+        "one replaces it. It holds text only (not devices, tasks or "
+        "libraries) and is not part of the project file."
+    ),
+    input_schema={
+        "type": "object",
+        "properties": {
+            "label": {"type": "string", "description": "A note on why it was taken."},
+            **_proj_arg(),
+        },
+        "additionalProperties": False,
+    },
+    handler=lambda ctx, args: _call(ctx, "project.checkpoint", args, 120.0),
+))
+
+
+def _unified(before: str, after: str, name: str, limit: int) -> tuple[str, int, int]:
+    import difflib
+    lines = list(difflib.unified_diff(
+        before.split("\n"), after.split("\n"), name + " (checkpoint)", name + " (now)",
+        lineterm="", n=2))
+    added = sum(1 for x in lines[2:] if x.startswith("+"))
+    removed = sum(1 for x in lines[2:] if x.startswith("-"))
+    text = "\n".join(lines)
+    if len(text) > limit:
+        text = text[:limit] + "\n... (cut)"
+    return text, added, removed
+
+
+async def _changes(ctx: ToolContext, args: dict[str, Any]) -> str:
+    args = dict(args or {})
+    include_diff = bool(args.pop("include_diff", True))
+    result = await ctx.ipc.call("project.changes", args, timeout_s=120.0)
+    if result.status != "ok":
+        return format_result(result)
+    data = dict(result.data or {})
+    rows = []
+    for change in data.get("changes", []):
+        row = {"change": change["change"], "object": change["object"]}
+        if "was" in change:
+            row["was"] = change["was"]
+        before, after = change.get("before") or {}, change.get("after") or {}
+        parts = {}
+        for part in change.get("parts") or []:
+            diff, added, removed = _unified(
+                before.get(part, ""), after.get(part, ""), part, 4000)
+            parts[part] = {"lines_added": added, "lines_removed": removed}
+            if include_diff:
+                parts[part]["diff"] = diff
+        if parts:
+            row["parts"] = parts
+        rows.append(row)
+    data["changes"] = rows
+    summary: dict[str, int] = {}
+    for row in rows:
+        summary[row["change"]] = summary.get(row["change"], 0) + 1
+    data["summary"] = summary
+    return format_result({"status": "ok", "data": data})
+
+
+REGISTRY.register(ToolSpec(
+    name="codesys.project.changes",
+    description=(
+        "What changed in the project's code since `project.checkpoint`: the "
+        "objects added, removed, renamed and changed, with a line diff of "
+        "each changed text (`include_diff: false` for counts only)."
+    ),
+    input_schema={
+        "type": "object",
+        "properties": {
+            "include_diff": {"type": "boolean", "default": True},
+            **_proj_arg(),
+        },
+        "additionalProperties": False,
+    },
+    handler=_changes,
+))
+
+
+REGISTRY.register(ToolSpec(
+    name="codesys.project.revert_object",
+    description=(
+        "Put one object's declaration and implementation back to what they "
+        "were at `project.checkpoint`. Changes made to it since are lost. "
+        "An object that was added since has nothing to go back to (delete "
+        "it with `pou.delete`); one that was deleted cannot be brought back "
+        "this way."
+    ),
+    input_schema={
+        "type": "object",
+        "required": ["target"],
+        "properties": {"target": {"type": "string"}, **_proj_arg()},
+        "additionalProperties": False,
+    },
+    handler=lambda ctx, args: _call(ctx, "project.revert_object", args, 60.0),
+))

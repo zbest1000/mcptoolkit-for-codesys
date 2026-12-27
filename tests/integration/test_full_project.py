@@ -796,3 +796,96 @@ async def test_compiler_rename_signatures_breakpoints_and_device_log(
         await ipc.call("online.clear_breakpoint", {"all": True}, timeout_s=60.0)
         await ipc.call("online.logout", {}, timeout_s=60.0)
     await _ok(ipc, "project.close", {"discard_changes": True})
+
+
+@pytest.mark.asyncio
+async def test_checkpoint_revert_and_simulation_tests(
+    ipc: IpcClient, scratch_project: str, templates_dir: str
+):
+    """A checkpoint, what changed since, one object put back; then test
+    cases run cycle by cycle in simulation."""
+    await _ok(ipc, "project.create_standard", {
+        "path": scratch_project, "overwrite": True, "templates_dir": templates_dir,
+        "discard_changes": True,
+    }, timeout=120.0)
+    await _ok(ipc, "device.update", {"type": 4096, "id": "0000 0004"}, timeout=180.0)
+    counter = ("IF xReset THEN\n\tiCount := 0;\nELSIF xUp AND iCount < iMax THEN\n"
+               "\tiCount := iCount + 1;\nEND_IF\nxFull := iCount >= iMax;")
+    await _ok(ipc, "pou.create", {
+        "name": "FB_Counter", "pou_type": "function_block",
+        "declaration": ("FUNCTION_BLOCK FB_Counter\nVAR_INPUT\n\txUp : BOOL;\n\txReset : BOOL;\n"
+                        "\tiMax : INT := 3;\nEND_VAR\nVAR_OUTPUT\n\tiCount : INT;\n"
+                        "\txFull : BOOL;\nEND_VAR"),
+        "implementation": counter,
+    })
+    await _ok(ipc, "pou.set_text", {
+        "target": "PLC_PRG",
+        "declaration": ("PROGRAM PLC_PRG\nVAR\n\tfbCount : FB_Counter;\n\txUp : BOOL;\n"
+                        "\txReset : BOOL;\n\trHalf : REAL;\nEND_VAR"),
+        "implementation": ("fbCount(xUp := xUp, xReset := xReset);\n"
+                           "rHalf := INT_TO_REAL(fbCount.iCount) / 2.0;"),
+    })
+
+    await _refused(ipc, "project.changes", {}, "No checkpoint")
+    taken = await _ok(ipc, "project.checkpoint", {"label": "before the change"})
+    assert taken["objects"] >= 2 and taken["replaced_earlier_checkpoint"] is False
+    assert (await _ok(ipc, "project.changes", {}))["count"] == 0
+
+    await _ok(ipc, "pou.replace_text", {
+        "target": "FB_Counter", "old_text": "iCount + 1", "new_text": "iCount + 2"})
+    await _ok(ipc, "pou.create", {"name": "FB_Extra", "pou_type": "function_block"})
+    changes = await _ok(ipc, "project.changes", {})
+    kinds = sorted((c["change"], c["object"].split("/")[-1]) for c in changes["changes"])
+    assert kinds == [("added", "FB_Extra"), ("changed", "FB_Counter")]
+    changed = [c for c in changes["changes"] if c["change"] == "changed"][0]
+    assert changed["parts"] == ["implementation"]
+    assert "iCount + 2" in changed["after"]["implementation"]
+
+    await _refused(ipc, "project.revert_object", {"target": "FB_Extra"}, "did not exist")
+    back = await _ok(ipc, "project.revert_object", {"target": "FB_Counter"})
+    assert back["restored"] == ["implementation"]
+    assert (await _ok(ipc, "pou.get_text", {"target": "FB_Counter"}))["implementation"] == counter
+    again = await _ok(ipc, "project.revert_object", {"target": "FB_Counter"})
+    assert again["changed"] is False
+    await _ok(ipc, "pou.delete", {"target": "FB_Extra"})
+    assert (await _ok(ipc, "project.changes", {}))["count"] == 0
+
+    assert (await _ok(ipc, "build.build", {}, timeout=180.0))["errors"] == 0
+    await _ok(ipc, "device.set_communication", {"simulation": True})
+    await _ok(ipc, "online.login", {}, timeout=180.0)
+    try:
+        result = await _ok(ipc, "online.test", {"cases": [
+            {"name": "counts once per cycle", "set": {"PLC_PRG.xUp": True}, "cycles": 2,
+             "expect": {"PLC_PRG.fbCount.iCount": 2, "PLC_PRG.fbCount.xFull": False,
+                        "PLC_PRG.rHalf": 1.0}},
+            {"name": "stops at the maximum, then resets", "steps": [
+                {"set": {"PLC_PRG.xUp": True}, "cycles": 5,
+                 "expect": {"PLC_PRG.fbCount.iCount": 3, "PLC_PRG.fbCount.xFull": True}},
+                {"set": {"PLC_PRG.xReset": True}, "cycles": 1,
+                 "expect": {"PLC_PRG.fbCount.iCount": 0, "PLC_PRG.fbCount.xFull": "FALSE"}},
+            ]},
+            {"name": "a wrong expectation is reported", "set": {"PLC_PRG.xUp": True},
+             "cycles": 1, "expect": {"PLC_PRG.fbCount.iCount": 7, "PLC_PRG.nope": 1}},
+            {"name": "within a tolerance", "set": {"PLC_PRG.xUp": True}, "cycles": 1,
+             "expect": {"PLC_PRG.rHalf": 0.45}, "tolerance": 0.1},
+        ]}, timeout=300.0)
+        assert [c["passed"] for c in result["cases"]] == [True, True, False, True]
+        assert (result["passed"], result["failed"], result["all_passed"]) == (3, 1, False)
+        assert result["cycles_run"] == 10
+        failures = result["cases"][2]["failures"]
+        assert failures[0]["expected"] == 7 and failures[0]["actual"].endswith("1")
+        assert "not readable" in failures[1]["error"]
+        stopped = await _ok(ipc, "online.test", {"stop_on_fail": True, "cases": [
+            {"set": {"PLC_PRG.xUp": True}, "expect": {"PLC_PRG.fbCount.iCount": 9}},
+            {"set": {"PLC_PRG.xUp": True}, "expect": {"PLC_PRG.fbCount.iCount": 1}},
+        ]}, timeout=120.0)
+        assert (stopped["failed"], stopped["not_run"]) == (1, 1)
+        await _ok(ipc, "online.start", {})
+        await _refused(ipc, "online.test", {"cases": [{"cycles": 1}]}, "is running")
+        await _ok(ipc, "online.stop", {})
+    finally:
+        await ipc.call("online.logout", {}, timeout_s=60.0)
+
+    await _ok(ipc, "device.set_communication", {"simulation": False})
+    await _refused(ipc, "online.test", {"cases": [{"cycles": 1}]}, "not logged in")
+    await _ok(ipc, "project.close", {"discard_changes": True})

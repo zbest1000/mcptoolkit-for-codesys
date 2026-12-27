@@ -66,6 +66,7 @@ _READ_ONLY = {
     "codesys.project.selection",
     "codesys.online.breakpoints", "codesys.online.where",
     "codesys.online.device_log",
+    "codesys.project.changes",
 }
 
 # Irreversible or physically-actuating tools. Mirrors online.py's confirm-gated
@@ -110,6 +111,7 @@ _OPEN_WORLD = {
     "codesys.online.set_breakpoint", "codesys.online.clear_breakpoint",
     "codesys.online.breakpoints", "codesys.online.where",
     "codesys.online.step", "codesys.online.device_log",
+    "codesys.online.test",
     "codesys.device.scan_network",
     "codesys.library.install_missing", "codesys.library.resolve_missing",
 }
@@ -247,3 +249,4 @@ from . import device  # noqa: E402, F401
 from . import symbol  # noqa: E402, F401
 from . import task  # noqa: E402, F401
 from . import system  # noqa: E402, F401
+from . import batch  # noqa: E402, F401

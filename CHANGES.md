@@ -51,6 +51,17 @@ Server:
 - Two MCP resources: a CODESYS Structured Text reference and a guide to
   working safely with a controller.
 
+Batch, checkpoints and simulation tests:
+
+- `codesys.batch` runs up to 50 tool calls in one request. Every call is
+  checked as if it were made on its own.
+- `project.checkpoint` remembers the code of every object. `project.changes`
+  shows what changed since, with line diffs. `project.revert_object` puts
+  one object's text back.
+- `online.test` runs test cases in simulation: write inputs, run exact
+  cycles, compare values. It is refused unless the device is in simulation
+  mode.
+
 Debugging, exact rename, library signatures, device log and selection:
 
 These tools use components of the IDE that CODESYS does not document for

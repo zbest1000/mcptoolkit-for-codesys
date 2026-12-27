@@ -1530,3 +1530,74 @@ def parse_location(text):
     if not numbers:
         return None, None
     return int(numbers[0]), (int(numbers[1]) if len(numbers) > 1 else None)
+
+
+# ---------------------------------------------------------------------------
+# Comparing controller values with expected ones
+# ---------------------------------------------------------------------------
+
+def plain_value(value):
+    """A controller value without its type prefix: 'INT#5' -> '5',
+    'T#1S500MS' stays, 'TRUE' -> 'TRUE'. Strings keep their quotes off."""
+    text = str(value).strip()
+    if "#" in text:
+        head, tail = text.split("#", 1)
+        if head.upper() not in ("T", "TIME", "LTIME", "D", "DATE", "TOD", "DT",
+                                "TIME_OF_DAY", "DATE_AND_TIME", "LDATE", "LTOD", "LDT") \
+                and not head.isdigit():
+            text = tail          # INT#5, REAL#1.5, BOOL#TRUE; 16#FF keeps its base
+    if len(text) >= 2 and text[0] == "'" and text[-1] == "'":
+        text = text[1:-1]
+    return text
+
+
+def _as_number(text):
+    low = text.strip().lower()
+    if low in ("true", "false"):
+        return 1.0 if low == "true" else 0.0
+    try:
+        if "#" in low:
+            base, digits = low.split("#", 1)
+            return float(int(digits.replace("_", ""), int(base)))
+        return float(low.replace("_", ""))
+    except Exception:
+        return None
+
+
+def values_match(actual, expected, tolerance=0.0):
+    """Does what the controller reports equal what a test expects? Numbers
+    compare as numbers (5, 5.0, 'INT#5', TRUE and 1), within `tolerance`;
+    everything else as text without regard to case."""
+    if isinstance(expected, bool):
+        expected = "TRUE" if expected else "FALSE"
+    a, e = plain_value(actual), plain_value(expected)
+    na, ne = _as_number(a), _as_number(e)
+    if na is not None and ne is not None:
+        return abs(na - ne) <= abs(float(tolerance or 0.0)) + 1e-9
+    return a.lower() == e.lower()
+
+
+def compare_snapshots(before, now):
+    """Rows of what differs between two snapshots. Each snapshot maps
+    an object's guid to {path, declaration, implementation}."""
+    rows = []
+    for guid, old in before.items():
+        new = now.get(guid)
+        if new is None:
+            rows.append({"change": "removed", "object": old["path"], "before": old})
+            continue
+        parts = [p for p in ("declaration", "implementation")
+                 if old.get(p) != new.get(p)]
+        renamed = old["path"] != new["path"]
+        if parts or renamed:
+            row = {"change": "changed", "object": new["path"], "parts": parts,
+                   "before": old, "after": new}
+            if renamed:
+                row["was"] = old["path"]
+                if not parts:
+                    row["change"] = "renamed"
+            rows.append(row)
+    for guid, new in now.items():
+        if guid not in before:
+            rows.append({"change": "added", "object": new["path"], "after": new})
+    return sorted(rows, key=lambda r: r["object"].lower())
