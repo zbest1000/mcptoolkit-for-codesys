@@ -210,9 +210,12 @@ REGISTRY.register(ToolSpec(
         "Rename a tree object. With `update_references: true` every use of the "
         "old name in the project's code is rewritten too (whole identifiers, "
         "outside comments and strings), all or nothing; it is refused if the "
-        "new name is already used somewhere. This is a text rename, not the "
-        "compiler's refactoring: run it with `dry_run: true` first to see the "
-        "objects and lines it would touch, and build afterwards."
+        "new name is already used somewhere. Where the project compiles, the "
+        "uses are the ones the compiler resolves to this object "
+        "(`resolved_by: compiler`); otherwise they are found by a text "
+        "search (`resolved_by: text`), which also matches a same-named "
+        "variable elsewhere. Run it with `dry_run: true` first, and build "
+        "afterwards."
     ),
     input_schema={
         "type": "object",
@@ -481,4 +484,30 @@ REGISTRY.register(ToolSpec(
         "additionalProperties": False,
     },
     handler=_validated("pou.replace_text", "target", timeout=30.0),
+))
+
+
+REGISTRY.register(ToolSpec(
+    name="codesys.pou.rename_variable",
+    description=(
+        "Rename a variable and exactly its uses, as the compiler resolves "
+        "them: a variable of the same name in another POU is left alone, "
+        "and so are comments and strings. `target` is the POU, GVL or DUT "
+        "that declares it. All or nothing. The project has to compile, "
+        "because the compiler finds the uses; `dry_run: true` lists them "
+        "and changes nothing."
+    ),
+    input_schema={
+        "type": "object",
+        "required": ["target", "variable", "new_name"],
+        "properties": {
+            "target": {"type": "string"},
+            "variable": {"type": "string"},
+            "new_name": {"type": "string"},
+            "dry_run": {"type": "boolean", "default": False},
+            **_proj_arg(),
+        },
+        "additionalProperties": False,
+    },
+    handler=_validated("pou.rename_variable", "target", timeout=120.0),
 ))

@@ -147,3 +147,27 @@ class TestConfirmGates:
         for name in ("codesys.project.search", "codesys.device.io_channels",
                      "codesys.library.contents"):
             assert annotations_for(name).readOnlyHint is True
+
+
+class TestDebugGates:
+    @pytest.mark.parametrize("name,args", [
+        ("codesys.online.set_breakpoint", {"target": "PLC_PRG", "line": 2}),
+        ("codesys.online.step", {"kind": "over"}),
+    ])
+    async def test_halting_or_stepping_needs_confirm(self, name, args):
+        import json
+        from mcptoolkit_for_codesys.tools import ToolContext, annotations_for
+        ipc = _Ipc()
+        ctx = ToolContext(ipc=ipc, install=None, manager=None)
+        out = json.loads(await REGISTRY.get(name).handler(ctx, dict(args)))
+        assert out["error_kind"] == "ConfirmationRequired" and ipc.calls == []
+        await REGISTRY.get(name).handler(ctx, dict(args, confirm=True))
+        assert len(ipc.calls) == 1 and "confirm" not in ipc.calls[0][1]
+        assert annotations_for(name).destructiveHint is True
+
+    def test_looking_is_read_only(self):
+        from mcptoolkit_for_codesys.tools import annotations_for
+        for name in ("codesys.online.where", "codesys.online.breakpoints",
+                     "codesys.online.device_log", "codesys.library.signature",
+                     "codesys.project.selection"):
+            assert annotations_for(name).readOnlyHint is True

@@ -939,3 +939,28 @@ REGISTRY.register(ToolSpec(
     },
     handler=lambda ctx, args: _call(ctx, "library.declaration", args, 120.0),
 ))
+
+
+REGISTRY.register(ToolSpec(
+    name="codesys.library.signature",
+    description=(
+        "The interface of a library element as the compiler sees it: inputs, "
+        "outputs and in-outs with their types and comments, the base block, "
+        "implemented interfaces and member names. Works for compiled "
+        "libraries. The library has to be referenced by the open project "
+        "(directly or through another library). `element` is a name such as "
+        "`TON`, or `Block.Method` for a member; `library` narrows it when "
+        "several libraries have the name."
+    ),
+    input_schema={
+        "type": "object",
+        "required": ["element"],
+        "properties": {
+            "element": {"type": "string"},
+            "library": {"type": "string", "description": "Start of the library's name."},
+            "project_path": {"type": "string"},
+        },
+        "additionalProperties": False,
+    },
+    handler=lambda ctx, args: _call(ctx, "library.signature", args, 60.0),
+))

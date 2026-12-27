@@ -51,9 +51,30 @@ Server:
 - Two MCP resources: a CODESYS Structured Text reference and a guide to
   working safely with a controller.
 
-Not possible through the CODESYS script interface, so not here: the device
-log, fieldbus scan, step debugging with breakpoints, the IDE's current
-selection, and the declarations of compiled libraries.
+Debugging, exact rename, library signatures, device log and selection:
+
+These tools use components of the IDE that CODESYS does not document for
+scripting: the language model, the breakpoint manager, the refactoring
+service and the online manager. I tested them on a sandbox system with SP22,
+SP20 and SP19 in simulation. A later CODESYS version may change these
+components. A tool then answers that it is not available.
+
+- `online.set_breakpoint`, `online.clear_breakpoint`, `online.breakpoints`,
+  `online.where` and `online.step` (over, into, out). Setting a breakpoint
+  and stepping need `confirm: true`.
+- `online.device_log` reads the controller's log.
+- `pou.rename_variable` renames a variable and exactly the uses the compiler
+  resolves to it. `pou.rename` with `update_references` now uses the
+  compiler's references too when the project compiles, and says so in
+  `resolved_by`.
+- `library.signature` returns the inputs and outputs of a library element
+  with types, for compiled libraries too. The library has to be referenced
+  by the open project.
+- `project.selection` returns what is selected in the IDE.
+
+Still not here: fieldbus scan, and acknowledging device diagnosis. The IDE
+has components for both, but they need real fieldbus hardware to test, and
+I do not have any on the sandbox.
 
 ### Safety review
 

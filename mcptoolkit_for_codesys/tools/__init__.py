@@ -62,7 +62,10 @@ _READ_ONLY = {
     "codesys.project.search", "codesys.project.find_objects",
     "codesys.device.io_channels",
     "codesys.library.contents", "codesys.library.search",
-    "codesys.library.declaration",
+    "codesys.library.declaration", "codesys.library.signature",
+    "codesys.project.selection",
+    "codesys.online.breakpoints", "codesys.online.where",
+    "codesys.online.device_log",
 }
 
 # Irreversible or physically-actuating tools. Mirrors online.py's confirm-gated
@@ -86,6 +89,8 @@ _DESTRUCTIVE = {
     "codesys.build.force_recompile",
     # Runs the machine for a cycle.
     "codesys.online.single_cycle",
+    # Halt the machine, or run code on it.
+    "codesys.online.set_breakpoint", "codesys.online.step",
     # Remove devices, mappings or repository content.
     "codesys.device.unplug", "codesys.device.uninstall_description",
     "codesys.device.io_import_csv",
@@ -102,6 +107,9 @@ _OPEN_WORLD = {
     "codesys.online.create_boot", "codesys.online.source_download",
     "codesys.online.set_credentials", "codesys.online.watch",
     "codesys.online.single_cycle",
+    "codesys.online.set_breakpoint", "codesys.online.clear_breakpoint",
+    "codesys.online.breakpoints", "codesys.online.where",
+    "codesys.online.step", "codesys.online.device_log",
     "codesys.device.scan_network",
     "codesys.library.install_missing", "codesys.library.resolve_missing",
 }

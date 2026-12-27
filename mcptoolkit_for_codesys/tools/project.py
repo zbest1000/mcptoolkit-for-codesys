@@ -722,3 +722,16 @@ REGISTRY.register(ToolSpec(
     },
     handler=lambda ctx, args: _call(ctx, "project.find_objects", args, 30.0),
 ))
+
+
+REGISTRY.register(ToolSpec(
+    name="codesys.project.selection",
+    description=(
+        "What the person has selected in the IDE: the objects selected in "
+        "the Devices and POUs trees, the editor in front and the open "
+        "editors. For \"this block\" or \"the one I have open\". Not "
+        "available when CODESYS runs without a window."
+    ),
+    input_schema={"type": "object", "properties": {}, "additionalProperties": False},
+    handler=lambda ctx, args: _call(ctx, "project.selection", args, 30.0),
+))

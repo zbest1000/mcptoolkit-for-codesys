@@ -610,3 +610,162 @@ REGISTRY.register(ToolSpec(
     },
     handler=_single_cycle,
 ))
+
+
+# ---------------------------------------------------------------------------
+# Breakpoints, stepping, device log.
+#
+# These go through components of the IDE that CODESYS does not document for
+# scripting (see scripts/handlers/internal_h.py). They answer "not available"
+# on a CODESYS version that lacks them.
+# ---------------------------------------------------------------------------
+
+def _gated(op: str, warning: str, timeout: float):
+    async def handler(ctx: ToolContext, args: dict[str, Any]) -> str:
+        args = dict(args or {})
+        if not bool(args.pop("confirm", False)):
+            return error_envelope("ConfirmationRequired", warning, requires="confirm: true")
+        return format_result(await ctx.ipc.call(op, args, timeout_s=timeout))
+    return handler
+
+
+async def _plain(ctx: ToolContext, op: str, args: dict[str, Any], timeout: float) -> str:
+    return format_result(await ctx.ipc.call(op, dict(args or {}), timeout_s=timeout))
+
+
+REGISTRY.register(ToolSpec(
+    name="codesys.online.set_breakpoint",
+    description=(
+        "Set a breakpoint on a line of a POU's Structured Text "
+        "implementation. Physical-impact: when the application reaches the "
+        "line it HALTS, and its outputs stop being updated until it is "
+        "resumed, so it requires `confirm: true`. Use it in simulation or "
+        "on a machine that may stop. `line` has to hold a statement; the "
+        "error names the lines that do. Then `online.where` shows where the "
+        "application stands, `online.step` goes on line by line, "
+        "`online.start` resumes, `online.clear_breakpoint` removes it."
+    ),
+    input_schema={
+        "type": "object",
+        "required": ["target", "line"],
+        "properties": {
+            "target": {"type": "string", "description": "The POU, method or action."},
+            "line": {"type": "integer", "minimum": 1,
+                     "description": "Line of the implementation, from 1."},
+            "confirm": {"type": "boolean",
+                        "description": "Must be true — acknowledges the application will halt."},
+            **_common(),
+        },
+        "additionalProperties": False,
+    },
+    handler=_gated(
+        "online.set_breakpoint",
+        "A breakpoint HALTS the application when it is reached: the program "
+        "stops and outputs are no longer updated. Controlled equipment may "
+        "stop in an unsafe position. Re-call with confirm: true to proceed.",
+        60.0),
+))
+
+
+REGISTRY.register(ToolSpec(
+    name="codesys.online.clear_breakpoint",
+    description=(
+        "Remove a breakpoint (`target` and `line`), every breakpoint of one "
+        "POU (`target` alone), or all of them (`all: true`). A halted "
+        "application stays halted until `online.start`."
+    ),
+    input_schema={
+        "type": "object",
+        "properties": {
+            "target": {"type": "string"},
+            "line": {"type": "integer", "minimum": 1},
+            "all": {"type": "boolean", "default": False},
+            **_common(),
+        },
+        "additionalProperties": False,
+    },
+    handler=lambda ctx, args: _plain(ctx, "online.clear_breakpoint", args, 60.0),
+))
+
+
+REGISTRY.register(ToolSpec(
+    name="codesys.online.breakpoints",
+    description="List the breakpoints set in the application, with their line of code.",
+    input_schema={
+        "type": "object",
+        "properties": {**_common()},
+        "additionalProperties": False,
+    },
+    handler=lambda ctx, args: _plain(ctx, "online.breakpoints", args, 60.0),
+))
+
+
+REGISTRY.register(ToolSpec(
+    name="codesys.online.where",
+    description=(
+        "Where a halted application stands: the POU, the line and its code, "
+        "the instance, and which steps are possible. For a running "
+        "application it says so. With breakpoints set it waits up to "
+        "`wait_ms` for the application to reach one."
+    ),
+    input_schema={
+        "type": "object",
+        "properties": {
+            "wait_ms": {"type": "integer", "default": 1000, "minimum": 0, "maximum": 10000},
+            **_common(),
+        },
+        "additionalProperties": False,
+    },
+    handler=lambda ctx, args: _plain(ctx, "online.where", args, 60.0),
+))
+
+
+REGISTRY.register(ToolSpec(
+    name="codesys.online.step",
+    description=(
+        "Step a halted application: `over` the current line, `into` the "
+        "call on it, or `out` of the current POU. Physical-impact: the code "
+        "it runs writes outputs, so it requires `confirm: true`. Returns "
+        "where the application stands afterwards. Read values in between "
+        "with `online.read`."
+    ),
+    input_schema={
+        "type": "object",
+        "properties": {
+            "kind": {"type": "string", "enum": ["over", "into", "out"], "default": "over"},
+            "confirm": {"type": "boolean",
+                        "description": "Must be true — acknowledges code will run."},
+            **_common(),
+        },
+        "additionalProperties": False,
+    },
+    handler=_gated(
+        "online.step",
+        "A step RUNS code of the PLC application: outputs may change and "
+        "controlled equipment may move. Re-call with confirm: true to proceed.",
+        60.0),
+))
+
+
+REGISTRY.register(ToolSpec(
+    name="codesys.online.device_log",
+    description=(
+        "Read the controller's log: time, severity, component and text of "
+        "each entry, newest last. Needs a login. `min_severity` (info, "
+        "warning, error, exception) and `contains` narrow it; `limit` caps "
+        "it to the newest entries."
+    ),
+    input_schema={
+        "type": "object",
+        "properties": {
+            "limit": {"type": "integer", "default": 100, "minimum": 1, "maximum": 1000},
+            "min_severity": {"type": "string",
+                             "enum": ["info", "warning", "error", "exception"]},
+            "contains": {"type": "string"},
+            "logger": {"type": "string", "description": "Default: the controller's first log."},
+            **_common(),
+        },
+        "additionalProperties": False,
+    },
+    handler=lambda ctx, args: _plain(ctx, "online.device_log", args, 90.0),
+))

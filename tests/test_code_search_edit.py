@@ -128,3 +128,42 @@ class TestRenameIdentifier:
 
     def test_nothing_to_do(self):
         assert h.replace_identifier("a := 1;", "b", "c") == ("a := 1;", [])
+
+
+class TestRenameAtExactPlaces:
+    TEXT = "i := i + 1; // i counts\nfb(n := i);\nx := 'i';"
+
+    def test_only_the_named_places_change(self):
+        new, problems = h.rename_at(self.TEXT, "i", "iMain", [(1, 1), (1, 6), (2, 9)])
+        assert problems == []
+        assert new == "iMain := iMain + 1; // i counts\nfb(n := iMain);\nx := 'i';"
+
+    def test_a_place_that_does_not_hold_the_name_changes_nothing(self):
+        new, problems = h.rename_at(self.TEXT, "i", "iMain", [(1, 1), (2, 4)])
+        assert new == self.TEXT
+        assert problems == ["line 2, column 4 holds 'n', not 'i'"]
+        assert h.rename_at(self.TEXT, "i", "k", [(9, 1)])[1] == ["line 9 does not exist"]
+
+    def test_a_declaration_is_named_by_its_line_alone(self):
+        decl = "VAR\n\ti : INT; // i\n\tii : INT;\nEND_VAR"
+        new, problems = h.rename_at(decl, "i", "iMain", [(2, None)], "decl")
+        assert problems == [] and new == "VAR\n\tiMain : INT; // i\n\tii : INT;\nEND_VAR"
+        assert h.rename_at(decl, "i", "k", [(3, None)], "decl")[1] == [
+            "'i' was not found on line 3"]
+
+    def test_the_same_place_twice_is_one_edit_and_case_is_ignored(self):
+        new, problems = h.rename_at("I := 1;", "i", "iMain", [(1, 1), (1, 1)])
+        assert (new, problems) == ("iMain := 1;", [])
+
+    def test_line_endings_are_kept(self):
+        new, _ = h.rename_at("i := 1;\r\ni := 2;", "i", "k", [(2, 1)])
+        assert new == "i := 1;\r\nk := 2;"
+
+    @pytest.mark.parametrize("text,expected", [
+        ("Line 2, Column 5 (Impl)", (2, 5)),
+        ("Line 3 (Decl)", (3, None)),
+        ("Zeile 12, Spalte 1 (Impl)", (12, 1)),
+        ("", (None, None)), (None, (None, None)),
+    ])
+    def test_the_ide_location_text_in_any_language(self, text, expected):
+        assert h.parse_location(text) == expected

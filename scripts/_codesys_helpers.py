@@ -1481,3 +1481,52 @@ def replace_identifier(text, old, new, part="impl", include_qualified=True):
         start = hit["column"] - 1
         lines[hit["line"] - 1] = line[:start] + new + line[start + len(old):]
     return ("\r\n" if crlf else "\n").join(lines), hits
+
+
+def rename_at(text, old, new, spots, part="impl"):
+    """Rename `old` to `new` at exactly the given places and nowhere else.
+
+    `spots` is a list of (line, column); both count from 1. A column of None
+    means "the identifier on that line", which is how a declaration is
+    reported. Returns (new_text, problems): with any problem the text comes
+    back unchanged, so a caller can stop before touching anything.
+    """
+    crlf = "\r\n" in (text or "")
+    lines = (text or "").replace("\r\n", "\n").split("\n")
+    edits, problems = set(), []
+    hits = None
+    for line_no, column in spots:
+        if line_no < 1 or line_no > len(lines):
+            problems.append("line %d does not exist" % line_no)
+            continue
+        if column is None:
+            if hits is None:
+                hits = find_identifier(text, old, part)
+            on_line = [x for x in hits if x["line"] == line_no]
+            if not on_line:
+                problems.append("'%s' was not found on line %d" % (old, line_no))
+            for x in on_line:
+                edits.add((line_no, x["column"]))
+            continue
+        found = lines[line_no - 1][column - 1:column - 1 + len(old)]
+        if found.lower() != old.lower():
+            problems.append("line %d, column %d holds '%s', not '%s'"
+                            % (line_no, column, found, old))
+            continue
+        edits.add((line_no, column))
+    if problems:
+        return text, problems
+    for line_no, column in sorted(edits, reverse=True):
+        line = lines[line_no - 1]
+        lines[line_no - 1] = line[:column - 1] + new + line[column - 1 + len(old):]
+    return ("\r\n" if crlf else "\n").join(lines), []
+
+
+def parse_location(text):
+    """(line, column or None) from the IDE's location text, in any UI
+    language: "Line 2, Column 5 (Impl)" or "Line 3 (Decl)"."""
+    import re
+    numbers = re.findall(r"\d+", text or "")
+    if not numbers:
+        return None, None
+    return int(numbers[0]), (int(numbers[1]) if len(numbers) > 1 else None)

@@ -29,7 +29,7 @@ libraries, and log into a live PLC to read, write, and force variables.
 **Status — v0.2.2, verified end-to-end on a real CODESYS V3.5 SP22 Patch 1
 instance.** Everything from creating a project through the full online cycle
 (login → run → read live values → write → stop → logout) works against a running
-soft PLC, driven through the server's **111 tools**. It is covered by a host
+soft PLC, driven through the server's **120 tools**. It is covered by a host
 unit test suite and a live integration suite. You can run the live one yourself
 (see [Install](#install)). SP19 Patch 7 and SP20 Patch 1 have been run through
 the same live suite and pass it, the online cycle included (in simulation
@@ -96,9 +96,9 @@ service packs:
 - **Pydantic-validated wire contracts** on the host side, so a malformed call
   fails cleanly before it ever reaches CODESYS.
 - **Self-registering handler modules** — each tool group is one small Python file
-  that registers itself, which keeps the 111-tool surface easy to extend.
+  that registers itself, which keeps the 120-tool surface easy to extend.
 
-Breadth (111 tools across 10 areas), dependable unattended operation (see
+Breadth (120 tools across 10 areas), dependable unattended operation (see
 [Reliability](#reliability--modal-dialog-defense)), and a documented safety model
 (see [Security model](#security-model)) round it out — each covered in its own
 section below rather than repeated here.
@@ -284,7 +284,7 @@ window. More things you can just ask for:
 - *"Export the project as a git-friendly source tree under `.\src`."* →
   `project.mirror_export`.
 
-The full list of 111 tools is in [Tools](#tools) below.
+The full list of 120 tools is in [Tools](#tools) below.
 
 ## Remote access over SSH
 
@@ -401,12 +401,12 @@ Pair with `codesys.health` / `codesys.diagnose` for fast liveness probes:
 
 ## Tools
 
-111 tools across 10 areas. Each is namespaced `codesys.<area>.<verb>`. Tool
+120 tools across 10 areas. Each is namespaced `codesys.<area>.<verb>`. Tool
 descriptions (returned by `list_tools`) carry the per-argument detail; this is
 the map.
 
 <details>
-<summary><b>Browse all 111 tools by area</b></summary>
+<summary><b>Browse all 120 tools by area</b></summary>
 <br>
 
 ### Meta
@@ -442,6 +442,8 @@ the map.
   paths.
 - `codesys.project.find_objects` — find objects by a glob on their tree path
   (`FB_*`, `**/Application/*`).
+- `codesys.project.selection` — what is selected in the IDE's Devices and
+  POUs trees, and which editor is in front.
 
 ### POU / DUT / GVL
 - `codesys.pou.create` — Program / Function Block / Function, any IEC language.
@@ -466,7 +468,12 @@ the map.
 - `codesys.pou.delete` / `rename` / `find`. `rename` with
   `update_references: true` also rewrites every use of the old name in code
   (whole identifiers, not comments or strings), all or nothing. A text
-  rename, not the compiler's refactoring: use `dry_run` first, build after.
+  Where the project compiles, the uses are the ones the compiler resolves
+  to the object; otherwise a text search is used. The result says which
+  (`resolved_by`). Use `dry_run` first, build after.
+- `codesys.pou.rename_variable` — rename a variable and exactly the uses the
+  compiler resolves to it. A same-named variable in another POU is left
+  alone. Needs a project that compiles.
 - `codesys.pou.move` — move a POU, DUT, GVL or folder under another parent.
 
 **Path syntax** for `target=...` arguments: a bare name (recursive search
@@ -514,6 +521,15 @@ rest walked as direct children), or `/leading/slash/forces/root/relative`.
   (read-only safety check).
 - `codesys.online.single_cycle` — run the stopped application for one cycle
   (or `cycles` of them) and leave it stopped. Requires **`confirm: true`**.
+- `codesys.online.set_breakpoint` / `clear_breakpoint` / `breakpoints` —
+  breakpoints on lines of Structured Text. Setting one requires
+  **`confirm: true`**: the application halts when it reaches the line.
+- `codesys.online.where` — where a halted application stands: POU, line,
+  code and instance.
+- `codesys.online.step` — step `over`, `into` or `out`. Requires
+  **`confirm: true`**.
+- `codesys.online.device_log` — the controller's log, with severity and
+  text filters.
 - `codesys.online.watch` — sample expressions every `interval_ms` for
   `duration_s` (at most 60 s) and return the series with a per-expression
   summary: first, last, min, max, number of changes. Read-only.
@@ -544,6 +560,9 @@ rest walked as direct children), or `/leading/slash/forces/root/relative`.
   type: a regular expression over the element names of every library.
 - `codesys.library.declaration` — the declaration of an element of a library
   that ships as source. Compiled libraries do not expose it.
+- `codesys.library.signature` — inputs, outputs and in-outs of a library
+  element with their types, as the compiler sees them. Works for compiled
+  libraries that the open project references.
 - `codesys.library.list_project` — references in the current project.
 - `codesys.library.add` — add a reference. Pass `placeholder=<name>` to
   add as a placeholder pointing at the named library (placeholder

@@ -205,9 +205,26 @@ def op_rename(args):
                 "pou.rename: '%s' is already used in %d place(s), first in %s. "
                 "Renaming would mix the two up; nothing was changed."
                 % (new_name, taken["count"], taken["objects"][0]["object"]))
+    # First choice: the places the compiler resolves to this object. That
+    # leaves a same-named variable of another POU alone. It needs code the
+    # compiler can read; otherwise the text search below is used.
+    compiled = _compiler_rename(proj, obj, old, new_name)
+    if compiled is not None:
+        edits, listing, count = compiled
+        plan = {"from": old, "to": new_name, "references": count,
+                "objects": listing, "resolved_by": "compiler"}
+        if dry_run:
+            plan["dry_run"] = True
+            plan["changed_nothing"] = True
+            return plan
+        from handlers import internal_h
+        internal_h.apply_edits(edits, lambda: obj.rename(new_name))
+        plan["renamed"] = True
+        return plan
+
     uses = _uses(proj, old)
     plan = {"from": old, "to": new_name, "references": uses["count"],
-            "objects": uses["objects"]}
+            "objects": uses["objects"], "resolved_by": "text"}
     if uses["qualified"]:
         plan["qualified"] = uses["qualified"]
         plan["note"] = ("Uses reached through a qualifier (x.%s) are renamed too. "
@@ -237,6 +254,21 @@ def op_rename(args):
         raise
     plan["renamed"] = True
     return plan
+
+
+def _compiler_rename(proj, obj, old, new_name):
+    """(edits, listing, count) from the compiler's references, or None when
+    they cannot be had: an older CODESYS, code with errors, or a place the
+    compiler names that does not hold the old name."""
+    try:
+        from handlers import internal_h
+        edits, listing, problems, count = internal_h.plan_rename(
+            proj, obj, None, old, new_name)
+    except Exception:
+        return None
+    if problems or not count:
+        return None
+    return edits, listing, count
 
 
 def _texts(proj, root=None):

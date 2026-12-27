@@ -685,3 +685,114 @@ async def test_io_mapping_and_single_cycle(
     finally:
         await ipc.call("online.logout", {}, timeout_s=60.0)
     await _ok(ipc, "project.close", {"discard_changes": True})
+
+
+@pytest.mark.asyncio
+async def test_compiler_rename_signatures_breakpoints_and_device_log(
+    ipc: IpcClient, scratch_project: str, templates_dir: str
+):
+    """The tools that use the IDE's own components: a rename that follows the
+    compiler's references, library signatures, breakpoints with stepping in
+    simulation, and the device log."""
+    await _ok(ipc, "project.create_standard", {
+        "path": scratch_project, "overwrite": True, "templates_dir": templates_dir,
+        "discard_changes": True,
+    }, timeout=120.0)
+    await _ok(ipc, "device.update", {"type": 4096, "id": "0000 0004"}, timeout=180.0)
+    await _ok(ipc, "pou.create_gvl", {
+        "name": "GVL_A", "declaration": "VAR_GLOBAL\n\ti : INT;\n\tgCount : INT;\nEND_VAR"})
+    await _ok(ipc, "pou.create", {
+        "name": "FB_A", "pou_type": "function_block",
+        "declaration": ("FUNCTION_BLOCK FB_A\nVAR_INPUT\n\tn : INT;\nEND_VAR\n"
+                        "VAR\n\ti : INT;\nEND_VAR"),
+        "implementation": "n := n + 1;\ni := n; // i and n here\nGVL_A.gCount := GVL_A.gCount + 1;",
+    })
+    await _ok(ipc, "pou.set_text", {
+        "target": "PLC_PRG",
+        "declaration": ("PROGRAM PLC_PRG\nVAR\n\ti : INT;\n\tfb : FB_A;\n"
+                        "\tsTxt : STRING := 'i is FB_A';\n\tton1 : TON;\nEND_VAR"),
+        "implementation": ("i := i + 1; // i counts\nfb(n := i);\ni := fb.n + 100;\n"
+                           "IF i > 500 THEN\n\ti := 0;\nEND_IF\nGVL_A.i := i;"),
+    })
+    assert (await _ok(ipc, "build.build", {}, timeout=180.0))["errors"] == 0
+
+    sig = await _ok(ipc, "library.signature", {"element": "TON"})
+    ton = sig["signatures"][0]
+    assert [(v["name"], v["type"]) for v in ton["inputs"]] == [("IN", "BOOL"), ("PT", "TIME")]
+    assert [(v["name"], v["type"]) for v in ton["outputs"]] == [("Q", "BOOL"), ("ET", "TIME")]
+    await _refused(ipc, "library.signature", {"element": "NoSuchThing"}, "was not found")
+    assert "trees" in await _ok(ipc, "project.selection", {})
+
+    # PLC_PRG.i is renamed. FB_A.i and GVL_A.i have the same name and stay.
+    dry = await _ok(ipc, "pou.rename_variable", {
+        "target": "PLC_PRG", "variable": "i", "new_name": "iMain", "dry_run": True})
+    assert dry["references"] == 8 and dry["changed_nothing"] is True
+    await _ok(ipc, "pou.rename_variable", {
+        "target": "PLC_PRG", "variable": "i", "new_name": "iMain"})
+    # An input: its uses inside the block and at the call in PLC_PRG.
+    await _ok(ipc, "pou.rename_variable", {"target": "FB_A", "variable": "n", "new_name": "nIn"})
+    await _ok(ipc, "pou.rename_variable", {
+        "target": "GVL_A", "variable": "gCount", "new_name": "gTotal"})
+    await _refused(ipc, "pou.rename_variable", {
+        "target": "PLC_PRG", "variable": "nope", "new_name": "x"}, "not declared")
+    await _refused(ipc, "pou.rename_variable", {
+        "target": "PLC_PRG", "variable": "fb", "new_name": "sTxt"}, "already declared")
+    renamed = await _ok(ipc, "pou.rename", {
+        "target": "FB_A", "new_name": "FB_B", "update_references": True})
+    assert renamed["resolved_by"] == "compiler"
+
+    prg = await _ok(ipc, "pou.get_text", {"target": "PLC_PRG"})
+    assert prg["implementation"] == (
+        "iMain := iMain + 1; // i counts\nfb(nIn := iMain);\niMain := fb.nIn + 100;\n"
+        "IF iMain > 500 THEN\n\tiMain := 0;\nEND_IF\nGVL_A.i := iMain;")
+    assert "fb : FB_B;" in prg["declaration"] and "'i is FB_A'" in prg["declaration"]
+    fb = await _ok(ipc, "pou.get_text", {"target": "FB_B"})
+    assert fb["implementation"] == (
+        "nIn := nIn + 1;\ni := nIn; // i and n here\nGVL_A.gTotal := GVL_A.gTotal + 1;")
+    assert "\ti : INT;" in fb["declaration"]
+    gvl = await _ok(ipc, "pou.get_text", {"target": "GVL_A"})
+    assert "\ti : INT;" in gvl["declaration"] and "gTotal" in gvl["declaration"]
+    assert (await _ok(ipc, "build.build", {}, timeout=180.0))["errors"] == 0
+
+    await _ok(ipc, "device.set_communication", {"simulation": True})
+    await _refused(ipc, "online.set_breakpoint", {"target": "PLC_PRG", "line": 2}, "not logged in")
+    await _ok(ipc, "online.login", {}, timeout=180.0)
+    try:
+        log = await _ok(ipc, "online.device_log", {"limit": 5}, timeout=90.0)
+        assert log["loggers"] and log["total"] >= 1 and log["entries"][0]["text"]
+
+        await _refused(ipc, "online.set_breakpoint", {"target": "PLC_PRG", "line": 6},
+                       "holds no statement")
+        bp = await _ok(ipc, "online.set_breakpoint", {"target": "PLC_PRG", "line": 2})
+        assert bp["code"] == "fb(nIn := iMain);"
+        await _refused(ipc, "online.set_breakpoint", {"target": "PLC_PRG", "line": 2},
+                       "already is a breakpoint")
+        assert (await _ok(ipc, "online.breakpoints", {}))["count"] == 1
+        await _refused(ipc, "online.step", {}, "not halted")
+
+        await _ok(ipc, "online.start", {})
+        at = await _ok(ipc, "online.where", {"wait_ms": 5000})
+        assert at["halted"] is True and at["at"]["line"] == 2
+        assert at["at"]["object"].endswith("PLC_PRG")
+
+        into = await _ok(ipc, "online.step", {"kind": "into"})
+        assert into["at"]["object"] == "FB_B" and into["at"]["line"] == 1
+        assert into["at"]["instance"].endswith("PLC_PRG.fb")
+        before = (await _ok(ipc, "online.read", {"expression": "PLC_PRG.fb.nIn"}))["values"]
+        over = await _ok(ipc, "online.step", {"kind": "over"})
+        assert over["at"]["object"] == "FB_B" and over["at"]["line"] == 2
+        after = (await _ok(ipc, "online.read", {"expression": "PLC_PRG.fb.nIn"}))["values"]
+        assert before != after                      # exactly that line ran
+        out = await _ok(ipc, "online.step", {"kind": "out"})
+        assert out["halted"] is True and out["at"]["object"].endswith("PLC_PRG")
+
+        cleared = await _ok(ipc, "online.clear_breakpoint", {"all": True})
+        assert cleared["remaining"] == 0 and len(cleared["cleared"]) == 1
+        await _ok(ipc, "online.start", {})
+        running = await _ok(ipc, "online.where", {})
+        assert running["halted"] is False
+        await _ok(ipc, "online.stop", {})
+    finally:
+        await ipc.call("online.clear_breakpoint", {"all": True}, timeout_s=60.0)
+        await ipc.call("online.logout", {}, timeout_s=60.0)
+    await _ok(ipc, "project.close", {"discard_changes": True})
