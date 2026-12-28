@@ -160,8 +160,54 @@ Requires:
   target).
 - Python 3.11+ on the host.
 
+You do not need to clone the repository. Open PowerShell and run:
+
 ```
-cd "C:\path\to\mcptoolkit-for-codesys"
+irm https://raw.githubusercontent.com/zbest1000/mcptoolkit-for-codesys/main/install.ps1 | iex
+```
+
+The script creates a folder under `%LOCALAPPDATA%\mcptoolkit-for-codesys`,
+installs the server into it, and adds it to the MCP clients it finds on the PC
+(Claude Desktop, Claude Code, Cursor). It needs no Git and no administrator
+rights. Run the same line again to update. To read the script before running
+it, open [install.ps1](https://github.com/zbest1000/mcptoolkit-for-codesys/blob/main/install.ps1).
+
+To pin a version or a service pack, set these before the line above:
+
+```
+$env:MCPTOOLKIT_INSTALL_REF = "v0.3.0"   # a branch, or a release tag from 0.3.0 on. Default: main
+$env:MCPTOOLKIT_SP = "22"                # CODESYS service pack to use
+$env:MCPTOOLKIT_NO_SETUP = "1"           # install only, do not touch client configs
+```
+
+If you prefer pip, this does the same install by hand:
+
+```
+py -3 -m venv "$env:LOCALAPPDATA\mcptoolkit-for-codesys\venv"
+& "$env:LOCALAPPDATA\mcptoolkit-for-codesys\venv\Scripts\python.exe" -m pip install https://github.com/zbest1000/mcptoolkit-for-codesys/archive/main.zip
+& "$env:LOCALAPPDATA\mcptoolkit-for-codesys\venv\Scripts\mcptoolkit-for-codesys.exe" setup --sp 22
+```
+
+`mcptoolkit-for-codesys setup` writes the client configuration for you:
+
+| Command | What it does |
+|---|---|
+| `setup` | Adds the server to every client found on the PC. |
+| `setup --sp 22` | Same, and pins the CODESYS service pack. |
+| `setup --client claude-desktop` | Only that client. Also `claude-code`, `cursor`, `all`. |
+| `setup --print` | Shows the config entry and changes nothing. |
+| `setup --remove` | Takes the server out of the clients again. |
+| `setup -- --allow-dir "C:\Projects"` | Options after the double dash go to the server. |
+
+A config file is copied to `<name>.bak` before it is changed, and the other
+servers in it are kept. A file that is not valid JSON is left alone. Setup
+never raises the access level for real controllers.
+
+To work on the code, clone the repository and install it in place:
+
+```
+git clone https://github.com/zbest1000/mcptoolkit-for-codesys.git
+cd mcptoolkit-for-codesys
 py -3 -m venv .venv
 .venv\Scripts\activate
 pip install -e .
@@ -199,7 +245,8 @@ surface. It's off by default so the normal `pytest` run does not need CODESYS.
 
 ## Configure Claude Desktop
 
-Add to `%APPDATA%\Claude\claude_desktop_config.json` (with Claude installed
+`mcptoolkit-for-codesys setup` writes this for you (see [Install](#install)).
+To do it by hand, add to `%APPDATA%\Claude\claude_desktop_config.json` (with Claude installed
 from the Microsoft Store the file may instead be under
 `%LOCALAPPDATA%\Packages\Claude_pzs8sxrjxfjjc\LocalCache\Roaming\Claude\`;
 **Settings → Developer → Edit Config** in Claude Desktop opens the right one):
@@ -208,7 +255,7 @@ from the Microsoft Store the file may instead be under
 {
   "mcpServers": {
     "codesys": {
-      "command": "C:\\path\\to\\mcptoolkit-for-codesys\\.venv\\Scripts\\mcptoolkit-for-codesys.exe",
+      "command": "C:\\Users\\you\\AppData\\Local\\mcptoolkit-for-codesys\\venv\\Scripts\\mcptoolkit-for-codesys.exe",
       "args": ["--sp", "22"],
       "env": {
         "MCPTOOLKIT_WORKDIR": "C:\\Users\\you\\AppData\\Local\\mcptoolkit-for-codesys"

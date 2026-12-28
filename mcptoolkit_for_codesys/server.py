@@ -6,6 +6,7 @@ Run via:
     mcptoolkit-for-codesys                  # uses defaults + env vars
     mcptoolkit-for-codesys --workdir <dir>  # override IPC dir
     mcptoolkit-for-codesys --sp 22          # pin a specific CODESYS service pack
+    mcptoolkit-for-codesys setup            # add the server to the MCP clients on this PC
 
 Env vars:
     MCPTOOLKIT_WORKDIR   directory for commands/ + results/ (default: %TEMP%/mcptoolkit-for-codesys)
@@ -425,6 +426,10 @@ async def _serve(args: argparse.Namespace) -> None:
 def main() -> None:
     if sys.argv[1:2] == ["operator"]:
         raise SystemExit(plc_access.operator_cli(sys.argv[2:]))
+    if sys.argv[1:2] == ["setup"]:
+        from .client_setup import setup_cli
+
+        raise SystemExit(setup_cli(sys.argv[2:]))
     args = _build_parser().parse_args()
     logging.basicConfig(
         level=getattr(logging, str(args.log_level).upper(), logging.INFO),

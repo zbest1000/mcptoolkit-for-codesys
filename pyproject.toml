@@ -67,6 +67,7 @@ include = [
     "/README.md",
     "/CHANGES.md",
     "/SETUP.md",
+    "/install.ps1",
     "/REMOTE.md",
     "/LICENSE",
     "/pyproject.toml",
