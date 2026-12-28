@@ -26,7 +26,7 @@ libraries, and log into a live PLC to read, write, and force variables.
 > [watch page](https://github.com/zbest1000/mcptoolkit-for-codesys/blob/main/docs/dashboard.md), [reliability](https://github.com/zbest1000/mcptoolkit-for-codesys/blob/main/docs/reliability.md),
 > [configuration](https://github.com/zbest1000/mcptoolkit-for-codesys/blob/main/docs/configuration.md), and [security](https://github.com/zbest1000/mcptoolkit-for-codesys/blob/main/docs/security.md).
 
-**Status:** v0.2.2, verified end-to-end on a real CODESYS V3.5 SP22 Patch 1
+**Status:** v0.3.0, verified end-to-end on a real CODESYS V3.5 SP22 Patch 1
 instance. Everything from creating a project through the full online cycle
 (login → run → read live values → write → stop → logout) works against a running
 soft PLC, driven through the server's 151 tools. It is covered by a host

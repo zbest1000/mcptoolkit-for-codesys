@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## 0.3.0
+
 ### Fixes to checkpoints and build validation
 
 - A checkpoint no longer stores an empty text for code it could not read.
