@@ -553,7 +553,9 @@ rest walked as direct children), or `/leading/slash/forces/root/relative`.
 - `codesys.build.build` / `rebuild` / `clean` / `clean_all` / `generate_code` / `messages`.
   An error or warning that points into code carries `line`, `column`, `part`
   (declaration or implementation) and `code`, the line it points at.
-- `codesys.build.validate`: build + lint report: a `verdict`, errors
+- `codesys.build.validate`: build + lint report: a `verdict` (`clean`,
+  `errors`, `warnings_only`, or `unverified` when CODESYS gave the messages
+  as plain text and their severity could not be confirmed), errors
   grouped by source/number, detected `missing_libraries`, and `flags` for
   common root causes (device_not_installed, missing_library, task_limit) each
   naming the fix tool. One call instead of build + manual triage.

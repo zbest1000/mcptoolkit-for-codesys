@@ -30,6 +30,19 @@ def _file(proj):
     return os.path.join(folder, hashlib.md5(path.encode("utf-8")).hexdigest() + ".json")
 
 
+def _read(text_obj, path, key):
+    """The text of one part of an object. A read that fails is an error
+    naming the object: an empty string in its place would later be written
+    back over real code."""
+    try:
+        return h.read_text_object(text_obj).replace("\r\n", "\n")
+    except Exception as exc:
+        raise RuntimeError(
+            "The %s of %s could not be read: %s. Nothing was changed. Try again; "
+            "if it keeps failing, open the object in CODESYS to see why."
+            % (key, path, exc))
+
+
 def _snapshot(proj):
     """guid -> {path, declaration, implementation} for every object with text."""
     out = {}
@@ -42,7 +55,7 @@ def _snapshot(proj):
             except Exception:
                 text_obj = None
             if text_obj is not None:
-                entry[key] = h.get_text_object_content(text_obj).replace("\r\n", "\n")
+                entry[key] = _read(text_obj, path, key)
         out[str(obj.guid).lower()] = entry
     return out
 
@@ -62,9 +75,22 @@ def op_checkpoint(args):
     objects = _snapshot(proj)
     data = {"taken": time.strftime("%Y-%m-%d %H:%M:%S"), "label": args.get("label") or "",
             "project": str(proj.path), "objects": objects}
-    replaced = os.path.isfile(_file(proj))
-    with codecs.open(_file(proj), "w", "utf-8") as f:
-        json.dump(data, f)
+    path = _file(proj)
+    replaced = os.path.isfile(path)
+    # Written beside the old checkpoint and swapped in when complete, so a
+    # write that fails leaves the old checkpoint as it was.
+    tmp = path + ".tmp"
+    try:
+        with codecs.open(tmp, "w", "utf-8") as f:
+            json.dump(data, f)
+        h.replace_file(tmp, path)
+    except Exception:
+        try:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        except Exception:
+            pass
+        raise
     return {"checkpoint": True, "objects": len(objects), "taken": data["taken"],
             "label": data["label"], "replaced_earlier_checkpoint": replaced}
 
@@ -100,7 +126,7 @@ def op_revert_object(args):
         text_obj = getattr(obj, attr, None)
         if text_obj is None:
             continue
-        if h.get_text_object_content(text_obj).replace("\r\n", "\n") != old[key]:
+        if _read(text_obj, h.tree_path(obj), key) != old[key]:
             h.set_text_object_content(text_obj, old[key])
             restored.append(key)
     out = {"object": h.tree_path(obj), "restored": restored, "to_checkpoint": data["taken"],

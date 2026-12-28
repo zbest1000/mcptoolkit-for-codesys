@@ -56,13 +56,29 @@ async def _validate_handler(ctx: ToolContext, args: dict[str, Any]) -> str:
     except Exception:  # noqa: BLE001
         pass
 
-    verdict = ("clean" if not errors and not warnings
-               else "errors" if errors else "warnings_only")
+    n_errors = max(len(errors), int(data.get("errors") or 0))
+    n_warnings = max(len(warnings), int(data.get("warnings") or 0))
+    # Messages that came as plain text have no severity field. Without the
+    # build's own closing count, no recognized error is not a clean build.
+    unconfirmed = (data.get("diagnostics") == "text"
+                   and not data.get("severity_confirmed"))
+    verdict = ("errors" if n_errors
+               else "unverified" if unconfirmed
+               else "warnings_only" if n_warnings
+               else "clean")
+    report: dict[str, Any] = {}
+    if unconfirmed:
+        report["note"] = (
+            "CODESYS gave the build messages as plain text without a closing "
+            "count, so their severity could not be confirmed. Read "
+            "`messages` before treating this build as clean.")
+        report["messages"] = [m.get("text") for m in messages][:50]
     return format_result({
         "status": "ok",
         "verdict": verdict,
-        "errors": data.get("errors", len(errors)),
-        "warnings": data.get("warnings", len(warnings)),
+        "errors": n_errors,
+        "warnings": n_warnings,
+        **report,
         "errors_by_source": dict(by_source),
         "errors_by_number": dict(by_number),
         "flags": flags,
@@ -124,7 +140,9 @@ REGISTRY.register(ToolSpec(
     name="codesys.build.validate",
     description=(
         "Build and return a lint-style report: a `verdict` "
-        "(clean/errors/warnings_only), error/warning counts, errors grouped by "
+        "(clean/errors/warnings_only, or unverified when CODESYS gave the "
+        "messages as plain text and their severity could not be confirmed), "
+        "error/warning counts, errors grouped by "
         "`source` and by error `number`, the first few errors, detected "
         "`missing_libraries`, and `flags` for common root causes "
         "(device_not_installed, missing_library, task_limit) with the tool to "

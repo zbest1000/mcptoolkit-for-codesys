@@ -16,6 +16,7 @@ import codecs
 import json
 import locale
 import os
+import re
 
 try:
     import __builtin__ as _b
@@ -178,6 +179,36 @@ def atomic_write(path, payload):
     if os.path.exists(path):
         os.remove(path)
     os.rename(tmp, path)
+
+
+def replace_file(tmp, path):
+    """Put the finished file `tmp` in the place of `path`.
+
+    The old file is only let go once the new one is in place: a failure on
+    the way leaves the old file where it was. IronPython 2.7 has no
+    os.replace, and os.rename will not overwrite on Windows, so there the
+    old file steps aside as `<path>.bak` first and comes back on failure.
+    """
+    if hasattr(os, "replace"):
+        os.replace(tmp, path)
+        return
+    backup = path + ".bak"
+    had_old = os.path.exists(path)
+    if had_old:
+        if os.path.exists(backup):
+            os.remove(backup)
+        os.rename(path, backup)
+    try:
+        os.rename(tmp, path)
+    except Exception:
+        if had_old:
+            os.rename(backup, path)
+        raise
+    if had_old:
+        try:
+            os.remove(backup)
+        except Exception:
+            pass
 
 
 def read_json(path):
@@ -565,6 +596,55 @@ def get_text_object_content(text_obj):
         if hasattr(text_obj, "get_text"):
             return text_obj.get_text()
         return ""
+
+
+def read_text_object(text_obj):
+    """The text of a textual object, or an error when it cannot be read.
+
+    get_text_object_content answers "" for a failed read, which is fine for
+    showing code and wrong for anything that stores the text to write it
+    back later: an empty string would then stand for code that exists.
+    """
+    if text_obj is None:
+        return ""
+    try:
+        return text_obj.text
+    except Exception as first:
+        # Some versions expose a `get_text` method instead.
+        if hasattr(text_obj, "get_text"):
+            return text_obj.get_text()
+        raise RuntimeError("the text could not be read (%s)" % first)
+
+
+# A plain-text build message: "... : error C0032: ..." or "[ERROR] ...".
+_TEXT_SEVERITY = re.compile(
+    r"(?:^\s*\[?\s*|[:\]]\s*)(fatal error|fatal|error|warning)"
+    r"(?=\s*\]|\s*:|\s+[A-Za-z]{0,3}\d)", re.IGNORECASE)
+# The closing line of a build: "... 2 error(s), 0 warning(s) ...".
+_TEXT_TOTALS = re.compile(
+    r"(\d+)\s+errors?\b|(\d+)\s+error\(s\)|(\d+)\s+warnings?\b|(\d+)\s+warning\(s\)",
+    re.IGNORECASE)
+
+
+def text_message_severity(text):
+    """"error", "warning" or "info" for a build message that came as plain
+    text, read from the words CODESYS puts in front of a message."""
+    match = _TEXT_SEVERITY.search(str(text or ""))
+    if not match:
+        return "info"
+    return "warning" if match.group(1).lower() == "warning" else "error"
+
+
+def text_message_totals(text):
+    """(errors, warnings) from a closing line such as "0 error(s), 1
+    warning(s)". A count the line does not give is None."""
+    errors = warnings = None
+    for err_a, err_b, warn_a, warn_b in _TEXT_TOTALS.findall(str(text or "")):
+        if err_a or err_b:
+            errors = int(err_a or err_b)
+        if warn_a or warn_b:
+            warnings = int(warn_a or warn_b)
+    return errors, warnings
 
 
 # ---------------------------------------------------------------------------

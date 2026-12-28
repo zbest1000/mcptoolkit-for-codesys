@@ -175,7 +175,9 @@ def _summarize_message(m):
     effort — older SPs returned strings here, so be defensive."""
     if isinstance(m, str):
         # `system.get_messages()` returns formatted strings (deprecated path).
-        return {"severity": "info", "text": m, "prefix": "", "position": ""}
+        # They carry no severity field, so it is read from the text.
+        return {"severity": h.text_message_severity(m), "text": m, "prefix": "",
+                "position": "", "from_text": True}
     sev = getattr(m, "severity", "")
     text = getattr(m, "text", "") or ""
     prefix = getattr(m, "prefix", "") or ""
@@ -240,14 +242,32 @@ def _build_summary(messages):
     err = 0
     warn = 0
     out = []
+    text_only = False
+    totals = (None, None)
     for m in messages:
         info = _summarize_message(m)
+        if info.pop("from_text", False):
+            text_only = True
+            stated = h.text_message_totals(info["text"])
+            totals = (stated[0] if stated[0] is not None else totals[0],
+                      stated[1] if stated[1] is not None else totals[1])
         if info["severity"] == "error":
             err += 1
         elif info["severity"] == "warning":
             warn += 1
         out.append(info)
-    return {"errors": err, "warnings": warn, "messages": out}
+    summary = {"errors": err, "warnings": warn, "messages": out}
+    if text_only:
+        # Plain text has no severity field. What the closing line of the
+        # build states wins over a count of recognized lines; without that
+        # line, zero recognized errors is not proof of a clean build.
+        if totals[0] is not None:
+            summary["errors"] = max(err, totals[0])
+        if totals[1] is not None:
+            summary["warnings"] = max(warn, totals[1])
+        summary["diagnostics"] = "text"
+        summary["severity_confirmed"] = totals[0] is not None
+    return summary
 
 
 def _drain_messages():

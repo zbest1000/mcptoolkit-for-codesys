@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+### Fixes to checkpoints and build validation
+
+- A checkpoint no longer stores an empty text for code it could not read.
+  `codesys.project.checkpoint` and `codesys.project.changes` now stop with an
+  error that names the object, and `codesys.project.revert_object` does not
+  write when the current text cannot be read. Before, a failed read was kept
+  as an empty implementation and a later revert wrote that over the real
+  code (#16).
+- A checkpoint is written to a new file and swapped in when it is complete.
+  A write that fails leaves the earlier checkpoint as it was (#18).
+- Build messages that CODESYS gives as plain text are now read for their
+  severity, and the closing count of the build is used when it is there.
+  `codesys.build.validate` reports `errors` for them. When the severity
+  cannot be confirmed it reports `unverified` with the messages, not `clean`
+  (#17).
+
 ### Install without cloning the repository
 
 - One line in PowerShell installs the server and connects it to the MCP
