@@ -61,6 +61,26 @@ jobs:
           files: dist/*
           generate_release_notes: true
 
+      # GitHub's generated notes list anyone whose first pull request is in
+      # this release under "New Contributors", the repository owner included.
+      # The owner started the project, so that line is taken out.
+      - name: Take the owner out of "New Contributors"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body -q .body > notes.md
+          grep -v "^\* @${OWNER} made their first contribution" notes.md > notes.new.md || true
+          # A section left with no names goes too.
+          python - <<'PY'
+          import re
+          text = open("notes.new.md", encoding="utf-8").read()
+          text = re.sub(r"## New Contributors\s*\n(?=\s*(\*\*Full Changelog|$))", "", text)
+          open("notes.new.md", "w", encoding="utf-8").write(text)
+          PY
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.new.md
+
   pypi:
     # Uploads to PyPI by trusted publishing: no token is stored anywhere.
     # Off until the repository variable PYPI_PUBLISH is "true", so a release
