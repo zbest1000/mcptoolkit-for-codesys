@@ -107,7 +107,9 @@ REGISTRY.register(ToolSpec(
         "without rewriting its declaration. `access` is read / write / "
         "readwrite (default) / none, or `remove` to take the pragma away. "
         "Give `name` or `names` for variables; give neither to mark the whole "
-        "object. An existing pragma is replaced, never doubled. Returns "
+        "object (an empty `names` list is refused). A pragma applies to a "
+        "whole declaration line, so for `a, b : BOOL;` name both or give each "
+        "a line of its own. An existing pragma is replaced, never doubled. Returns "
         "before/after per symbol. Needs a symbol configuration "
         "(`symbol.create_config`) and a build to take effect."
     ),

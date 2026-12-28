@@ -1372,3 +1372,106 @@ async def test_a_real_controller_is_out_of_reach_by_default(
     starts = [x for x in lines if x.get("op") == "online.start" and x.get("outcome") == "refused"]
     assert starts and starts[0]["need"] == "control" and "PLCWinNT" in starts[0]["controller"]
     await _ok(ipc, "project.close", {"discard_changes": True})
+
+
+@pytest.mark.asyncio
+async def test_edits_tests_and_exports_refuse_what_they_cannot_do_right(
+    ipc: IpcClient, scratch_project: str, templates_dir: str, tmp_path
+):
+    """Shared declaration lines, duplicates, exact comparisons in simulation
+    tests, an export that only removes its own files, and a rename on a line
+    that holds the name twice."""
+    await _ok(ipc, "project.create_standard", {
+        "path": scratch_project, "overwrite": True, "templates_dir": templates_dir,
+        "discard_changes": True,
+    }, timeout=120.0)
+    await _ok(ipc, "device.update", {"type": 4096, "id": "0000 0004"}, timeout=180.0)
+    await _ok(ipc, "pou.create_gvl", {
+        "name": "GVL_X", "declaration": "VAR_GLOBAL\n\tx : INT := 5;\nEND_VAR"})
+    decl = ("PROGRAM PLC_PRG\nVAR\n\ta, b : BOOL;\n\tc : INT; d : INT;\n"
+            "\tx : INT := GVL_X.x;\n\tsTag : STRING := 'Batch#42';\n"
+            "\tlBig : LINT := 9007199254740993;\n\trSmall : LREAL := 0.0000000005;\nEND_VAR")
+    await _ok(ipc, "pou.set_text", {
+        "target": "PLC_PRG", "declaration": decl, "implementation": "c\n\t:= c + 1;"})
+
+    # A variable that is already there, also as the second one on a line.
+    await _refused(ipc, "pou.add_variable", {"target": "PLC_PRG", "name": "b", "type": "REAL"},
+                   "already declared")
+    await _refused(ipc, "pou.add_variable", {"target": "PLC_PRG", "name": "d", "type": "REAL"},
+                   "already declared")
+    await _ok(ipc, "pou.add_variable", {"target": "PLC_PRG", "name": "e", "type": "REAL"})
+
+    # A pragma marks the whole line.
+    await _refused(ipc, "symbol.set", {"target": "PLC_PRG", "name": "a", "access": "read"},
+                   "shares its declaration line")
+    await _refused(ipc, "symbol.set", {"target": "PLC_PRG", "names": []}, "'names' is empty")
+    both = await _ok(ipc, "symbol.set", {"target": "PLC_PRG", "names": ["a", "b"],
+                                         "access": "read"})
+    assert [s["changed"] for s in both["symbols"]] == [True, True]
+    await _ok(ipc, "symbol.set", {"target": "PLC_PRG", "names": ["a", "b"], "access": "remove"})
+
+    # Requests that cannot be done in full change nothing.
+    await _refused(ipc, "pou.replace_text", {"target": "PLC_PRG", "old_text": "c + 1"},
+                   "'new_text' is required")
+    await _refused(ipc, "pou.set_text", {
+        "target": "GVL_X", "declaration": "VAR_GLOBAL\n\ty : BOOL;\nEND_VAR",
+        "implementation": "y := TRUE;"}, "Nothing was changed")
+    assert "x : INT := 5;" in (await _ok(ipc, "pou.get_text", {"target": "GVL_X"}))["declaration"]
+
+    # The assignment is on the line below the variable.
+    refs = await _ok(ipc, "project.find_references", {"name": "c", "target": "PLC_PRG"})
+    kinds = sorted(r["kind"] for r in refs["references"])
+    assert kinds == ["declaration", "read", "write"], refs["references"]
+
+    # The export removes what an export wrote, and nothing else.
+    out_dir = tmp_path / "mirror"
+    out_dir.mkdir()
+    (out_dir / "Manual.st").write_text("(* mine *)")
+    first = await _ok(ipc, "project.mirror_export", {"out_dir": str(out_dir), "clean": True},
+                      timeout=120.0)
+    assert "incomplete" not in first and first["old_files_removed"] == 0
+    assert "no record of an earlier export" in first["clean_note"]
+    assert (out_dir / "Manual.st").exists() and (out_dir / "GVL_X.st").exists()
+    await _ok(ipc, "pou.create", {"name": "FB_Temp", "pou_type": "function_block"})
+    await _ok(ipc, "project.mirror_export", {"out_dir": str(out_dir)}, timeout=120.0)
+    assert (out_dir / "FB_Temp.st").exists()
+    await _ok(ipc, "pou.delete", {"target": "FB_Temp"})
+    last = await _ok(ipc, "project.mirror_export", {"out_dir": str(out_dir), "clean": True},
+                     timeout=120.0)
+    assert last["old_files_removed"] == 1 and "clean_note" not in last
+    assert not (out_dir / "FB_Temp.st").exists() and (out_dir / "Manual.st").exists()
+
+    # The global x is renamed. The local x on the same line keeps its name.
+    await _ok(ipc, "pou.rename_variable", {"target": "GVL_X", "variable": "x", "new_name": "gx"})
+    prg = await _ok(ipc, "pou.get_text", {"target": "PLC_PRG"})
+    assert "\tx : INT := GVL_X.gx;" in prg["declaration"]
+    # Now the local one. The global one keeps its name.
+    await _ok(ipc, "pou.rename_variable", {
+        "target": "PLC_PRG", "variable": "x", "new_name": "local"})
+    prg = await _ok(ipc, "pou.get_text", {"target": "PLC_PRG"})
+    assert "\tlocal : INT := GVL_X.gx;" in prg["declaration"]
+
+    assert (await _ok(ipc, "build.build", {}, timeout=180.0))["errors"] == 0
+    await _ok(ipc, "device.set_communication", {"simulation": True})
+    await _ok(ipc, "online.login", {}, timeout=180.0)
+    try:
+        def case(name, expect, **more):
+            return dict({"name": name, "cycles": 0, "expect": expect}, **more)
+        result = await _ok(ipc, "online.test", {"cases": [
+            case("a large whole number, one off", {"PLC_PRG.lBig": "9007199254740992"}),
+            case("the same large whole number", {"PLC_PRG.lBig": "9007199254740993"}),
+            case("another text before the #", {"PLC_PRG.sTag": "'Lot#42'"}),
+            case("the same text without quotes", {"PLC_PRG.sTag": "Batch#42"}),
+            case("a small value is not zero", {"PLC_PRG.rSmall": 0}),
+            case("unless a tolerance says so", {"PLC_PRG.rSmall": 0}, tolerance=0.000001),
+        ]}, timeout=300.0)
+        assert [c["passed"] for c in result["cases"]] == [
+            False, True, False, True, False, True], result["cases"]
+        watch = await _ok(ipc, "online.watch", {
+            "expressions": ["PLC_PRG.c", "PLC_PRG.c"], "max_samples": 2, "interval_ms": 50},
+            timeout=60.0)
+        assert watch["count"] == 2 and watch["summary"]["PLC_PRG.c"]["samples"] == 2
+    finally:
+        await ipc.call("online.logout", {}, timeout_s=60.0)
+    await _ok(ipc, "device.set_communication", {"simulation": False})
+    await _ok(ipc, "project.close", {"discard_changes": True})

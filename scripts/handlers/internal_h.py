@@ -293,6 +293,10 @@ def plan_rename(proj, obj, variable, old, new_name):
         key = (r["object_guid"] or "").lower()
         grouped.setdefault(key, []).append(r)
     edits, listing, problems = [], [], []
+    try:
+        own_guid = str(obj.guid).lower()
+    except Exception:
+        own_guid = None
     for guid, rows in grouped.items():
         target = by_guid.get(guid)
         if target is None:
@@ -315,8 +319,15 @@ def plan_rename(proj, obj, variable, old, new_name):
             if text_obj is None:
                 problems.append("%s has no %s text" % (path, part))
                 continue
-            before = h.get_text_object_content(text_obj)
-            after, bad = h.rename_at(before, old, new_name, spots, part)
+            try:
+                before = h.read_text_object(text_obj)
+            except Exception as exc:
+                problems.append("%s (%s): could not be read (%s)" % (path, part, exc))
+                continue
+            # The object that declares the variable holds the plain name;
+            # anywhere else a plain declaration of the same name is a local.
+            owner = (not variable) or guid == own_guid
+            after, bad = h.rename_at(before, old, new_name, spots, part, owner)
             if bad:
                 problems.extend("%s (%s): %s" % (path, part, b) for b in bad)
                 continue

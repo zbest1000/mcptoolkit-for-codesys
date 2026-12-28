@@ -468,29 +468,87 @@ def _mirror_target(ch, base, state, dryrun, out_dirs_created):
     return target
 
 
-def _clean_mirror(out_dir):
-    """Remove a previous export from `out_dir`: its .st files, and the
-    directories that leaves empty. Nothing else is touched, so an out_dir
-    that is (or sits inside) a git repository keeps its .git and its other
-    files. Returns the number of files removed."""
+# The list of files an export wrote, kept in the export folder. `clean`
+# removes only what an earlier list names, so a .st file somebody put there
+# by hand is never taken for a leftover.
+MIRROR_MANIFEST = ".codesys_mirror.json"
+
+
+def _manifest_files(out_dir):
+    """Relative paths the last export into `out_dir` wrote, or None when
+    there is no usable record of one."""
+    try:
+        data = h.read_json(os.path.join(out_dir, MIRROR_MANIFEST))
+    except Exception:
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("files"), list):
+        return None
+    return [f for f in data["files"] if isinstance(f, basestring_type)]
+
+
+try:
+    basestring_type = basestring        # IronPython 2.7
+except NameError:
+    basestring_type = str
+
+
+def _inside(out_dir, rel):
+    """The absolute path of `rel` if it stays inside `out_dir`, else None."""
+    full = os.path.abspath(os.path.join(out_dir, rel.replace("/", os.sep)))
+    root = os.path.abspath(out_dir)
+    if full != root and full.startswith(root.rstrip("\\/") + os.sep):
+        return full
+    return None
+
+
+def _clean_mirror(out_dir, earlier, keep):
+    """Remove what an earlier export wrote and this one did not: the files
+    in `earlier` (relative paths from its record) that are not in `keep`
+    (absolute paths just written), and the directories that leaves empty.
+    Nothing else is touched. Returns the number of files removed."""
+    kept = set(os.path.normcase(os.path.abspath(k)) for k in keep)
     removed = 0
-    for root, dirs, files in os.walk(out_dir, topdown=False):
-        if ".git" in root.replace("\\", "/").split("/"):
+    parents = set()
+    for rel in earlier:
+        full = _inside(out_dir, rel)
+        if full is None or not full.lower().endswith(".st"):
             continue
-        for name in files:
-            if name.lower().endswith(".st"):
-                try:
-                    os.remove(os.path.join(root, name))
-                    removed += 1
-                except (IOError, OSError):
-                    pass
-        if root != out_dir:
+        if os.path.normcase(full) in kept or not os.path.isfile(full):
+            continue
+        try:
+            os.remove(full)
+            removed += 1
+            parents.add(os.path.dirname(full))
+        except (IOError, OSError):
+            pass
+    root = os.path.abspath(out_dir)
+    for folder in sorted(parents, key=len, reverse=True):
+        while folder != root and folder.startswith(root):
             try:
-                if not os.listdir(root):
-                    os.rmdir(root)
+                if os.listdir(folder):
+                    break
+                os.rmdir(folder)
             except (IOError, OSError):
-                pass
+                break
+            folder = os.path.dirname(folder)
     return removed
+
+
+def _children(obj, state):
+    """The children of `obj`. A failure is written down, not taken for
+    "no children": an export that could not read part of the tree is
+    incomplete, and has to say so."""
+    try:
+        return list(obj.get_children(False))
+    except Exception as exc:
+        where = ""
+        try:
+            where = h.tree_path(obj)
+        except Exception:
+            where = ""
+        state.setdefault("unread", []).append(
+            {"object": where or "(project)", "error": str(exc)[:200]})
+        return []
 
 
 def _mirror_walk(obj, dirpath, out_dirs_created, out_files_written, dryrun=False,
@@ -499,10 +557,7 @@ def _mirror_walk(obj, dirpath, out_dirs_created, out_files_written, dryrun=False
     code-bearing objects become a .st file (or .decl + .impl pair)."""
     if state is None:
         state = {"root": dirpath, "seen": set(), "relocated": [], "failed": []}
-    try:
-        children = list(obj.get_children(False))
-    except Exception:
-        children = []
+    children = _children(obj, state)
     for ch in children:
         name = _mirror_safe_segment(h._safe_name(ch))
         is_folder = bool(getattr(ch, "is_folder", False))
@@ -539,11 +594,7 @@ def _mirror_walk(obj, dirpath, out_dirs_created, out_files_written, dryrun=False
 
         # For objects that ALSO have children (Function Block with methods),
         # write the FB's own .st AND walk into a subdir for its members.
-        sub_kids = []
-        try:
-            sub_kids = list(ch.get_children(False))
-        except Exception:
-            pass
+        sub_kids = _children(ch, state)
 
         if sub_kids:
             subdir = os.path.join(dirpath, name)
@@ -728,9 +779,10 @@ def op_mirror_export(args):
     Args:
       out_dir   absolute path of the output directory (required). Created
                 if it doesn't exist; existing files are overwritten.
-      clean     default False. If True, the .st files of an earlier export
-                are removed from out_dir first, with the directories that
-                leaves empty. Other files, and any .git, are kept.
+      clean     default False. If True, the files an earlier export wrote
+                and this one did not are removed afterwards, with the
+                directories that leaves empty. Only files named in the
+                record of that export are removed; anything else is kept.
       dryrun    default False. If True, returns the planned file list
                 without writing anything.
 
@@ -747,21 +799,56 @@ def op_mirror_export(args):
     proj = h.resolve_project(args)
 
     cleaned = 0
+    earlier = None
     if not dryrun:
         if clean and os.path.isdir(out_dir):
             if os.path.dirname(out_dir) == out_dir:
                 raise RuntimeError(
                     "project.mirror_export: refusing to clean a drive root ("
                     + out_dir + "). Export into a folder of its own.")
-            cleaned = _clean_mirror(out_dir)
+            earlier = _manifest_files(out_dir)
         if not os.path.isdir(out_dir):
             os.makedirs(out_dir)
 
     dirs_created = []
     files_written = []
-    state = {"root": out_dir, "seen": set(), "relocated": [], "failed": []}
+    state = {"root": out_dir, "seen": set(), "relocated": [], "failed": [],
+             "unread": []}
     _mirror_walk(proj, out_dir, dirs_created, files_written, dryrun=dryrun,
                  state=state)
+    unread = state["unread"]
+    if unread and not files_written:
+        # Nothing came out and part of the tree could not be read: that is
+        # a failed export, not an empty project.
+        raise RuntimeError(
+            "project.mirror_export: the project tree could not be read (%s: %s). "
+            "Nothing was exported and nothing was removed."
+            % (unread[0]["object"], unread[0]["error"]))
+    clean_note = None
+    if clean and not dryrun:
+        if unread:
+            clean_note = ("Nothing was removed: part of the project could not be "
+                          "read, so files of the earlier export may still be needed.")
+        elif earlier is None:
+            clean_note = ("Nothing was removed: this folder has no record of an "
+                          "earlier export (" + MIRROR_MANIFEST + "), so its files "
+                          "cannot be told from files put there by hand. This export "
+                          "wrote the record; `clean` works from the next one on.")
+        else:
+            cleaned = _clean_mirror(out_dir, earlier, [f["path"] for f in files_written])
+    if not dryrun and not unread:
+        # The record `clean` works from next time. After a partial export
+        # the earlier record stays, so its files are still known.
+        rels = []
+        for f in files_written:
+            rels.append(os.path.relpath(f["path"], out_dir).replace("\\", "/"))
+        try:
+            h.atomic_write(os.path.join(out_dir, MIRROR_MANIFEST),
+                           h.json_payload({"files": sorted(rels)}))
+        except Exception as exc:
+            state["failed"].append({"object": "(export record)",
+                                    "path": os.path.join(out_dir, MIRROR_MANIFEST),
+                                    "error": str(exc)[:200]})
     out = {
         "out_dir": out_dir,
         "files_written": files_written,
@@ -772,6 +859,13 @@ def op_mirror_export(args):
     }
     if clean:
         out["old_files_removed"] = cleaned
+        if clean_note:
+            out["clean_note"] = clean_note
+    if unread:
+        out["incomplete"] = True
+        out["unread"] = unread
+        out["note"] = ("Part of the project tree could not be read, so this "
+                       "export is incomplete. `unread` lists where.")
     if state["relocated"]:
         # Same-named objects under different devices or applications.
         out["relocated"] = state["relocated"]

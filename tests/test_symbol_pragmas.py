@@ -79,10 +79,16 @@ class TestSet:
         text, before, changed = h.set_symbol_pragma(GVL, "iCount", None)
         assert (text, before, changed) == (GVL, None, False)
 
-    def test_one_name_of_a_shared_line(self):
-        text, _, changed = h.set_symbol_pragma(GVL, "xStop", "read")
+    def test_one_name_of_a_shared_line_is_refused(self):
+        # The pragma would mark xRun as well, which nobody asked for.
+        with pytest.raises(RuntimeError, match="shares its declaration line with xRun"):
+            h.set_symbol_pragma(GVL, "xStop", "read")
+
+    def test_a_shared_line_with_every_name_asked_for(self):
+        text, _, changed = h.set_symbol_pragma(GVL, "xStop", "read", ["xRun", "xStop"])
         assert changed
         assert h.symbol_pragmas(text)["variables"]["xStop"] == "read"
+        assert h.symbol_pragmas(text)["variables"]["xRun"] == "read"
 
     def test_whole_object_goes_above_the_header_not_the_other_pragma(self):
         text, before, changed = h.set_symbol_pragma(GVL, None, "readwrite")

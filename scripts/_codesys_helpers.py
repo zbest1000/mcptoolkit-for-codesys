@@ -953,8 +953,12 @@ def symbol_pragmas(decl_text):
     return out
 
 
-def set_symbol_pragma(decl_text, name, access):
+def set_symbol_pragma(decl_text, name, access, together=None):
     """Set, change or clear a symbol pragma in a declaration.
+
+    A pragma applies to the whole line below it, so on `a, b : BOOL;` it
+    marks both. That is refused unless every name on the line is listed in
+    `together` (the names the caller asked for).
 
     `name` is a variable, or None for the whole object (the pragma goes above
     its PROGRAM / VAR_GLOBAL / ... line). `access` is one of SYMBOL_ACCESS, or
@@ -988,6 +992,15 @@ def set_symbol_pragma(decl_text, name, access):
         previous = _SYM_PRAGMA_RE.match(lines[at]).group(1).lower()
     if previous == access:
         return text, previous, False
+    if name is not None:
+        asked = [str(x).lower() for x in (together or [name])]
+        others = [x for x in _decl_names(code[target]) if x.lower() not in asked]
+        if others:
+            raise RuntimeError(
+                "'" + str(name) + "' shares its declaration line with "
+                + ", ".join(others) + ", and a symbol pragma applies to the "
+                "whole line. Give '" + str(name) + "' a line of its own, or "
+                "name every variable of that line in `names`.")
     indent = _re_sym.match(r"^(\s*)", lines[target]).group(1)
     if access is None:
         del lines[at]
@@ -1051,6 +1064,11 @@ _END_VAR_RE = _re_sym.compile(r"^\s*END_VAR\b", _re_sym.I)
 _FULL_DECL_RE = _re_sym.compile(
     r"^\s*([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)\s*(?:AT\s+(%\S+)\s*)?"
     r":(?!=)\s*(.+?)\s*;", _re_sym.I)
+# The same without the line anchor, for the second and later declarations
+# on one line (a : INT; b : BOOL;).
+_NEXT_DECL_RE = _re_sym.compile(
+    r"\s*([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)\s*(?:AT\s+(%\S+)\s*)?"
+    r":(?!=)\s*(.+?)\s*;", _re_sym.I)
 
 
 def _section_of(code_line):
@@ -1097,25 +1115,28 @@ def parse_var_declarations(text):
         m = _FULL_DECL_RE.match(code[i])
         if not m:
             continue
-        # Positions come from the blanked line; the text from the real one,
-        # so a string initial value keeps its characters.
-        # The blanked string is spaces, which the pattern counts as the gap
-        # before the ";", so the end is taken from the ";" itself.
-        start, end = m.start(3), m.end() - 1
-        init = None
-        typ = raw[i][start:end].strip()
-        cut = code[i][start:end].find(":=")
-        if cut >= 0:
-            typ = raw[i][start:start + cut].strip()
-            init = raw[i][start + cut + 2:end].strip()
-        for name in [n.strip() for n in m.group(1).split(",")]:
-            entry = {"section": current[0], "name": name, "type": typ,
-                     "init": init, "pragma": pending_pragma}
-            if current[1]:
-                entry["qualifiers"] = list(current[1])
-            if m.group(2):
-                entry["address"] = m.group(2)
-            out.append(entry)
+        while m:
+            # Positions come from the blanked line; the text from the real
+            # one, so a string initial value keeps its characters.
+            # The blanked string is spaces, which the pattern counts as the
+            # gap before the ";", so the end is taken from the ";" itself.
+            start, end = m.start(3), m.end() - 1
+            init = None
+            typ = raw[i][start:end].strip()
+            cut = code[i][start:end].find(":=")
+            if cut >= 0:
+                typ = raw[i][start:start + cut].strip()
+                init = raw[i][start + cut + 2:end].strip()
+            for name in [n.strip() for n in m.group(1).split(",")]:
+                entry = {"section": current[0], "name": name, "type": typ,
+                         "init": init, "pragma": pending_pragma}
+                if current[1]:
+                    entry["qualifiers"] = list(current[1])
+                if m.group(2):
+                    entry["address"] = m.group(2)
+                out.append(entry)
+            # a : INT; b : BOOL;  -- the next declaration on the same line
+            m = _NEXT_DECL_RE.match(code[i], m.end())
         pending_pragma = None
     return out
 
@@ -1138,6 +1159,14 @@ def add_variable_to_declaration(text, name, var_type, section=None, init=None,
                 "'" + wanted_name + "' is already declared here (in "
                 + _section_label((v["section"], tuple(v.get("qualifiers", []))))
                 + ").")
+    # A declaration the line parser does not read (the name on one line and
+    # its type on the next) still counts: look for "name ... :" anywhere in
+    # the code, comments and strings left out.
+    loose = _re_sym.compile(
+        r"(?<![A-Za-z0-9_.])" + _re_sym.escape(wanted_name)
+        + r"\s*(?:,\s*[A-Za-z_]\w*\s*)*(?:AT\s+%\S+\s*)?:(?!=)", _re_sym.I)
+    if loose.search(blank_comments_and_strings(text)):
+        raise RuntimeError("'" + wanted_name + "' is already declared here.")
     newline = "\r\n" if "\r\n" in text else "\n"
     lines = text.replace("\r\n", "\n").split("\n")
     code = _code_lines(text)
@@ -1314,6 +1343,14 @@ def find_identifier(text, name, part="impl"):
             after = line[m.end():]
             before = line[:m.start()]
             in_call = depth + before.count("(") - before.count(")") > 0
+            # A statement may break anywhere: `x` on one line and `:= 1;`
+            # on the next, or `fb(Q =>` with the variable below it. Where
+            # the line ends (or starts) at the name, look at the lines
+            # around it as well.
+            if not after.strip():
+                after = after + " " + " ".join(code_lines[idx + 1:idx + 4])
+            if not before.strip():
+                before = " ".join(code_lines[max(0, idx - 3):idx]) + " " + before
             kind = "read"
             if part == "decl" and name.lower() in [x.lower() for x in _decl_names(line)]:
                 kind = "declaration"
@@ -1563,13 +1600,19 @@ def replace_identifier(text, old, new, part="impl", include_qualified=True):
     return ("\r\n" if crlf else "\n").join(lines), hits
 
 
-def rename_at(text, old, new, spots, part="impl"):
+def rename_at(text, old, new, spots, part="impl", owner=True):
     """Rename `old` to `new` at exactly the given places and nowhere else.
 
     `spots` is a list of (line, column); both count from 1. A column of None
     means "the identifier on that line", which is how a declaration is
-    reported. Returns (new_text, problems): with any problem the text comes
-    back unchanged, so a caller can stop before touching anything.
+    reported. Such a line may hold the name more than once, as in
+    `x : INT := GVL.x;`, where the two are different variables. Then only
+    one kind is renamed: the plain name when this text belongs to the
+    object that declares the variable (`owner`), and otherwise the
+    qualified one, since a plain name declared here is a local variable
+    that only shares the name. Returns (new_text, problems): with any
+    problem the text comes back unchanged, so a caller can stop before
+    touching anything.
     """
     crlf = "\r\n" in (text or "")
     lines = (text or "").replace("\r\n", "\n").split("\n")
@@ -1585,6 +1628,13 @@ def rename_at(text, old, new, spots, part="impl"):
             on_line = [x for x in hits if x["line"] == line_no]
             if not on_line:
                 problems.append("'%s' was not found on line %d" % (old, line_no))
+            plain = [x for x in on_line if not x.get("qualified")]
+            qualified = [x for x in on_line if x.get("qualified")]
+            if plain and qualified:
+                if owner:
+                    on_line = plain
+                elif [x for x in plain if x.get("kind") == "declaration"]:
+                    on_line = qualified
             for x in on_line:
                 edits.add((line_no, x["column"]))
             continue
@@ -1616,19 +1666,39 @@ def parse_location(text):
 # Comparing controller values with expected ones
 # ---------------------------------------------------------------------------
 
+def _quoted(text):
+    return len(text) >= 2 and text[0] in ("'", '"') and text[-1] == text[0]
+
+
 def plain_value(value):
     """A controller value without its type prefix: 'INT#5' -> '5',
-    'T#1S500MS' stays, 'TRUE' -> 'TRUE'. Strings keep their quotes off."""
+    'T#1S500MS' stays, 'TRUE' -> 'TRUE'. Strings keep their quotes off,
+    and what is inside the quotes is left alone: the # in 'Batch#42' is
+    part of the text."""
     text = str(value).strip()
+    if _quoted(text):
+        return text[1:-1]
     if "#" in text:
         head, tail = text.split("#", 1)
         if head.upper() not in ("T", "TIME", "LTIME", "D", "DATE", "TOD", "DT",
                                 "TIME_OF_DAY", "DATE_AND_TIME", "LDATE", "LTOD", "LDT") \
                 and not head.isdigit():
             text = tail          # INT#5, REAL#1.5, BOOL#TRUE; 16#FF keeps its base
-    if len(text) >= 2 and text[0] == "'" and text[-1] == "'":
+    if _quoted(text):
         text = text[1:-1]
     return text
+
+
+def _as_int(text):
+    """A whole number as an exact integer (5, -5, 16#FF, 1_000), else None."""
+    low = text.strip().lower().replace("_", "")
+    try:
+        if "#" in low:
+            base, digits = low.split("#", 1)
+            return int(digits, int(base))
+        return int(low, 10)
+    except Exception:
+        return None
 
 
 def _as_number(text):
@@ -1646,14 +1716,30 @@ def _as_number(text):
 
 def values_match(actual, expected, tolerance=0.0):
     """Does what the controller reports equal what a test expects? Numbers
-    compare as numbers (5, 5.0, 'INT#5', TRUE and 1), within `tolerance`;
-    everything else as text without regard to case."""
+    compare as numbers (5, 5.0, 'INT#5', TRUE and 1), within `tolerance`.
+    A tolerance of 0 means equal: nothing is added to it. Whole numbers
+    compare as whole numbers, so two LINT values that differ by one are
+    different however large they are. A string the controller reports in
+    quotes compares exactly, case included, with or without quotes on the
+    expected side. Everything else compares as text without regard to case.
+    """
     if isinstance(expected, bool):
         expected = "TRUE" if expected else "FALSE"
+    raw_a, raw_e = str(actual).strip(), str(expected).strip()
+    if _quoted(raw_a):
+        return raw_a[1:-1] == (raw_e[1:-1] if _quoted(raw_e) else raw_e)
+    if _quoted(raw_e):
+        # The expected side is a string and the controller's value is not.
+        return plain_value(raw_a) == raw_e[1:-1]
     a, e = plain_value(actual), plain_value(expected)
+    bound = abs(float(tolerance or 0.0))
+    ia, ie = _as_int(a), _as_int(e)
+    if ia is not None and ie is not None:
+        diff = abs(ia - ie)
+        return diff == 0 if bound == 0 else diff <= bound
     na, ne = _as_number(a), _as_number(e)
     if na is not None and ne is not None:
-        return abs(na - ne) <= abs(float(tolerance or 0.0)) + 1e-9
+        return abs(na - ne) <= bound
     return a.lower() == e.lower()
 
 

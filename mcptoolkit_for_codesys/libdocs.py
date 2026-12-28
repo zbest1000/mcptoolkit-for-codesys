@@ -142,24 +142,32 @@ def choose_library(caches: list[Path], name: str, version: str | None = None) ->
     than one library fits, and candidates then lists what did."""
     wanted = name.strip().lower()
     titled = [(split_display_name(cache_display_name(p)), p) for p in caches]
+    company = ""
     if "," in wanted:                       # a full display name
         full = [(t, p) for t, p in titled
                 if cache_display_name(p).strip().lower() == wanted]
         if full:
             return full[0][1], []
-        wanted = split_display_name(name)[0].lower()
-        version = version or split_display_name(name)[1] or None
+        parts = split_display_name(name)
+        wanted = parts[0].lower()
+        version = version or parts[1] or None
+        company = parts[2].lower()
     exact = [(t, p) for t, p in titled if t[0].lower() == wanted]
     pool = exact or [(t, p) for t, p in titled if wanted in t[0].lower()]
     if version:
         pool = [(t, p) for t, p in pool if t[1] == version]
+    if company:
+        # A vendor that was asked for has to be the vendor that is returned.
+        pool = [(t, p) for t, p in pool if t[2].lower() == company]
     titles = sorted({t[0] for t, _ in pool})
     if not pool:
         return None, []
     if len(titles) > 1:
         return None, titles
     companies = sorted({t[2] for t, _ in pool})
-    if len(companies) > 1 and not version:
+    if len(companies) > 1:
+        # The same library from more than one vendor, with or without a
+        # version given: the caller has to say which.
         newest = max(pool, key=lambda tp: version_key(tp[0][1]))
         same = [tp for tp in pool if tp[0][1] == newest[0][1]]
         if len(same) > 1:

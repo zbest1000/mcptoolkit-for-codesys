@@ -285,10 +285,14 @@ class TestMirrorExport:
         (tmp_path / "README.md").write_text("keep")
         (tmp_path / ".git").mkdir()
         (tmp_path / ".git" / "packed.st").write_text("keep")
-        assert project_h._clean_mirror(str(tmp_path)) == 2
+        (tmp_path / "Manual.st").write_text("keep")
+        earlier = ["Folder/Old.st", "Gone.st", "Kept.st", "../outside.st", "README.md"]
+        (tmp_path / "Kept.st").write_text("new")
+        removed = project_h._clean_mirror(str(tmp_path), earlier, [str(tmp_path / "Kept.st")])
+        assert removed == 2
         left = sorted(p.relative_to(tmp_path).as_posix()
                       for p in tmp_path.rglob("*") if p.is_file())
-        assert left == [".git/packed.st", "README.md"]
+        assert left == [".git/packed.st", "Kept.st", "Manual.st", "README.md"]
         assert not (tmp_path / "Folder").exists()
 
 

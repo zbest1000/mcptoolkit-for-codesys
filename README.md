@@ -836,9 +836,12 @@ interface, but this server has no tools for them yet. The path that works on
 every install is the mirror export plus your own VCS: `project.mirror_export`
 writes one diffable `.st` per code object (folder hierarchy preserved, FB
 bodies as `__self__.st`, property Get/Set as separate files), which you commit
-with plain git/svn. With `clean: true` it removes the `.st` files of the last
-export and nothing else, so a `.git` folder or a README in the same folder
-stays. Two objects that would map to the same file (the same name on two
+with plain git/svn. Each export writes a list of its files to
+`.codesys_mirror.json` in the folder. With `clean: true` it removes the files
+the last export wrote and this one did not, and nothing else, so a `.st` file
+you put there by hand, a `.git` folder or a README stays. A folder without
+that list is not cleaned the first time. If part of the project tree cannot be
+read, the result says `incomplete` and nothing is removed. Two objects that would map to the same file (the same name on two
 PLCs) each get their own file.
 
 ```

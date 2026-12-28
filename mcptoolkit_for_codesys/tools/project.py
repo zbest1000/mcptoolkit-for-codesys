@@ -527,9 +527,12 @@ REGISTRY.register(ToolSpec(
                 "type": "boolean",
                 "default": False,
                 "description": (
-                    "Remove the .st files of an earlier export from out_dir "
-                    "first, and the directories that leaves empty. Nothing "
-                    "else is deleted."
+                    "Afterwards, remove the files an earlier export wrote "
+                    "and this one did not, and the directories that leaves "
+                    "empty. Only files listed in that export's record "
+                    "(.codesys_mirror.json in out_dir) are removed, so files "
+                    "put there by hand stay. A folder without a record is "
+                    "not cleaned the first time."
                 ),
             },
             "dryrun": {
@@ -582,6 +585,11 @@ async def _diff_handler(ctx: ToolContext, args: dict[str, Any]) -> str:
         return _validation_error(f"base_dir does not exist: {base}", field="base_dir")
     if not head.exists():
         return _validation_error(f"compare_dir does not exist: {head}", field="compare_dir")
+    if not base.is_dir():
+        return _validation_error(f"base_dir is a file, not a folder: {base}", field="base_dir")
+    if not head.is_dir():
+        return _validation_error(f"compare_dir is a file, not a folder: {head}",
+                                 field="compare_dir")
     include_diff = bool(args.get("include_diff", False))
 
     a = _collect_st(base)

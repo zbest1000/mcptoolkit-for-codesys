@@ -132,11 +132,50 @@ def op_set_text(args):
         raise RuntimeError("pou.set_text: provide at least one of declaration / implementation")
 
     out = {"name": h._safe_name(obj)}
+    decl_obj = getattr(obj, "textual_declaration", None)
+    impl_obj = getattr(obj, "textual_implementation", None)
+    # Both parts are checked before either is written, so a request that
+    # cannot be done in full changes nothing.
+    if declaration is not None and decl_obj is None:
+        raise RuntimeError("pou.set_text: %s has no textual declaration. Nothing was changed."
+                           % h._safe_name(obj))
+    if implementation is not None and impl_obj is None:
+        raise RuntimeError(
+            "pou.set_text: %s has no textual implementation (it may be graphical, "
+            "or an object with a declaration only). Nothing was changed."
+            % h._safe_name(obj))
+    before = None
     if declaration is not None:
-        h.set_text_object_content(getattr(obj, "textual_declaration", None), declaration)
+        if implementation is not None:
+            # Kept to put the declaration back if the second write fails.
+            try:
+                before = h.read_text_object(decl_obj)
+            except Exception:
+                before = None
+        h.set_text_object_content(decl_obj, declaration)
         out["declaration_set"] = True
     if implementation is not None:
-        h.set_text_object_content(getattr(obj, "textual_implementation", None), implementation)
+        try:
+            h.set_text_object_content(impl_obj, implementation)
+        except Exception as exc:
+            if declaration is None:
+                raise
+            restored = False
+            if before is not None:
+                try:
+                    h.set_text_object_content(decl_obj, before)
+                    restored = True
+                except Exception:
+                    restored = False
+            if restored:
+                raise RuntimeError(
+                    "pou.set_text: the implementation of %s could not be written (%s). "
+                    "The declaration was put back, so nothing was changed."
+                    % (h._safe_name(obj), exc))
+            raise RuntimeError(
+                "pou.set_text: the implementation of %s could not be written (%s). "
+                "The declaration WAS changed and could not be put back: read the "
+                "object and check it." % (h._safe_name(obj), exc))
         out["implementation_set"] = True
     return out
 
@@ -238,7 +277,7 @@ def op_rename(args):
     try:
         for path, o, attr, part in uses["texts"]:
             text_obj = getattr(o, attr)
-            before = h.get_text_object_content(text_obj)
+            before = _read_for_edit(text_obj, o, part)
             after, hits = h.replace_identifier(before, old, new_name, part)
             if hits:
                 h.set_text_object_content(text_obj, after)
@@ -313,7 +352,12 @@ def op_replace_text(args):
     old = args.get("old_text")
     if not target or not old:
         raise RuntimeError("pou.replace_text: 'target' and 'old_text' are required")
-    new = args.get("new_text") or ""
+    if args.get("new_text") is None:
+        # Taking text out is asked for with an empty string, not by leaving
+        # the argument away.
+        raise RuntimeError("pou.replace_text: 'new_text' is required. Pass an empty "
+                           "string to delete the text.")
+    new = args.get("new_text")
     part = args.get("part") or "implementation"
     attr = {"declaration": "textual_declaration",
             "implementation": "textual_implementation"}.get(part)
@@ -324,7 +368,7 @@ def op_replace_text(args):
     text_obj = getattr(obj, attr, None)
     if text_obj is None:
         raise RuntimeError("pou.replace_text: %s has no %s text" % (h._safe_name(obj), part))
-    before = h.get_text_object_content(text_obj)
+    before = _read_for_edit(text_obj, obj, part)
     expected = args.get("expected_count")
     expected = 1 if expected is None else int(expected)
     after, count = h.replace_in_text(before, old, new, expected,
@@ -525,6 +569,20 @@ def op_create_property(args):
 # variable or a symbol pragma without re-sending the whole declaration. The
 # parser targets the common one-declaration-per-line ST style.
 # ---------------------------------------------------------------------------
+def _read_for_edit(text_obj, obj, part):
+    """The text of an object that is about to be changed and written back.
+
+    A read that fails must stop the edit: carrying on with "" would write
+    the new piece over everything that was there.
+    """
+    try:
+        return h.read_text_object(text_obj) or ""
+    except Exception as exc:
+        raise RuntimeError(
+            "the %s of %s could not be read, so it was left as it is (%s)"
+            % (part, h._safe_name(obj), exc))
+
+
 def _decl_obj(args):
     target = args.get("target")
     if not target:
@@ -556,7 +614,7 @@ def op_add_variable(args):
     if not name or not var_type:
         raise RuntimeError("pou.add_variable: 'name' and 'type' are required")
     obj, decl_obj = _decl_obj(args)
-    text = h.get_text_object_content(decl_obj) or ""
+    text = _read_for_edit(decl_obj, obj, "declaration")
     # The text work is in the helpers, where it is unit-tested: only a block
     # whose qualifiers match is used (never VAR CONSTANT for a plain VAR),
     # a name that exists is refused, and a GVL defaults to VAR_GLOBAL.
@@ -582,12 +640,14 @@ def op_add_symbol_pragma(args):
     obj, decl_obj = _decl_obj(args)
     pragma = "{attribute 'symbol' := '" + access + "'}"
 
-    text = h.get_text_object_content(decl_obj) or ""
+    text = _read_for_edit(decl_obj, obj, "declaration")
     # Replaces a pragma that is already there: calling this twice used to
     # stack two pragmas on the variable.
     try:
         new_text, _previous, changed = h.set_symbol_pragma(text, name, access)
-    except RuntimeError:
+    except RuntimeError as exc:
+        if "shares its declaration line" in str(exc):
+            raise
         raise RuntimeError("variable %r not found in declaration of '%s'"
                            % (name, h._safe_name(obj)))
     if changed:

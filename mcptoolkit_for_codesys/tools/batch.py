@@ -15,6 +15,31 @@ BATCH_TOOL = "codesys.batch"
 MAX_CALLS = 50
 
 
+def _argument_problem(spec: ToolSpec, arguments: Any) -> str | None:
+    """Why `arguments` do not fit the tool's own schema, or None.
+
+    A call made on its own is checked against the schema before it reaches
+    the tool. A call inside a batch has to pass the same check, or a
+    missing required argument slips through as "not given".
+    """
+    if not isinstance(arguments, dict):
+        return "'arguments' must be an object"
+    schema = spec.input_schema or {}
+    try:
+        import jsonschema
+    except ImportError:  # pragma: no cover -- comes with the mcp package
+        missing = [k for k in schema.get("required", []) if k not in arguments]
+        return ("missing required argument(s): " + ", ".join(missing)) if missing else None
+    try:
+        jsonschema.validate(arguments, schema)
+    except jsonschema.ValidationError as exc:
+        where = ".".join(str(x) for x in exc.absolute_path)
+        return (where + ": " if where else "") + exc.message
+    except jsonschema.SchemaError:  # pragma: no cover -- a broken tool schema
+        return None
+    return None
+
+
 def _is_error(result: Any) -> bool:
     return isinstance(result, dict) and (
         result.get("status") == "error" or bool(result.get("error_kind")))
@@ -37,6 +62,13 @@ async def run_batch(args: dict[str, Any],
         if spec.name == BATCH_TOOL:
             return error_envelope(
                 "ValidationError", f"Call {i + 1} is a batch inside a batch. Nothing was run.")
+        arguments = call.get("arguments")
+        problem = _argument_problem(spec, {} if arguments is None else arguments)
+        if problem:
+            return error_envelope(
+                "ValidationError",
+                f"Call {i + 1} ({spec.name}) has arguments that do not fit the tool: "
+                f"{problem}. Nothing was run.")
     stop_on_error = bool(args.get("stop_on_error", True))
     results: list[dict[str, Any]] = []
     failed = 0

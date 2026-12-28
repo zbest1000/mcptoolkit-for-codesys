@@ -782,7 +782,10 @@ _TEST_STEP = {
                "description": "Cycles to run after writing."},
     "expect": {"type": "object",
                "description": "Values to compare afterwards: {expression: value}."},
-    "tolerance": {"type": "number", "description": "Allowed difference for numbers."},
+    "tolerance": {"type": "number",
+                  "description": "Allowed difference for numbers. Default 0, which "
+                                 "means exactly equal: give a tolerance for REAL "
+                                 "and LREAL values."},
     "until": {"type": "boolean", "default": False,
               "description": "Cycle until `expect` holds, at most `cycles` times, "
                              "instead of exactly `cycles` times."},

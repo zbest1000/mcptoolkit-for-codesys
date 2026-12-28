@@ -606,7 +606,13 @@ def op_watch(args):
         if not single:
             raise RuntimeError("online.watch: provide 'expressions' (list) or 'expression'")
         exprs = [single]
-    exprs = list(exprs)
+    # Each expression once: a repeated one would be read twice per sample
+    # and counted twice in its summary.
+    unique = []
+    for e in exprs:
+        if e not in unique:
+            unique.append(e)
+    exprs = unique
     duration = float(args.get("duration_s") or 5.0)
     duration = max(0.1, min(duration, 60.0))
     interval_ms = int(args.get("interval_ms") or 200)

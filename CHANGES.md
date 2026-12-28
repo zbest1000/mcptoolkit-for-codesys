@@ -2,6 +2,45 @@
 
 ## [Unreleased]
 
+### Fixes to edits, simulation tests and exports
+
+- An edit stops when the text it would change cannot be read.
+  `codesys.pou.add_variable`, `codesys.pou.replace_text`, `codesys.symbol.set`
+  and the rename tools used to carry on with an empty text and could write
+  the new piece over the whole declaration (#19).
+- `codesys.pou.set_text` checks both parts before it writes either. If the
+  implementation write fails after the declaration was written, the
+  declaration is put back, or the error says that it could not be (#30).
+- `codesys.pou.replace_text` needs `new_text`. Pass an empty string to delete.
+  `codesys.batch` now checks the arguments of every call against the tool's
+  schema before it runs any of them (#29).
+- `codesys.pou.add_variable` sees a second declaration on the same line and a
+  declaration that is spread over two lines, and refuses the duplicate (#24).
+- `codesys.symbol.set` refuses to mark one variable of a shared line such as
+  `a, b : BOOL;`, because the pragma would mark the others too. Name every
+  variable of the line, or give each a line of its own. An empty `names`
+  list is refused and no longer marks the whole object (#22, #23).
+- `codesys.online.test` compares whole numbers exactly, so large LINT values
+  that differ by one no longer pass. A tolerance of 0 means equal. Text in
+  quotes keeps its `#` and compares with its case (#20, #21, #25).
+- `codesys.online.watch` samples a repeated expression once (#26).
+- A rename with a declaration line such as `x : INT := GVL.x;` changes only
+  the variable that is meant (#27).
+- `codesys.project.find_references` reports a write when the `:=` or the
+  `=>` is on another line than the variable (#33).
+- `codesys.project.mirror_export` with `clean` removes only files that an
+  earlier export wrote. It keeps a list of them in `.codesys_mirror.json`.
+  Files put in the folder by hand stay. A folder without that list is not
+  cleaned the first time (#28).
+- `codesys.project.mirror_export` reports an error when the project tree
+  cannot be read, and `incomplete` with the place when part of it cannot.
+  Nothing is removed in either case (#31).
+- `codesys.library.contents` no longer answers with another vendor's library
+  when the vendor that was asked for is not installed, and reports the same
+  library from two vendors as ambiguous also when a version is given (#32).
+- `codesys.project.diff` reports an error when a file is given where a
+  folder is expected (#34).
+
 ## 0.3.0
 
 ### Fixes to checkpoints and build validation

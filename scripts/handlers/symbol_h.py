@@ -173,14 +173,37 @@ def op_set(args):
     if decl is None:
         raise RuntimeError("'%s' has no textual declaration" % h._safe_name(obj))
     names = args.get("names")
+    if names is not None and not isinstance(names, (list, tuple)):
+        names = [names]
+    if names is not None and len(names) == 0:
+        # An empty list is a selection of nothing, not "the whole object":
+        # that is asked for by leaving `name` and `names` away.
+        raise RuntimeError(
+            "symbol.set: 'names' is empty, so nothing was changed. Leave out "
+            "'name' and 'names' to mark the whole object.")
     if not names:
         names = [args.get("name")] if args.get("name") else [None]
-    text = h.get_text_object_content(decl) or ""
+    try:
+        text = h.read_text_object(decl) or ""
+    except Exception as exc:
+        raise RuntimeError(
+            "symbol.set: the declaration of %s could not be read, so it was "
+            "left as it is (%s)" % (h._safe_name(obj), exc))
+    original = h.symbol_pragmas(text)
     results = []
     any_change = False
     for n in names:
-        text, previous, changed = h.set_symbol_pragma(text, n, access)
+        text, previous, changed = h.set_symbol_pragma(text, n, access, names)
         any_change = any_change or changed
+        if n is not None:
+            # What it was before this call, also for a variable that an
+            # earlier name of the same line has just marked.
+            was = None
+            for key, value in original["variables"].items():
+                if key.lower() == str(n).lower():
+                    was = value
+            changed = was != access
+            previous = was
         results.append({
             "variable": n if n is not None else "(whole object)",
             "before": previous, "after": access, "changed": changed,
