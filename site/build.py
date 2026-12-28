@@ -165,17 +165,13 @@ border-top:1px solid var(--line);color:var(--muted);font-size:.92rem}
 CONFIG = """{
   "mcpServers": {
     "codesys": {
-      "command": "C:\\\\path\\\\to\\\\mcptoolkit-for-codesys\\\\.venv\\\\Scripts\\\\mcptoolkit-for-codesys.exe",
+      "command": "C:\\\\Users\\\\you\\\\AppData\\\\Local\\\\mcptoolkit-for-codesys\\\\venv\\\\Scripts\\\\mcptoolkit-for-codesys.exe",
       "args": ["--sp", "22"]
     }
   }
 }"""
 
-INSTALL = """git clone https://github.com/zbest1000/mcptoolkit-for-codesys.git
-cd mcptoolkit-for-codesys
-py -3 -m venv .venv
-.venv\\Scripts\\activate
-pip install -e ."""
+INSTALL = "irm https://raw.githubusercontent.com/zbest1000/mcptoolkit-for-codesys/main/install.ps1 | iex"
 
 
 def render() -> str:
@@ -238,10 +234,13 @@ the tools.</p>
 <p class="sub">You need Windows, CODESYS V3.5 with the CODESYS Scripting
 package, and Python 3.11 or newer.</p>
 <ol class="steps">
-<li><strong>Install.</strong>
-<pre><code>{esc(INSTALL)}</code></pre></li>
-<li><strong>Tell your MCP client about it.</strong> For Claude Desktop, add
-this to <code>%APPDATA%\\Claude\\claude_desktop_config.json</code>:
+<li><strong>Install.</strong> Paste this line into PowerShell. There is
+nothing to clone or unpack.
+<pre class="wrap"><code>{esc(INSTALL)}</code></pre>
+It installs the server into its own folder and adds it to Claude Desktop,
+Claude Code and Cursor when it finds them. Run it again to update.</li>
+<li><strong>Restart your MCP client.</strong> For a client the installer does
+not know, add this to its MCP settings yourself:
 <pre><code>{esc(CONFIG)}</code></pre></li>
 <li><strong>Ask for something.</strong> The first request opens CODESYS,
 which takes a minute or so. After that each step is quick.</li>

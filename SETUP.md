@@ -30,84 +30,61 @@ You need three things installed on the same Windows PC:
 
 ---
 
-## Step 1: Download the server
+## Step 1: Install it
 
-If you have Git installed, open PowerShell and run:
+Open PowerShell and paste this line, then press Enter:
 
 ```
-cd $env:USERPROFILE
-git clone https://github.com/zbest1000/mcptoolkit-for-codesys.git
+irm https://raw.githubusercontent.com/zbest1000/mcptoolkit-for-codesys/main/install.ps1 | iex
 ```
 
-Without Git, on the GitHub page click the green **Code** button → **Download ZIP**,
-then right-click the downloaded file → **Extract All**. Remember where you put
-it (e.g. `C:\Users\YourName\mcptoolkit-for-codesys`).
+It downloads the server, puts it in its own folder
+(`%LOCALAPPDATA%\mcptoolkit-for-codesys`), and adds it to Claude Desktop for
+you. You do not need Git, and you do not need to download or unpack anything
+yourself. It takes a minute or two.
+
+When it is done you should see lines like these:
+
+```
+Installed: C:\Users\YourName\AppData\Local\mcptoolkit-for-codesys\venv\Scripts\mcptoolkit-for-codesys.exe
+CODESYS found: V3.5 SP22 Patch 1 (...)
+Claude Desktop: added (...\claude_desktop_config.json)
+Done. Quit the client fully and open it again, then ask it to use the codesys ping tool.
+```
+
+If you have more than one CODESYS version and want a specific one, run this
+before the line above (22 is the service pack number):
+
+```
+$env:MCPTOOLKIT_SP = "22"
+```
 
 ---
 
-## Step 2: Install it
+## Step 2: Check the connection to Claude Desktop
 
-In PowerShell, go into the folder you just downloaded and run these three lines
-one at a time (replace the path with your actual folder):
+Step 1 already added the server to Claude Desktop. Your old settings file was
+copied to `claude_desktop_config.json.bak` first, and any other servers in it
+were kept.
 
-```
-cd C:\Users\YourName\mcptoolkit-for-codesys
-py -3 -m venv .venv
-.venv\Scripts\python.exe -m pip install -e .
-```
-
-The last line downloads what the server needs and sets it up. When it finishes
-without red error text, you're installed.
-
-**Quick check:** run this. It should print a help screen, not an error:
+If the install said "No MCP client was found", Claude Desktop was not
+installed yet. Install it, then run this in PowerShell:
 
 ```
-.venv\Scripts\mcptoolkit-for-codesys.exe --help
+& "$env:LOCALAPPDATA\mcptoolkit-for-codesys\venv\Scripts\mcptoolkit-for-codesys.exe" setup
 ```
 
-Note the full path to that `mcptoolkit-for-codesys.exe` file. You'll paste
-it into the next step. It's your folder + `\.venv\Scripts\mcptoolkit-for-codesys.exe`.
+To see what was written, or to add it by hand, the same command with
+`--print` at the end shows the entry. Inside Claude Desktop,
+**Settings → Developer → Edit Config** opens the settings file.
 
 ---
 
-## Step 3: Connect it to Claude Desktop
+## Step 3: Other clients
 
-Claude Desktop reads a settings file. You'll add this server to it.
-
-1. Open the file location: press Windows key, type **Run**, press Enter, then
-   type this and click OK:
-   ```
-   %APPDATA%\Claude
-   ```
-2. Open **claude_desktop_config.json** in Notepad (right-click → Open with →
-   Notepad). If the file doesn't exist, create an empty text file with that
-   exact name.
-
-   If you installed Claude from the Microsoft Store, Claude may read the
-   file from this folder instead. If your change seems to be ignored, put it
-   here:
-   ```
-   %LOCALAPPDATA%\Packages\Claude_pzs8sxrjxfjjc\LocalCache\Roaming\Claude
-   ```
-   The surest way to the right file is inside Claude Desktop: **Settings →
-   Developer → Edit Config**.
-3. Paste in the following. Change the `command` path to your exe from Step 2
-   (keep the double backslashes `\\`):
-
-   ```json
-   {
-     "mcpServers": {
-       "codesys": {
-         "command": "C:\\Users\\YourName\\mcptoolkit-for-codesys\\.venv\\Scripts\\mcptoolkit-for-codesys.exe",
-         "args": ["--sp", "22"]
-       }
-     }
-   }
-   ```
-
-   If the file already had content, add the `"codesys": { ... }` block
-   inside the existing `"mcpServers"` section.
-4. Save the file and close Notepad.
+The same install also sets up Claude Code and Cursor when it finds them. For
+another MCP client, run the `setup --print` command from Step 2 and paste the
+entry into that client's MCP settings.
 
 ---
 
@@ -130,10 +107,10 @@ works. You can now ask it to open projects, create program blocks, build, and
 | Problem | Fix |
 |---|---|
 | `py` or `python` "not recognized" | Python isn't on PATH. Re-run the Python installer, choose **Modify**, and enable *"Add Python to PATH"*. |
-| Claude doesn't show a codesys tool | Re-check the `command` path in the config (real exe path, double backslashes), then fully quit and reopen Claude Desktop. |
+| Claude doesn't show a codesys tool | Fully quit and reopen Claude Desktop. If it is still missing, run the `setup` command from Step 2 again and read what it prints. |
 | First request seems stuck | CODESYS is starting. Give it up to two minutes. If a pop-up window appeared in CODESYS, the server usually answers it automatically. If not, click it. |
 | `py -3` says no Python was found | Python is not installed, or only for another user. Install it from python.org, then open a new PowerShell window. |
-| "running scripts is disabled on this system" | You ran `Activate.ps1`. You don't need it: the commands in this guide call `.venv\Scripts\python.exe` directly. |
+| "running scripts is disabled on this system" | You started a downloaded `.ps1` file. Use the line from Step 1 as it is written. It does not need that setting changed. |
 | The server says the Scripting package is missing | That CODESYS install has no script engine. Open the CODESYS Installer, choose **Change** on that install and add **CODESYS Scripting**, or pick another install with `--sp`. |
 | A tool answers "ConfirmationRequired" | That is on purpose. Starting, resetting, writing, forcing and a login that can download ask for `confirm: true`. Tell Claude you confirm, after checking which controller it named. |
 | "The project has unsaved changes" | Closing would throw them away. Ask Claude to save first, or to discard them if that is what you want. |
@@ -146,13 +123,12 @@ For the full list of tools, settings, and the security model, see the
 
 ## Updating later
 
-To get the newest version:
+To get the newest version, run the line from Step 1 again. It replaces the
+server and leaves your settings as they are.
+
+## Removing it
 
 ```
-cd C:\Users\YourName\mcptoolkit-for-codesys
-git pull
-.venv\Scripts\python.exe -m pip install -e .
+& "$env:LOCALAPPDATA\mcptoolkit-for-codesys\venv\Scripts\mcptoolkit-for-codesys.exe" setup --remove
+Remove-Item -Recurse "$env:LOCALAPPDATA\mcptoolkit-for-codesys"
 ```
-
-(If you downloaded the ZIP instead of using Git, download the new ZIP and repeat
-Step 2.)

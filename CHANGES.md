@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+### Install without cloning the repository
+
+- One line in PowerShell installs the server and connects it to the MCP
+  clients on the PC: `irm https://raw.githubusercontent.com/zbest1000/mcptoolkit-for-codesys/main/install.ps1 | iex`.
+  It needs Python 3.11 or newer. It does not need Git or administrator
+  rights. Running it again updates the install.
+- `mcptoolkit-for-codesys setup` adds the server to Claude Desktop (both
+  places its config can be), Claude Code and Cursor. `--print` shows the
+  entry, `--remove` takes it out, `--client` picks one client, and options
+  after `--` go to the server.
+- A config file is copied to `<name>.bak` before a change. Other servers in
+  it are kept. A file that is not valid JSON is left alone.
+- Setup never raises the access level for real controllers.
+- Tested on a sandbox system with Windows PowerShell 5 and PowerShell 7:
+  a first install, an update, and setup against Claude Desktop, Claude Code
+  and Cursor config files in a test folder. Please check on your own setup.
+
 ### Real controllers are off by default
 
 This changes what the server does when it is started the way it was before.
