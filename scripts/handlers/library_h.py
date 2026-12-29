@@ -29,10 +29,17 @@ def _lib_manager():
 _TYPEGUID_LIBMANAGER = "adb5cb65-8e1d-4a00-b70a-375ea27582f3"
 
 
-def _find_project_libmanager(proj):
+def _find_project_libmanager(proj, args=None):
     """Locate the project-scoped Library Manager object. Walks the tree by
-    type GUID to be name-localization-resilient (the IDE label varies)."""
+    type GUID to be name-localization-resilient (the IDE label varies).
+
+    A project with several applications has one manager in each. Then
+    `application` in `args` says which; one is never picked by guessing.
+    """
     out = []
+    wanted = (args or {}).get("application")
+    if wanted:
+        proj = h.resolve_application(proj, wanted)
 
     def visit(o):
         try:
@@ -50,15 +57,25 @@ def _find_project_libmanager(proj):
 
     visit(proj)
     if not out:
+        if wanted:
+            raise RuntimeError(
+                "No Library Manager found in application " + str(wanted) + ".")
         raise RuntimeError(
             "No Library Manager found in project tree. Most projects have "
             "one under Device > Plc Logic > Application."
         )
     if len(out) > 1:
-        # Multi-application project. Caller should pass `path=...` to pick.
+        owners = []
+        for lm in out:
+            try:
+                owners.append("/".join(h.tree_path(lm).split("/")[:-1]) or "(project)")
+            except Exception:
+                owners.append("?")
         raise RuntimeError(
-            "Multiple Library Managers found (" + str(len(out))
-            + "). Multi-application projects: pass `path=...` arg to scope."
+            "This project has " + str(len(out)) + " Library Managers, in: "
+            + "; ".join(owners) + ". Pass 'application' with the one that is "
+            "meant, for example application: '" + owners[0] + "'. Nothing was "
+            "changed."
         )
     return out[0]
 
@@ -394,7 +411,7 @@ def op_diagnose(args):
       total_references, total_missing, libman_messages.
     """
     proj = h.resolve_project(args)
-    lm_obj = _find_project_libmanager(proj)
+    lm_obj = _find_project_libmanager(proj, args)
 
     # Pull every ref + its basic metadata.
     refs_dump = []
@@ -571,7 +588,7 @@ def op_list_installed(args):
 def op_list_project(args):
     """Enumerate library references in the project."""
     proj = h.resolve_project(args)
-    lm_obj = _find_project_libmanager(proj)
+    lm_obj = _find_project_libmanager(proj, args)
     # The references live on the Library Manager object. Different SP
     # versions expose them via different attribute names.
     refs = None
@@ -637,7 +654,7 @@ def op_add(args):
     _ = bool(args.get("allow_unresolved", False))
 
     proj = h.resolve_project(args)
-    lm_obj = _find_project_libmanager(proj)
+    lm_obj = _find_project_libmanager(proj, args)
 
     if placeholder:
         try:
@@ -677,7 +694,7 @@ def op_remove(args):
     if not name:
         raise RuntimeError("library.remove: 'name' is required")
     proj = h.resolve_project(args)
-    lm_obj = _find_project_libmanager(proj)
+    lm_obj = _find_project_libmanager(proj, args)
 
     # Confirm the ref exists before removing — gives a better error than
     # CODESYS's terse "not found" message.
@@ -728,7 +745,7 @@ def op_update(args):
     if not name:
         raise RuntimeError("library.update: 'name' is required")
     proj = h.resolve_project(args)
-    lm_obj = _find_project_libmanager(proj)
+    lm_obj = _find_project_libmanager(proj, args)
 
     match = None
     for r in list(lm_obj.references):

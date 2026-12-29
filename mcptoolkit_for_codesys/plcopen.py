@@ -110,6 +110,16 @@ def _title(ids: _Ids, title: str | None, comment: str | None) -> str:
 # ---------------------------------------------------------------------------
 # Ladder
 # ---------------------------------------------------------------------------
+def _ld_passes_straight(node: Any) -> bool:
+    """True when `node` puts nothing on the rung: left out, or a series
+    group with nothing in it, however deeply nested."""
+    if node is None or node == "" or node is True:
+        return True
+    if isinstance(node, dict) and "and" in node and isinstance(node["and"], list):
+        return all(_ld_passes_straight(part) for part in node["and"])
+    return False
+
+
 def _ld_logic(node: Any, ends: list, ids: _Ids, out: list[str], where: str) -> list:
     if node is None or node == "" or node is True:
         return ends
@@ -127,7 +137,7 @@ def _ld_logic(node: Any, ends: list, ids: _Ids, out: list[str], where: str) -> l
             raise DiagramError("%s: 'or' needs at least one branch." % where)
         result: list = []
         for i, part in enumerate(node["or"]):
-            if part in (None, "", True):
+            if _ld_passes_straight(part):
                 raise DiagramError("%s.or[%d]: an empty branch would bridge the others." % (where, i))
             result.extend(_ld_logic(part, ends, ids, out, "%s.or[%d]" % (where, i)))
         return result
@@ -558,9 +568,15 @@ def parse(xml: str, name: str | None = None) -> dict[str, Any]:
     current: dict[str, Any] | None = None
     pending_comment = ""
 
+    # CODESYS numbers what is in an FBD network from n * 10 000 000 000.
+    # Charts this module writes count 1, 2, 3 through every network, so
+    # there the network titles are the only boundaries.
+    ranged = lang == "FBD" and any(
+        (el.get("localId") or "").isdigit() and int(el.get("localId")) >= 10000000000
+        for el in content)
+
     def numbered(local_id: str | None) -> dict[str, Any] | None:
-        # CODESYS numbers what is in an FBD network from n * 10 000 000 000.
-        if lang != "FBD" or not (local_id or "").isdigit():
+        if not ranged or not (local_id or "").isdigit():
             return None
         index = int(local_id) // 10000000000
         while len(networks) < index + 1:

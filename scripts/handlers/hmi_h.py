@@ -112,10 +112,26 @@ def _textlists(proj):
     return [o for o in proj.get_children(True) if _is_textlist(o)]
 
 
-def _find_textlist(proj, name):
+def _search_root(proj, args):
+    """Where a named list or pool is looked for: the application the
+    caller gave, else the whole project. With an application given, one
+    of the same name somewhere else is not the one that was meant."""
+    if args and args.get("application"):
+        return _app(proj, args)
+    return proj
+
+
+def _not_found(what, name, args):
+    where = (" in application %s" % args.get("application")
+             if args and args.get("application") else "")
+    return RuntimeError("%s not found%s: %s" % (what, where, name))
+
+
+def _find_textlist(proj, name, args=None):
     if not name:
         raise RuntimeError("'textlist' is required: the name of the text list.")
-    found = [o for o in _textlists(proj) if h._safe_name(o) == name or h.tree_path(o) == name]
+    found = [o for o in _textlists(_search_root(proj, args))
+             if h._safe_name(o) == name or h.tree_path(o) == name]
     if not found:
         return None
     if len(found) > 1:
@@ -160,9 +176,9 @@ def op_textlist_list(args):
 @_registry.handler("textlist.read")
 def op_textlist_read(args):
     proj = h.resolve_project(args)
-    tl = _find_textlist(proj, args.get("textlist"))
+    tl = _find_textlist(proj, args.get("textlist"), args)
     if tl is None:
-        raise RuntimeError("Text list not found: %s" % args.get("textlist"))
+        raise _not_found("Text list", args.get("textlist"), args)
     return {"textlist": h.tree_path(tl), "languages": _languages(tl), "rows": _rows(tl)}
 
 
@@ -175,7 +191,7 @@ def op_textlist_write(args):
     for i, r in enumerate(rows):
         if not isinstance(r, dict) or r.get("id") in (None, "") or "text" not in r:
             raise RuntimeError("rows[%d] needs 'id' and 'text'." % i)
-    tl = _find_textlist(proj, name)
+    tl = _find_textlist(proj, name, args)
     created = False
     if tl is None:
         app = _app(proj, args)
@@ -233,10 +249,11 @@ def _pools(proj):
     return [o for o in proj.get_children(True) if _is_imagepool(o)]
 
 
-def _find_pool(proj, name):
+def _find_pool(proj, name, args=None):
     if not name:
         raise RuntimeError("'pool' is required: the name of the image pool.")
-    found = [o for o in _pools(proj) if h._safe_name(o) == name or h.tree_path(o) == name]
+    found = [o for o in _pools(_search_root(proj, args))
+             if h._safe_name(o) == name or h.tree_path(o) == name]
     if len(found) > 1:
         raise RuntimeError("Several image pools are called '%s' (%s). Give the full path."
                            % (name, ", ".join([h.tree_path(o) for o in found])))
@@ -260,9 +277,9 @@ def op_imagepool_read(args):
     name = args.get("pool")
     pools = [p for p in _pools(proj) if not h._safe_name(p).startswith("__")]   # CODESYS's own
     if name:
-        one = _find_pool(proj, name)
+        one = _find_pool(proj, name, args)
         if one is None:
-            raise RuntimeError("Image pool not found: %s" % name)
+            raise _not_found("Image pool", name, args)
         pools = [one]
     return {"pools": [{"name": h._safe_name(p), "path": h.tree_path(p), "images": _images(p)}
                       for p in pools]}
@@ -282,7 +299,7 @@ def op_imagepool_set_image(args):
     link = str(args.get("link") or "embedded").lower()
     if link not in LINKS:
         raise RuntimeError("'link' is one of: %s." % ", ".join(sorted(LINKS)))
-    pool = _find_pool(proj, args.get("pool"))
+    pool = _find_pool(proj, args.get("pool"), args)
     created = False
     if pool is None:
         app = _app(proj, args)
@@ -308,9 +325,9 @@ def op_imagepool_set_image(args):
 @_registry.handler("imagepool.remove_image")
 def op_imagepool_remove_image(args):
     proj = h.resolve_project(args)
-    pool = _find_pool(proj, args.get("pool"))
+    pool = _find_pool(proj, args.get("pool"), args)
     if pool is None:
-        raise RuntimeError("Image pool not found: %s" % args.get("pool"))
+        raise _not_found("Image pool", args.get("pool"), args)
     image_id = str(args.get("id") or "")
     if image_id not in [str(it.id) for it in pool.images]:
         raise RuntimeError("Image pool %s has no image '%s'." % (h._safe_name(pool), image_id))

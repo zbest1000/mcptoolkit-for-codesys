@@ -63,7 +63,8 @@ REGISTRY.register(ToolSpec(
         "(`\"t#100ms\"`), `priority` a number 0 to 31 (sent as a string). "
         "`watchdog_enabled` / `watchdog_time` configure the watchdog. `name` "
         "selects the task (default the only one). Returns before/after per "
-        "field."
+        "field. A watchdog that cannot be changed is an error, and the error "
+        "names the fields the call had already changed."
     ),
     input_schema={
         "type": "object",
@@ -112,7 +113,8 @@ REGISTRY.register(ToolSpec(
     description=(
         "Have a task call a POU (a PROGRAM). Appends to the task's call list, "
         "or inserts at `index` (0 = called first). CODESYS itself accepts any "
-        "name here, so this checks that the POU exists and is not already "
+        "name here, so this checks that a PROGRAM of that name exists (a "
+        "folder or a function block is refused) and is not already "
         "called: an existing call returns `added: false, existed: true`. Pass "
         "`allow_missing` for a program that comes from a library. Returns the "
         "call list afterwards."

@@ -555,7 +555,8 @@ rest walked as direct children), or `/leading/slash/forces/root/relative`.
   (declaration or implementation) and `code`, the line it points at.
 - `codesys.build.validate`: build + lint report: a `verdict` (`clean`,
   `errors`, `warnings_only`, or `unverified` when CODESYS gave the messages
-  as plain text and their severity could not be confirmed), errors
+  as plain text and their severity could not be confirmed, or gave no
+  messages because asking for them failed), errors
   grouped by source/number, detected `missing_libraries`, and `flags` for
   common root causes (device_not_installed, missing_library, task_limit) each
   naming the fix tool. One call instead of build + manual triage.
@@ -801,8 +802,12 @@ SP19 do not, and the tools then say so.
   re-adds at the library's bare name so CODESYS resolves to the
   highest installed version. Saves the project. Classifies each
   entry as `installed` / `version_fixed` / `version_mismatch_on_disk` /
-  `not_found` / `install_failed` / `fix_failed_at_remove` /
-  `fix_failed_at_add`. Set `auto_fix_version=false` to keep the legacy
+  `not_found` / `vendor_mismatch` / `install_failed` /
+  `fix_failed_at_remove` / `fix_failed_at_add` /
+  `fix_uncertain_after_remove`. A file from another vendor is not taken for
+  a library whose vendor is known. The project is not saved when a step
+  failed after a reference was removed. Pass `application` when the project
+  has several applications. Set `auto_fix_version=false` to keep the legacy
   report-only behavior.
 - `codesys.library.resolve_missing`: invoke IDE's "Download missing
   libraries..." workflow with prompts suppressed.
@@ -841,7 +846,9 @@ with plain git/svn. Each export writes a list of its files to
 the last export wrote and this one did not, and nothing else, so a `.st` file
 you put there by hand, a `.git` folder or a README stays. A folder without
 that list is not cleaned the first time. If part of the project tree cannot be
-read, the result says `incomplete` and nothing is removed. Two objects that would map to the same file (the same name on two
+read, the result says `incomplete` and nothing is removed. An object whose
+text cannot be read, or whose file cannot be written, is listed under
+`failed`, and the file an earlier export wrote for it is kept. Two objects that would map to the same file (the same name on two
 PLCs) each get their own file.
 
 ```

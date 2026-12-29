@@ -557,7 +557,9 @@ REGISTRY.register(ToolSpec(
     description=(
         "List the expressions currently FORCED and PREPARED on the target "
         "(read-only). Forces override program logic on live outputs, so check "
-        "this before a run; release them with `online.unforce_all`."
+        "this before a run; release them with `online.unforce_all`. A list "
+        "that CODESYS did not give is `null`, with the reason under "
+        "`unavailable`: that is unknown, not empty."
     ),
     input_schema={"type": "object", "properties": _common(), "additionalProperties": False},
     handler=lambda ctx, args: _call(ctx, "online.forced", args, 30.0),
@@ -801,8 +803,10 @@ REGISTRY.register(ToolSpec(
         "values. Refused unless the device is in simulation mode, so it "
         "cannot reach a real controller. Each case starts from a cold reset "
         "unless `reset: false`. A case with several phases uses `steps`, a "
-        "list of `{set, cycles, expect}`. A case-level `expect` is checked "
-        "after the last step without running another cycle. Expressions are written as for "
+        "list of `{set, cycles, expect}`. An `expect` on the case beside "
+        "`steps` is checked after the last step, without another cycle; `set`, `cycles` and "
+        "`until` beside `steps` are refused. Strings compare as text, with "
+        "their case. Expressions are written as for "
         "`online.read` (`PLC_PRG.fbMotor.xRun`). Numbers compare as numbers "
         "(`5` equals `INT#5`, `true` equals `TRUE`). Cycles run as fast as "
         "the simulation goes, so a timer needs real time: for time-based "

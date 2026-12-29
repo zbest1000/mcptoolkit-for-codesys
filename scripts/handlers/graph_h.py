@@ -66,28 +66,50 @@ def op_write_diagram(args):
                            "replace it." % (h.tree_path(parent), name))
     path = _tmp(name)
     backup = None
+    keep_backup = False
     try:
         if old is not None:
             backup = path + ".old"
             _export(proj, old, backup)
             old.remove()
         _write(path, xml)
-        parent.import_xml(path, True)
+        failure = None
+        try:
+            parent.import_xml(path, True)
+        except Exception as exc:
+            failure = str(exc)[:300]
         new = _child(parent, name)
         if new is None:
-            if backup:
+            what = ("CODESYS did not accept the diagram (%s)." % failure if failure
+                    else "CODESYS did not accept the diagram. It imports nothing when "
+                         "it finds something in the chart it cannot place.")
+            if not backup:
+                raise RuntimeError(what)
+            # The old object was taken out to make room. Put it back; if
+            # that fails too, its exported copy is kept and named.
+            problem = None
+            try:
                 parent.import_xml(backup, True)
+            except Exception as exc:
+                problem = str(exc)[:300]
+            if _child(parent, name) is not None:
+                raise RuntimeError("%s The old %s is back." % (what, name))
+            keep_backup = True
             raise RuntimeError(
-                "CODESYS did not accept the diagram%s. It imports nothing when it finds "
-                "something in the chart it cannot place."
-                % (", and the old %s is back" % name if backup else ""))
+                "%s The old %s could NOT be put back%s, so it is no longer in the "
+                "project. A copy of it is kept at %s. Import that file with "
+                "project.import_xml to get it back."
+                % (what, name, " (%s)" % problem if problem else "", backup))
         declaration = args.get("declaration")
         if declaration:
             h.set_text_object_content(new.textual_declaration, declaration)
-        return {"written": h.tree_path(new), "replaced": old is not None,
-                "declaration": h.get_text_object_content(new.textual_declaration)}
+        out = {"written": h.tree_path(new), "replaced": old is not None,
+               "declaration": h.get_text_object_content(new.textual_declaration)}
+        if failure:
+            out["note"] = "CODESYS reported a problem during the import: " + failure
+        return out
     finally:
-        for f in (path, backup):
+        for f in (path, None if keep_backup else backup):
             try:
                 if f and os.path.exists(f):
                     os.remove(f)

@@ -84,10 +84,40 @@ def op_create(args):
     overwrite = bool(args.get("overwrite", False))
     if os.path.exists(path) and not overwrite:
         raise RuntimeError("project.create: path exists (set overwrite=true to replace): " + path)
+    aside = None
     if os.path.exists(path) and overwrite:
-        os.remove(path)
-    proj = h.projects_obj().create(path)
-    return {"created": True, "project": _project_summary(proj)}
+        # The old file is moved aside, not deleted: if CODESYS cannot make
+        # the new project, the old one goes back where it was.
+        aside, n = path + ".replaced", 1
+        while os.path.exists(aside):
+            n += 1
+            aside = path + ".replaced" + str(n)
+        os.rename(path, aside)
+    try:
+        proj = h.projects_obj().create(path)
+    except Exception as exc:
+        if aside is None:
+            raise
+        try:
+            if os.path.exists(path):
+                os.remove(path)
+            os.rename(aside, path)
+        except Exception as back:
+            raise RuntimeError(
+                "project.create: the new project could not be created (%s), and "
+                "the project that was at %s could not be put back (%s). It is "
+                "kept, unchanged, at %s." % (exc, path, back, aside))
+        raise RuntimeError(
+            "project.create: the new project could not be created (%s). The "
+            "project that was at %s is back in place, unchanged." % (exc, path))
+    out = {"created": True, "project": _project_summary(proj)}
+    if aside is not None:
+        try:
+            os.remove(aside)
+        except Exception:
+            out["note"] = ("The replaced project is still on disk at " + aside
+                           + ". It could not be removed.")
+    return out
 
 
 def _install_templates_dir(args):
@@ -201,11 +231,19 @@ def _refuse_if_unsaved(proj, args, op):
     for the result, or raises unless the caller passed discard_changes.
     """
     path = getattr(proj, "path", None)
+    discard = bool(args.get("discard_changes", False))
     try:
         dirty = bool(proj.dirty)
-    except Exception:
-        dirty = False
-    if dirty and not bool(args.get("discard_changes", False)):
+    except Exception as exc:
+        # Not knowing is not the same as "saved".
+        if not discard:
+            raise RuntimeError(
+                op + ": refused. Whether " + str(path) + " has unsaved changes "
+                "could not be read (" + str(exc)[:200] + "), and closing it "
+                "would throw them away. Call project.save first, or pass "
+                "discard_changes: true if they are not wanted.")
+        return {"path": path, "was_dirty": None, "changes_discarded": None}
+    if dirty and not discard:
         raise RuntimeError(
             op + ": refused. " + str(path) + " has unsaved changes, and "
             "closing it throws them away. Call project.save first, or pass "
@@ -351,8 +389,13 @@ def op_set_info(args):
     # full record on set).
     try:
         pi = proj.get_project_info()
-    except Exception:
-        pi = None
+    except Exception as exc:
+        # The fields that were not asked for are filled in from this record.
+        # Without it they would be written back empty.
+        raise RuntimeError(
+            "project.set_info: the current Project Information could not be "
+            "read (" + str(exc)[:200] + "), so nothing was changed. Writing "
+            "now would blank the fields that were not given.")
 
     current = {
         "title": getattr(pi, "title", "") or "" if pi else "",
@@ -575,18 +618,21 @@ def _mirror_walk(obj, dirpath, out_dirs_created, out_files_written, dryrun=False
         # Code-bearing object: dump declaration and implementation if present.
         decl_text = None
         impl_text = None
+        # A part that cannot be read is written down. An empty string in
+        # its place would go into the file as if the code were empty.
+        unreadable = []
         if decl_attr is not None:
             try:
-                decl_text = h.get_text_object_content(decl_attr)
-            except Exception:
-                decl_text = None
+                decl_text = h.read_text_object(decl_attr)
+            except Exception as exc:
+                unreadable.append(("declaration", str(exc)[:200]))
         if impl_attr is not None:
             try:
-                impl_text = h.get_text_object_content(impl_attr)
-            except Exception:
-                impl_text = None
+                impl_text = h.read_text_object(impl_attr)
+            except Exception as exc:
+                unreadable.append(("implementation", str(exc)[:200]))
 
-        if decl_text is None and impl_text is None:
+        if decl_text is None and impl_text is None and not unreadable:
             # Non-textual leaf (devices, library refs, etc.). Recurse — some
             # of these have children (e.g. methods/properties under FBs).
             _mirror_walk(ch, dirpath, out_dirs_created, out_files_written, dryrun, state)
@@ -619,6 +665,12 @@ def _mirror_walk(obj, dirpath, out_dirs_created, out_files_written, dryrun=False
             body.append(impl_text)
         content = "\n".join(body).rstrip() + "\n"
         target = _mirror_target(ch, base, state, dryrun, out_dirs_created)
+        if unreadable:
+            # No file is written, so one from an earlier export stays.
+            for part, why in unreadable:
+                state["failed"].append({"object": h.tree_path(ch), "part": part,
+                                        "path": target, "error": why})
+            continue
         # UTF-8 bytes: text mode writes the ANSI code page under IronPython,
         # which project.diff (and git) then read as damaged UTF-8.
         payload = h.utf8_bytes(content)
@@ -806,6 +858,7 @@ def op_mirror_export(args):
                 raise RuntimeError(
                     "project.mirror_export: refusing to clean a drive root ("
                     + out_dir + "). Export into a folder of its own.")
+        if os.path.isdir(out_dir):
             earlier = _manifest_files(out_dir)
         if not os.path.isdir(out_dir):
             os.makedirs(out_dir)
@@ -835,13 +888,22 @@ def op_mirror_export(args):
                           "cannot be told from files put there by hand. This export "
                           "wrote the record; `clean` works from the next one on.")
         else:
-            cleaned = _clean_mirror(out_dir, earlier, [f["path"] for f in files_written])
-    if not dryrun and not unread:
-        # The record `clean` works from next time. After a partial export
-        # the earlier record stays, so its files are still known.
-        rels = []
+            # A file whose replacement failed is still the last good copy
+            # of that object, so it is kept like one just written.
+            keep = [f["path"] for f in files_written]
+            keep += [f["path"] for f in state["failed"] if f.get("path")]
+            cleaned = _clean_mirror(out_dir, earlier, keep)
+    if not dryrun:
+        # The record `clean` works from next time: what this export wrote,
+        # and what earlier exports wrote that is still on disk. Dropping
+        # the second part would make those files look hand-made later.
+        rels = set()
         for f in files_written:
-            rels.append(os.path.relpath(f["path"], out_dir).replace("\\", "/"))
+            rels.add(os.path.relpath(f["path"], out_dir).replace("\\", "/"))
+        for rel in earlier or []:
+            full = _inside(out_dir, rel)
+            if full is not None and os.path.isfile(full):
+                rels.add(rel)
         try:
             h.atomic_write(os.path.join(out_dir, MIRROR_MANIFEST),
                            h.json_payload({"files": sorted(rels)}))
@@ -871,4 +933,9 @@ def op_mirror_export(args):
         out["relocated"] = state["relocated"]
     if state["failed"]:
         out["failed"] = state["failed"]
+        out["incomplete"] = True
+        if "note" not in out:
+            out["note"] = ("Some objects were not exported. `failed` lists them. "
+                           "Files of an earlier export for them were left as "
+                           "they were.")
     return out

@@ -2,6 +2,102 @@
 
 ## [Unreleased]
 
+### A failed read is no longer taken for empty, clean or saved
+
+- `codesys.project.checkpoint` stops when part of the project tree cannot be
+  listed, and keeps the earlier checkpoint. Before, it stored a checkpoint
+  with no objects in its place (#35).
+- `codesys.project.revert_object` reads both parts before it writes either.
+  If the second write fails, the first is put back, or the error says that
+  it could not be (#36).
+- `codesys.project.mirror_export` keeps the file of an earlier export when
+  its replacement cannot be written or the object's text cannot be read. The
+  object is listed under `failed` with the part, and the result is marked
+  `incomplete`. Before, `clean` removed the last good file, and unreadable
+  text was exported as an empty implementation (#37, #40).
+- The record in `.codesys_mirror.json` now keeps the files of earlier exports
+  that are still on disk, so an export without `clean` in between does not
+  hide them from a later one with it (#61).
+- `codesys.build.validate` reports `unverified` when CODESYS gives no build
+  messages at all because every way of asking for them failed. Before, it
+  reported `clean` (#38).
+- `codesys.project.close` and `codesys.project.create_standard` refuse when
+  they cannot read whether the open project has unsaved changes, unless
+  `discard_changes` is set (#44).
+- `codesys.project.set_info` stops when the current Project Information
+  cannot be read. Before, it wrote the given field and blanked the others
+  (#62).
+- `codesys.online.write` and `codesys.online.force` refuse when CODESYS does
+  not say which values are already prepared, because the commit would take
+  those along. `codesys.online.forced` reports such a list as `null` with
+  the reason, not as empty (#52).
+- `codesys.pou.rename` with `update_references` changes nothing when a text
+  that may hold uses of the name cannot be read. A dry run lists those
+  texts under `unread` (#48).
+- `codesys.library.install_missing` reports `unverified` and no count when
+  the diagnosis after the changes fails. Before, it reported zero missing
+  libraries (#55).
+- `codesys.task.set` reports an error when the watchdog could not be
+  changed, and names what the call had already changed. A batch stops there
+  (#51).
+
+### What is replaced stays until its replacement is in place
+
+- `codesys.project.create` with `overwrite` moves the old project file aside
+  and puts it back if CODESYS cannot create the new one (#43).
+- `codesys.pou.write_ladder`, `codesys.pou.write_fbd` and
+  `codesys.pou.write_sfc` with `overwrite` put the old object back when the
+  import raises an error. If that fails too, the exported copy of the old
+  object is kept and the error names the file (#42).
+- `codesys.library.install_missing` does not save the project when a call
+  failed without an answer after a reference was removed. It reports
+  `fix_uncertain_after_remove` and whether the reference is still there
+  (#53).
+- `codesys.device.map_io` names the channel that was rejected, and lists the
+  channels that could not be put back. It says that nothing was changed only
+  when that is checked (#58).
+- `codesys.build.force_recompile` refuses to restart CODESYS while another
+  open project has unsaved changes, and names that project (#57).
+
+### The object that is named is the one that is changed
+
+- `codesys.textlist.read`, `codesys.textlist.write`, `codesys.imagepool.read`,
+  `codesys.imagepool.set_image` and `codesys.imagepool.remove_image` look
+  only in the application that is given. Before, a list or pool of the same
+  name in another application was used (#46, #59).
+- The library tools take `application` to choose the Library Manager in a
+  project with several applications. The error for several managers names
+  that argument (#56).
+- `codesys.library.install_missing` does not take a file from another vendor
+  for a library whose vendor is known. It reports `vendor_mismatch`. A
+  replaced reference is added back with its vendor (#54).
+- `codesys.device.set_parameter` refuses a name that exists on several
+  connectors and lists them. Pass `connector` (#65).
+- `codesys.device.map_io` checks that a variable written as
+  `Application.Object.variable` is in that application. A name written as
+  `Object.instance.member` is checked by its instance (#49).
+- `codesys.task.add_call` refuses a folder, a function block or any other
+  object that is not a PROGRAM (#47).
+- `codesys.symbol.set` refuses an empty `name`. Leave `name` and `names` out
+  to mark the whole object (#39).
+- A rename uses the column the compiler gives for a declaration, so
+  `A.x + B.x` on one line changes only the one that is meant. Without a
+  column the rename stops and says so (#63).
+
+### Other fixes
+
+- `codesys.online.test` compares `STRING#'001'` and `WSTRING#"..."` as text,
+  with case, leading zeros and `#` kept (#41).
+- `codesys.online.test` checks an `expect` given on a case beside its
+  `steps` after the last step. `set`, `cycles` and `until` beside `steps`
+  are refused before anything runs (#50).
+- The ladder writer refuses an empty branch also when it is nested, such as
+  `{"or": ["x", {"and": []}]}` (#45).
+- Two titled FBD networks written by this server are read back as two
+  (#60).
+- `codesys.batch` is marked as possibly destructive and as reaching outside
+  the computer, because the calls in it can be (#64).
+
 ### Fixes to edits, simulation tests and exports
 
 - `codesys.online.test` checks a case's final expectations even when it

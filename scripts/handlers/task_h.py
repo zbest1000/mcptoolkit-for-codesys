@@ -144,15 +144,40 @@ def _pou_exists(proj, name):
     Only the last part of a qualified name is looked up: a call may be written
     `Folder.PRG` or `Lib.PRG`, and the tree knows objects by their own name.
     """
+    return _program_check(proj, name)[0]
+
+
+def _program_check(proj, name):
+    """(True, "") when the project has a PROGRAM called `name`, else
+    (False, what was found instead). A task can only call a program, so a
+    folder, a function block or a data type of that name does not count.
+    """
     leaf = name.split(".")[-1]
     try:
         matches = list(proj.find(leaf, True))
     except Exception:
-        return False
+        return False, ""
+    others = []
     for m in matches:
-        if str(getattr(m, "type", "")).lower() != _TASK_REF_GUID:
-            return True
-    return False
+        if str(getattr(m, "type", "")).lower() == _TASK_REF_GUID:
+            continue
+        if bool(getattr(m, "is_folder", False)):
+            others.append(h.tree_path(m) + " is a folder")
+            continue
+        decl = getattr(m, "textual_declaration", None)
+        if decl is None:
+            others.append(h.tree_path(m) + " is not a POU")
+            continue
+        try:
+            text = h.read_text_object(decl) or ""
+        except Exception:
+            # Its kind cannot be told, so it is not turned away.
+            return True, ""
+        kind = h.declared_kind(text)
+        if kind == "PROGRAM":
+            return True, ""
+        others.append("%s is %s" % (h.tree_path(m), kind or "not a PROGRAM"))
+    return False, "; ".join(others)
 
 
 @_registry.handler("task.add_call")
@@ -171,7 +196,14 @@ def op_add_call(args):
             "task": h._safe_name(task), "pou": pou, "added": False,
             "existed": True, "pou_calls": before,
         }
-    if not _pou_exists(proj, pou) and not args.get("allow_missing"):
+    found, instead = _program_check(proj, pou)
+    if not found and not args.get("allow_missing"):
+        if instead:
+            raise RuntimeError(
+                "No PROGRAM named '" + pou + "' in the project (" + instead
+                + "). A task can only call a program, so nothing was added. "
+                "Pass allow_missing=true if the program comes from a library."
+            )
         raise RuntimeError(
             "No POU named '" + pou + "' in the project, so the task would "
             "call nothing and the build would fail. Create it first, or pass "
@@ -256,7 +288,14 @@ def op_set(args):
                 wd.time = str(args["watchdog_time"])
             changed["watchdog"] = _watchdog_summary(task)
         except Exception as exc:  # noqa: BLE001
-            changed["watchdog_error"] = str(exc)
+            # A change that was asked for and did not happen is a failure,
+            # not a field in a result that reads as success.
+            done = sorted(changed.keys())
+            raise RuntimeError(
+                "task.set: the watchdog of %s could not be changed (%s). %s"
+                % (h._safe_name(task), exc,
+                   ("Already changed by this call: %s." % ", ".join(done)) if done
+                   else "Nothing was changed."))
     if not changed:
         raise RuntimeError(
             "task.set: provide at least one of kind / event / interval / "

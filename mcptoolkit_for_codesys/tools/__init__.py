@@ -100,6 +100,9 @@ _DESTRUCTIVE = {
     # Remove devices, mappings or repository content.
     "codesys.device.unplug", "codesys.device.uninstall_description",
     "codesys.device.io_import_csv",
+    # A batch can hold any of the tools above. A client that shows only the
+    # outer call has to be told the most it can do.
+    "codesys.batch",
 }
 
 # Tools that reach an EXTERNAL entity: the live PLC (all online.*) or remote
@@ -119,6 +122,8 @@ _OPEN_WORLD = {
     "codesys.online.test",
     "codesys.device.scan_network",
     "codesys.library.install_missing", "codesys.library.resolve_missing",
+    # A batch can hold calls that reach the controller.
+    "codesys.batch",
 }
 
 

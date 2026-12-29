@@ -46,7 +46,16 @@ def _read(text_obj, path, key):
 def _snapshot(proj):
     """guid -> {path, declaration, implementation} for every object with text."""
     out = {}
-    for path, obj in h.walk_textual(proj):
+    unread = []
+    objects = h.walk_textual(proj, unread)
+    if unread:
+        # A place that could not be listed is not an empty place. Storing
+        # what was found would drop every object under it.
+        raise RuntimeError(
+            "The objects under %s could not be listed: %s. Nothing was changed, "
+            "and a checkpoint taken earlier is kept as it is. Try again."
+            % (unread[0]["object"], unread[0]["error"]))
+    for path, obj in objects:
         entry = {"path": path}
         for key, attr in (("declaration", "textual_declaration"),
                           ("implementation", "textual_implementation")):
@@ -118,7 +127,9 @@ def op_revert_object(args):
             "project.revert_object: %s did not exist when the checkpoint was "
             "taken (%s). To undo adding it, delete it with pou.delete."
             % (h.tree_path(obj), data["taken"]))
-    restored = []
+    # Both parts are read before either is written: a read that fails on
+    # the second part must not leave the first one already put back.
+    todo = []
     for key, attr in (("declaration", "textual_declaration"),
                       ("implementation", "textual_implementation")):
         if key not in old:
@@ -126,9 +137,38 @@ def op_revert_object(args):
         text_obj = getattr(obj, attr, None)
         if text_obj is None:
             continue
-        if _read(text_obj, h.tree_path(obj), key) != old[key]:
+        now = _read(text_obj, h.tree_path(obj), key)
+        if now != old[key]:
+            todo.append((key, text_obj, now))
+    restored = []
+    for key, text_obj, now in todo:
+        try:
             h.set_text_object_content(text_obj, old[key])
-            restored.append(key)
+        except Exception as exc:
+            undone, stuck = [], []
+            for k2, t2, now2 in todo:
+                if k2 not in restored:
+                    continue
+                try:
+                    h.set_text_object_content(t2, now2)
+                    undone.append(k2)
+                except Exception:
+                    stuck.append(k2)
+            if stuck:
+                state = ("The %s WAS put back to the checkpoint and could not be "
+                         "returned to what it was, so the object is now part old "
+                         "and part new. Look at it before building."
+                         % " and ".join(stuck))
+            elif undone:
+                state = ("The %s had been put back and was returned to what it "
+                         "was, so the object is as it was before this call."
+                         % " and ".join(undone))
+            else:
+                state = "Nothing was changed."
+            raise RuntimeError(
+                "project.revert_object: the %s of %s could not be written: %s. %s"
+                % (key, h.tree_path(obj), exc, state))
+        restored.append(key)
     out = {"object": h.tree_path(obj), "restored": restored, "to_checkpoint": data["taken"],
            "changed": bool(restored)}
     if old["path"] != h.tree_path(obj) and old["path"].split("/")[-1] != h._safe_name(obj):

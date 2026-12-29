@@ -264,6 +264,18 @@ def op_rename(args):
     uses = _uses(proj, old)
     plan = {"from": old, "to": new_name, "references": uses["count"],
             "objects": uses["objects"], "resolved_by": "text"}
+    if uses["unread"]:
+        # A text that could not be read may hold uses of the old name.
+        # Renaming now would leave them behind without a word.
+        where = "; ".join("%s (%s)" % (u["object"], u["error"]) for u in uses["unread"][:5])
+        if not dry_run:
+            raise RuntimeError(
+                "pou.rename: nothing was changed. The search for uses of %s is "
+                "not complete, because this could not be read: %s. Try again, "
+                "or pass update_references: false to rename the object alone."
+                % (old, where))
+        plan["incomplete"] = True
+        plan["unread"] = uses["unread"]
     if uses["qualified"]:
         plan["qualified"] = uses["qualified"]
         plan["note"] = ("Uses reached through a qualifier (x.%s) are renamed too. "
@@ -310,13 +322,14 @@ def _compiler_rename(proj, obj, old, new_name):
     return edits, listing, count
 
 
-def _texts(proj, root=None):
-    """Every text of the project as (path, object, attribute, part)."""
+def _texts(proj, root=None, unread=None):
+    """Every text of the project as (path, object, attribute, part).
+    Places whose children cannot be listed go into `unread` when given."""
     if root is not None:
         objects = [(h.tree_path(root), root)] + [
-            (h.tree_path(root) + "/" + p, o) for p, o in h.walk_textual(root)]
+            (h.tree_path(root) + "/" + p, o) for p, o in h.walk_textual(root, unread)]
     else:
-        objects = h.walk_textual(proj)
+        objects = h.walk_textual(proj, unread)
     out = []
     for path, o in objects:
         for part, attr in (("decl", "textual_declaration"), ("impl", "textual_implementation")):
@@ -330,9 +343,19 @@ def _texts(proj, root=None):
 
 
 def _uses(proj, name):
-    texts, objects, count, qualified = [], [], 0, 0
-    for path, o, attr, part in _texts(proj):
-        hits = h.find_identifier(h.get_text_object_content(getattr(o, attr)), name, part)
+    """Where `name` is used. `unread` lists every text and every part of
+    the tree that could not be read: with anything in it, the count is a
+    lower bound and not the whole answer."""
+    texts, objects, count, qualified, unread = [], [], 0, 0, []
+    for path, o, attr, part in _texts(proj, None, unread):
+        try:
+            text = h.read_text_object(getattr(o, attr))
+        except Exception as exc:
+            unread.append({"object": "%s, %s" % (
+                path, "declaration" if part == "decl" else "implementation"),
+                "error": str(exc)[:200]})
+            continue
+        hits = h.find_identifier(text, name, part)
         if not hits:
             continue
         texts.append((path, o, attr, part))
@@ -341,7 +364,8 @@ def _uses(proj, name):
         objects.append({"object": path,
                         "part": "declaration" if part == "decl" else "implementation",
                         "lines": [x["line"] for x in hits]})
-    return {"texts": texts, "objects": objects, "count": count, "qualified": qualified}
+    return {"texts": texts, "objects": objects, "count": count, "qualified": qualified,
+            "unread": unread}
 
 
 @_registry.handler("pou.replace_text")

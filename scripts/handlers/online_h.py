@@ -338,7 +338,16 @@ def _commit_values(oapp, targets, commit, what, discard_prepared):
     expression before preparing the first, and takes its own preparations
     back if the commit fails.
     """
-    pending = _prepared(oapp)
+    try:
+        pending = [str(x) for x in oapp.get_prepared_expressions()]
+    except Exception as exc:  # noqa: BLE001
+        # Not knowing what is prepared is not "nothing is prepared": the
+        # commit would take along whatever is there.
+        raise RuntimeError(
+            "online." + what + ": refused, nothing was changed. CODESYS did "
+            "not say which values are already prepared (" + str(exc)[:160]
+            + "), and committing now would " + what + " those too. Try "
+            "again, or look at the prepared values in the IDE.")
     if pending:
         if not discard_prepared:
             raise RuntimeError(
@@ -349,7 +358,10 @@ def _commit_values(oapp, targets, commit, what, discard_prepared):
                 + " them too. Pass discard_prepared: true to drop them "
                 "first, or clear them in the IDE.")
         _unprepare(oapp, pending)
-        left = _prepared(oapp)
+        try:
+            left = [str(x) for x in oapp.get_prepared_expressions()]
+        except Exception:  # noqa: BLE001
+            left = pending
         if left:
             raise RuntimeError(
                 "online." + what + ": refused, nothing was changed. Could "
@@ -487,7 +499,14 @@ def op_preview(args):
             out["already_forced"] = [str(x) for x in oapp.get_forced_expressions()]
         except Exception:
             out["already_forced"] = []
-        out["already_prepared"] = _prepared(oapp)
+        try:
+            out["already_prepared"] = [str(x) for x in oapp.get_prepared_expressions()]
+        except Exception as exc:  # noqa: BLE001
+            # null: not known. The real call is refused in this state.
+            out["already_prepared"] = None
+            out["blocked"] = (
+                "CODESYS did not say which values are already prepared ("
+                + str(exc)[:160] + "), so the real call is refused.")
         if out["already_prepared"]:
             out["blocked"] = (
                 "Values are already prepared in CODESYS, so the real call "
@@ -547,16 +566,25 @@ def op_forced(args):
     logic on outputs)."""
     _, oapp = _online_app(args)
 
-    def _lst(getter_name):
+    problems = {}
+
+    def _lst(key, getter_name):
         try:
             return [str(x) for x in getattr(oapp, getter_name)()]
-        except Exception:
-            return []
+        except Exception as exc:  # noqa: BLE001
+            problems[key] = str(exc)[:200]
+            return None
 
-    return {
-        "forced": _lst("get_forced_expressions"),
-        "prepared": _lst("get_prepared_expressions"),
+    out = {
+        "forced": _lst("forced", "get_forced_expressions"),
+        "prepared": _lst("prepared", "get_prepared_expressions"),
     }
+    if problems:
+        # null is "could not be read". An empty list would read as "none".
+        out["unavailable"] = problems
+        out["note"] = ("CODESYS did not answer for: " + ", ".join(sorted(problems))
+                       + ". A null list is unknown, not empty.")
+    return out
 
 
 @_registry.handler("online.unforce_all")
@@ -752,6 +780,15 @@ def op_test(args):
     if str(getattr(oapp, "application_state", "")).lower().endswith("run"):
         raise RuntimeError("online.test: the application is running. Stop it first; "
                            "a test runs exact cycles from the stopped state.")
+    for index, case in enumerate(cases):
+        # Checked for every case before the first one runs.
+        if isinstance(case, dict) and case.get("steps"):
+            beside = [k for k in ("set", "cycles", "until") if k in case]
+            if beside:
+                raise RuntimeError(
+                    "online.test: cases[%d] has %s beside 'steps', where it would "
+                    "be ignored. Put it into a step. Nothing was run."
+                    % (index, " and ".join("'%s'" % k for k in beside)))
     stop_on_fail = bool(args.get("stop_on_fail", False))
     results, passed, failed, cycles_total = [], 0, 0, 0
     task_names = _task_names(app)

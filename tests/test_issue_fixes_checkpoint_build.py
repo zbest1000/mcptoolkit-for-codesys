@@ -50,7 +50,7 @@ class Pou:
 def project(tmp_path, monkeypatch):
     pou = Pou(Text("x := 1;"))
     proj = type("Project", (), {"path": str(tmp_path / "demo.project")})()
-    monkeypatch.setattr(h, "walk_textual", lambda p: [("Application/Main", pou)])
+    monkeypatch.setattr(h, "walk_textual", lambda p, unread=None: [("Application/Main", pou)])
     monkeypatch.setattr(h, "resolve_project", lambda args: proj)
     monkeypatch.setattr(h, "find_object", lambda p, target: pou)
     monkeypatch.setattr(h, "tree_path", lambda obj: "Application/Main")

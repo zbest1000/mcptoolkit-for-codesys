@@ -267,7 +267,19 @@ def _build_summary(messages):
             summary["warnings"] = max(warn, totals[1])
         summary["diagnostics"] = "text"
         summary["severity_confirmed"] = totals[0] is not None
+    problem = getattr(messages, "unavailable", None)
+    if problem:
+        # No call for the messages came back, so the empty list says
+        # nothing about the build.
+        summary["diagnostics"] = "unavailable"
+        summary["severity_confirmed"] = False
+        summary["diagnostics_error"] = problem
     return summary
+
+
+class _NoMessages(list):
+    """An empty message list that stands for "could not be read"."""
+    unavailable = ""
 
 
 def _drain_messages():
@@ -290,25 +302,34 @@ def _drain_messages():
     """
     system_obj = h.system_obj()
     g = _build_guid()
+    answered = False
+    last = ""
     # Preferred path: query the Build category by GUID. This is where
     # the compiler actually writes errors/warnings.
     if g is not None:
         try:
             msgs = list(system_obj.get_message_objects(g))
+            answered = True
             if msgs:
                 return msgs
-        except Exception:
-            pass
+        except Exception as exc:
+            last = str(exc)[:200]
         # String fallback within Build category.
         try:
             return list(system_obj.get_messages(g))
-        except Exception:
-            pass
+        except Exception as exc:
+            last = last or str(exc)[:200]
     # Last resort: parameter-less get_message_objects (may be empty).
     try:
         return list(system_obj.get_message_objects())
-    except Exception:
+    except Exception as exc:
+        last = last or str(exc)[:200]
+    if answered:
         return []
+    # Every way of asking failed. That is not the same as no messages.
+    out = _NoMessages()
+    out.unavailable = last or "the message list could not be read"
+    return out
 
 
 @_registry.handler("build.build")

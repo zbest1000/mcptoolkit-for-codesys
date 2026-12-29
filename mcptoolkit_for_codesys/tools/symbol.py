@@ -117,7 +117,9 @@ REGISTRY.register(ToolSpec(
         "type": "object",
         "properties": {
             "target": {"type": "string", "description": "POU or GVL name."},
-            "name": {"type": "string", "description": "One variable."},
+            "name": {"type": "string", "description": (
+                "One variable. Leave it out for the whole object; an empty "
+                "name is refused.")},
             "names": {"type": "array", "items": {"type": "string"}, "description": "Several variables."},
             "access": {
                 "type": "string",

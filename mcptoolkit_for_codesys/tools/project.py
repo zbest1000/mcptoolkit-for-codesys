@@ -291,8 +291,9 @@ REGISTRY.register(ToolSpec(
     name="codesys.project.close",
     description=(
         "Close the targeted project (or the primary project). Closing throws "
-        "unsaved changes away, so the call is refused when there are any "
-        "unless `discard_changes: true`; call `project.save` first to keep them."
+        "unsaved changes away, so the call is refused when there are any, "
+        "or when that cannot be read, unless `discard_changes: true`; call "
+        "`project.save` first to keep them."
     ),
     input_schema={
         "type": "object",

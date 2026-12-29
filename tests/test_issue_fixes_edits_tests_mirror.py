@@ -449,8 +449,9 @@ class TestMirrorExport:
         assert out["unread"][0]["error"] == "IDE unavailable"
         assert "Folder" in out["unread"][0]["object"]
         assert out["old_files_removed"] == 0 and (tmp_path / "Old.st").exists()
+        # The record keeps the earlier file and gains the one just written.
         assert json.loads((tmp_path / project_h.MIRROR_MANIFEST).read_text()) == {
-            "files": ["Old.st"]}
+            "files": ["A.st", "Old.st"]}
 
     def test_an_empty_project_is_still_fine(self, tmp_path, export):
         out = export(Obj("", children=[]), tmp_path)

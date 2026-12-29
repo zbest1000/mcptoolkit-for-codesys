@@ -648,6 +648,9 @@ async def test_io_mapping_and_single_cycle(
     assert (await _ok(ipc, "device.io_channels", {
         "target": "Modbus", "mapped_only": True}))["channels"] == []
 
+    # An application that does not exist is not accepted, also in a dry run.
+    await _refused(ipc, "device.map_io", {"target": "Modbus", "dry_run": True, "mappings": [
+        {"channel": reg0, "variable": "NoSuchApp.GVL_IO.wReg0"}]}, "has no 'GVL_IO'")
     dry = await _ok(ipc, "device.map_io", {"target": "Modbus", "dry_run": True, "mappings": [
         {"channel": reg0, "variable": "Application.GVL_IO.wReg0"}]})
     assert dry["changed_nothing"] is True
@@ -1471,6 +1474,123 @@ async def test_edits_tests_and_exports_refuse_what_they_cannot_do_right(
             "expressions": ["PLC_PRG.c", "PLC_PRG.c"], "max_samples": 2, "interval_ms": 50},
             timeout=60.0)
         assert watch["count"] == 2 and watch["summary"]["PLC_PRG.c"]["samples"] == 2
+    finally:
+        await ipc.call("online.logout", {}, timeout_s=60.0)
+    await _ok(ipc, "device.set_communication", {"simulation": False})
+    await _ok(ipc, "project.close", {"discard_changes": True})
+
+
+@pytest.mark.asyncio
+async def test_unknown_state_is_not_taken_for_empty_and_applications_are_kept_apart(
+    ipc: IpcClient, scratch_project: str, templates_dir: str, tmp_path
+):
+    """An empty name, a task call that is not a program, a choice of
+    application, two titled FBD networks, the history of an export, a
+    project replaced by a new one, and typed strings in a simulation test."""
+    from mcptoolkit_for_codesys import plcopen
+    # A project file is replaced by a new one, and nothing is left beside it.
+    other = tmp_path / "Other.project"
+    await _ok(ipc, "project.create", {"path": str(other)}, timeout=120.0)
+    await _ok(ipc, "project.save", {})
+    await _ok(ipc, "project.close", {})
+    assert other.exists()
+    await _refused(ipc, "project.create", {"path": str(other)}, "path exists")
+    await _ok(ipc, "project.create", {"path": str(other), "overwrite": True}, timeout=120.0)
+    await _ok(ipc, "project.save", {})
+    await _ok(ipc, "project.close", {})
+    assert other.exists()
+    assert [p.name for p in tmp_path.iterdir() if p.name.startswith("Other.project.")] == []
+
+    await _ok(ipc, "project.create_standard", {
+        "path": scratch_project, "overwrite": True, "templates_dir": templates_dir,
+        "discard_changes": True,
+    }, timeout=120.0)
+    await _ok(ipc, "device.update", {"type": 4096, "id": "0000 0004"}, timeout=180.0)
+    await _ok(ipc, "pou.set_text", {
+        "target": "PLC_PRG",
+        "declaration": ("PROGRAM PLC_PRG\nVAR\n\tc : INT;\n\tsTag : STRING := 'Abc';\n"
+                        "\tsNum : STRING := '001';\nEND_VAR"),
+        "implementation": "c := c + 1;"})
+
+    # An empty name is not the whole object.
+    await _refused(ipc, "symbol.set", {"target": "PLC_PRG", "name": ""}, "'name' is empty")
+
+    # A task calls programs only.
+    await _ok(ipc, "pou.create_folder", {"name": "Utilities"})
+    await _ok(ipc, "pou.create", {"name": "FB_Motor", "pou_type": "function_block"})
+    await _refused(ipc, "task.add_call", {"task": "MainTask", "pou": "Utilities"}, "is a folder")
+    await _refused(ipc, "task.add_call", {"task": "MainTask", "pou": "FB_Motor"},
+                   "FUNCTION_BLOCK")
+    await _ok(ipc, "pou.create", {"name": "Second", "pou_type": "program"})
+    assert (await _ok(ipc, "task.add_call", {"task": "MainTask", "pou": "Second"}))["added"]
+
+    # The application that is given is the one that is used.
+    await _ok(ipc, "library.list_project", {"application": "Application"})
+    made = await _ok(ipc, "textlist.write", {
+        "application": "Application", "textlist": "Labels",
+        "rows": [{"id": "1", "text": "one"}]})
+    assert made["created"] is True
+    again = await _ok(ipc, "textlist.write", {
+        "application": "Application", "textlist": "Labels",
+        "rows": [{"id": "1", "text": "uno"}]})
+    assert again["created"] is False
+    rows = (await _ok(ipc, "textlist.read", {
+        "application": "Application", "textlist": "Labels"}))["rows"]
+    assert [r["text"] for r in rows] == ["uno"]
+
+    # Two titled networks stay two, also after CODESYS has numbered them.
+    fbd = plcopen.fbd("Two", [{"title": "One", "assign": "x", "expr": "a"},
+                              {"title": "Two", "assign": "y", "expr": "b"}])
+    assert [n["title"] for n in plcopen.parse(fbd)["networks"]] == ["One", "Two"]
+    await _ok(ipc, "pou.write_diagram", {
+        "name": "Two", "xml": fbd,
+        "declaration": "PROGRAM Two\nVAR\n\ta, b, x, y : BOOL;\nEND_VAR\n"})
+    read = plcopen.parse((await _ok(ipc, "pou.read_diagram", {"target": "Two"}))["xml"], "Two")
+    assert [n.get("title") for n in read["networks"]] == ["One", "Two"]
+
+    # An export without `clean` in between does not hide an old file from
+    # a later one with it.
+    out_dir = tmp_path / "mirror"
+    await _ok(ipc, "pou.create", {"name": "FB_Old", "pou_type": "function_block"})
+    first = await _ok(ipc, "project.mirror_export", {"out_dir": str(out_dir)}, timeout=120.0)
+    assert "incomplete" not in first and "failed" not in first
+    (out_dir / "Manual.st").write_text("(* mine *)")
+    await _ok(ipc, "pou.delete", {"target": "FB_Old"})
+    await _ok(ipc, "project.mirror_export", {"out_dir": str(out_dir)}, timeout=120.0)
+    assert (out_dir / "FB_Old.st").exists()
+    last = await _ok(ipc, "project.mirror_export", {"out_dir": str(out_dir), "clean": True},
+                     timeout=120.0)
+    assert last["old_files_removed"] == 1
+    assert not (out_dir / "FB_Old.st").exists() and (out_dir / "Manual.st").exists()
+
+    # A checkpoint of a readable project, and a revert of both parts.
+    await _ok(ipc, "project.checkpoint", {})
+    await _ok(ipc, "pou.set_text", {
+        "target": "Second", "declaration": "PROGRAM Second\nVAR\n\tn : INT;\nEND_VAR",
+        "implementation": "n := n + 1;"})
+    back = await _ok(ipc, "project.revert_object", {"target": "Second"})
+    assert back["restored"] == ["declaration", "implementation"]
+
+    assert (await _ok(ipc, "build.build", {}, timeout=180.0))["errors"] == 0
+    await _ok(ipc, "device.set_communication", {"simulation": True})
+    await _ok(ipc, "online.login", {}, timeout=180.0)
+    try:
+        forced = await _ok(ipc, "online.forced", {})
+        assert forced["forced"] == [] and forced["prepared"] == []
+        result = await _ok(ipc, "online.test", {"cases": [
+            {"name": "case-level expect beside steps, wrong case",
+             "steps": [{"cycles": 1}], "expect": {"PLC_PRG.sTag": "abc"}},
+            {"name": "case-level expect beside steps, right",
+             "steps": [{"cycles": 1}], "expect": {"PLC_PRG.sTag": "Abc"}},
+            {"name": "digits in a string are text", "cycles": 0,
+             "expect": {"PLC_PRG.sNum": "1"}},
+            {"name": "the same digits", "cycles": 0, "expect": {"PLC_PRG.sNum": "001"}},
+        ]}, timeout=300.0)
+        assert [c["passed"] for c in result["cases"]] == [False, True, False, True], \
+            result["cases"]
+        assert result["cases"][0]["failures"][0]["step"] == 1
+        await _refused(ipc, "online.test", {"cases": [
+            {"steps": [{"cycles": 1}], "cycles": 2}]}, "beside 'steps'")
     finally:
         await ipc.call("online.logout", {}, timeout_s=60.0)
     await _ok(ipc, "device.set_communication", {"simulation": False})

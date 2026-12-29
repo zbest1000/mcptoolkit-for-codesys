@@ -60,14 +60,22 @@ async def _validate_handler(ctx: ToolContext, args: dict[str, Any]) -> str:
     n_warnings = max(len(warnings), int(data.get("warnings") or 0))
     # Messages that came as plain text have no severity field. Without the
     # build's own closing count, no recognized error is not a clean build.
-    unconfirmed = (data.get("diagnostics") == "text"
+    unavailable = data.get("diagnostics") == "unavailable"
+    unconfirmed = (data.get("diagnostics") in ("text", "unavailable")
                    and not data.get("severity_confirmed"))
     verdict = ("errors" if n_errors
                else "unverified" if unconfirmed
                else "warnings_only" if n_warnings
                else "clean")
     report: dict[str, Any] = {}
-    if unconfirmed:
+    if unavailable:
+        report["note"] = (
+            "The build ran, but CODESYS did not give its messages ("
+            + str(data.get("diagnostics_error") or "no reason given")
+            + "), so errors and warnings could not be counted. Do not treat "
+            "this build as clean. Run the build again, or read the Messages "
+            "window in CODESYS.")
+    elif unconfirmed:
         report["note"] = (
             "CODESYS gave the build messages as plain text without a closing "
             "count, so their severity could not be confirmed. Read "
@@ -90,6 +98,11 @@ async def _validate_handler(ctx: ToolContext, args: dict[str, Any]) -> str:
             for m in errors[:10]
         ],
     })
+
+
+def _same_path(path: Any) -> str:
+    """A project path in a form two spellings of it share."""
+    return str(path).replace("/", "\\").rstrip("\\").lower() if path else ""
 
 
 def _proj_only(args: dict[str, Any]) -> dict:
@@ -230,9 +243,28 @@ async def _force_recompile_handler(ctx: ToolContext, args: dict[str, Any]) -> st
     # 1. Save, and learn which project to bring back.
     path = None
     listed = await ctx.ipc.call("project.list_open", {}, timeout_s=30.0)
-    has_project = bool((listed.data or {}).get("projects")) if listed.status == "ok" else True
+    projects = (listed.data or {}).get("projects") or [] if listed.status == "ok" else []
+    has_project = bool(projects) if listed.status == "ok" else True
     if has_project:
         save_args = {k: v for k, v in (args or {}).items() if k == "project_path"}
+        # Only one project is saved and reopened. Any other open project
+        # with unsaved changes would lose them in the restart.
+        wanted = _same_path(save_args.get("project_path"))
+        others = [
+            p.get("path") for p in projects
+            if p.get("dirty") and not (
+                _same_path(p.get("path")) == wanted if wanted else p.get("primary"))
+        ]
+        if others:
+            return format_result({
+                "status": "error",
+                "error": "force_recompile: CODESYS was not restarted. Another "
+                         "open project has unsaved changes that the restart "
+                         "would throw away: " + ", ".join(str(o) for o in others)
+                         + ". Save or close it first (project.save or "
+                         "project.close with its project_path).",
+                "unsaved_projects": others,
+            })
         save = await ctx.ipc.call("project.save", save_args, timeout_s=60.0)
         path = ((save.data or {}).get("project") or {}).get("path")
         if save.status != "ok" or not path:
@@ -293,7 +325,8 @@ REGISTRY.register(ToolSpec(
         "it after installing a package, or when a build has to start from a "
         "clean compile context; a normal `build.build` or `build.rebuild` "
         "is the right call otherwise. Saves the project first and does not "
-        "restart if the save fails. With no project open it only restarts. "
+        "restart if the save fails, or while another open project has "
+        "unsaved changes. With no project open it only restarts. "
         "Refused for a CODESYS that was started by hand: the server does "
         "not close that one. Costs the CODESYS startup time (30 s or more)."
     ),

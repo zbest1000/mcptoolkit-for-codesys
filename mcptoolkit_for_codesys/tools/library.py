@@ -69,6 +69,14 @@ REGISTRY.register(ToolSpec(
                 "type": "string",
                 "description": "Already-open project to target. Omit for primary.",
             },
+            "application": {
+                "type": "string",
+                "description": (
+                    "Which application's Library Manager, as "
+                    "Device/Application. Needed only when the project has "
+                    "several applications."
+                ),
+            },
         },
         "additionalProperties": False,
     },
@@ -115,6 +123,14 @@ REGISTRY.register(ToolSpec(
                 "type": "string",
                 "description": "Already-open project to target.",
             },
+            "application": {
+                "type": "string",
+                "description": (
+                    "Which application's Library Manager, as "
+                    "Device/Application. Needed only when the project has "
+                    "several applications."
+                ),
+            },
         },
         "additionalProperties": False,
     },
@@ -139,6 +155,14 @@ REGISTRY.register(ToolSpec(
             "project_path": {
                 "type": "string",
                 "description": "Already-open project to target.",
+            },
+            "application": {
+                "type": "string",
+                "description": (
+                    "Which application's Library Manager, as "
+                    "Device/Application. Needed only when the project has "
+                    "several applications."
+                ),
             },
         },
         "additionalProperties": False,
@@ -169,6 +193,14 @@ REGISTRY.register(ToolSpec(
                 "description": "Optional exact version string to pin instead of latest.",
             },
             "project_path": {"type": "string", "description": "Already-open project to target."},
+            "application": {
+                "type": "string",
+                "description": (
+                    "Which application's Library Manager, as "
+                    "Device/Application. Needed only when the project has "
+                    "several applications."
+                ),
+            },
         },
         "additionalProperties": False,
     },
@@ -362,8 +394,10 @@ async def _install_missing_handler(ctx: ToolContext, args: dict[str, Any]) -> st
 
     Re-runs `library.diagnose` at the end to confirm what's now resolved.
     """
+    # Which Library Manager, when the project has several.
+    scope = {k: args[k] for k in ("application",) if args.get(k)}
     # Step 1: diagnose current state
-    diag_result = await ctx.ipc.call("library.diagnose", {}, timeout_s=30.0)
+    diag_result = await ctx.ipc.call("library.diagnose", dict(scope), timeout_s=30.0)
     if diag_result.status != "ok":
         return format_result({
             "status": "error",
@@ -415,6 +449,31 @@ async def _install_missing_handler(ctx: ToolContext, args: dict[str, Any]) -> st
             actions.append(action)
             continue
 
+        # The vendor is part of which library this is. A file of the same
+        # name and version from another vendor is a different library.
+        vendor = (entry.get("vendor") or "").strip()
+        if vendor:
+            same = [m for m in matches
+                    if not _layout_vendor(m) or _same_vendor(_layout_vendor(m), vendor)]
+            if not same:
+                action["outcome"] = "vendor_mismatch"
+                action["wanted_vendor"] = vendor
+                action["found_vendors"] = sorted({_layout_vendor(m) for m in matches})
+                action["candidates"] = [m["path"] for m in matches][:20]
+                action["advice"] = (
+                    "'{}' is on disk only from another vendor ({}), and the "
+                    "project asks for the one from {}. Nothing was installed "
+                    "or changed for it. If one of these files is the right "
+                    "library, install it yourself with library.install."
+                    .format(name, ", ".join(action["found_vendors"]), vendor))
+                actions.append(action)
+                continue
+            if any(not _layout_vendor(m) for m in same):
+                action["vendor_not_checked"] = (
+                    "Some files are not in a Vendor/Name/Version folder, so "
+                    "their vendor could not be read from the path.")
+            matches = same
+
         # Prefer exact version match if available
         exact = [m for m in matches if m["version"] == version] if version else []
         candidate = exact[0] if exact else matches[0]
@@ -459,10 +518,16 @@ async def _install_missing_handler(ctx: ToolContext, args: dict[str, Any]) -> st
             best_version = available[-1] if available else ""
             action["target_version"] = best_version
             remove_target = raw or name
+            # Added back with its vendor, so the name cannot resolve to a
+            # library of the same name from somebody else.
+            add_name = name
+            if vendor and best_version and all(_layout_vendor(m) for m in matches):
+                add_name = "{}, {} ({})".format(name, best_version, vendor)
+            removed = False
             try:
                 remove_result = await ctx.ipc.call(
                     "library.remove",
-                    {"name": remove_target},
+                    dict(scope, name=remove_target),
                     timeout_s=30.0,
                 )
                 action["remove_result"] = {
@@ -473,10 +538,11 @@ async def _install_missing_handler(ctx: ToolContext, args: dict[str, Any]) -> st
                     action["outcome"] = "fix_failed_at_remove"
                     actions.append(action)
                     continue
+                removed = True
 
                 add_result = await ctx.ipc.call(
                     "library.add",
-                    {"name": name},
+                    dict(scope, name=add_name),
                     timeout_s=30.0,
                 )
                 action["add_result"] = {
@@ -490,7 +556,7 @@ async def _install_missing_handler(ctx: ToolContext, args: dict[str, Any]) -> st
                     # project in this state.
                     action["outcome"] = "fix_failed_at_add"
                     fixes_failed += 1
-                    restore_args: dict[str, Any] = {"name": name}
+                    restore_args: dict[str, Any] = dict(scope, name=name)
                     if version and version != "*":
                         restore_args["version"] = version
                     try:
@@ -516,8 +582,26 @@ async def _install_missing_handler(ctx: ToolContext, args: dict[str, Any]) -> st
                 action["outcome"] = "version_fixed"
                 fixes_applied += 1
             except Exception as exc:  # noqa: BLE001
-                action["outcome"] = "fix_failed_at_remove"
+                # A call that raised (a timeout, say) may or may not have
+                # taken effect. The project is not saved in a state nobody
+                # has checked.
+                fixes_failed += 1
                 action["fix_error"] = repr(exc)
+                action["outcome"] = (
+                    "fix_uncertain_after_remove" if removed else "fix_failed_at_remove")
+                present = await _reference_present(ctx, scope, remove_target, name)
+                action["original_reference_present"] = present["original"]
+                action["replacement_reference_present"] = present["replacement"]
+                action["warning"] = (
+                    "The call to {} '{}' did not come back ({}). The project "
+                    "was NOT saved. {}".format(
+                        "add" if removed else "remove", name, exc,
+                        "Its references could not be listed, so whether the "
+                        "reference is there is not known."
+                        if present["original"] is None else
+                        "The original reference is {} and a replacement is {}."
+                        .format("still there" if present["original"] else "gone",
+                                "there" if present["replacement"] else "not there")))
             actions.append(action)
             continue
 
@@ -549,20 +633,76 @@ async def _install_missing_handler(ctx: ToolContext, args: dict[str, Any]) -> st
         saved_after = save_result.status == "ok"
 
     # Step 3: re-diagnose
-    post_diag = await ctx.ipc.call("library.diagnose", {}, timeout_s=30.0)
-    post_missing = (post_diag.data or {}).get("missing", []) if post_diag.status == "ok" else []
+    verify_error = None
+    try:
+        post_diag = await ctx.ipc.call("library.diagnose", dict(scope), timeout_s=30.0)
+        if post_diag.status != "ok":
+            verify_error = post_diag.error or "library.diagnose failed"
+    except Exception as exc:  # noqa: BLE001
+        post_diag = None
+        verify_error = repr(exc)
+    verified = verify_error is None
+    post_missing = (post_diag.data or {}).get("missing", []) if verified else None
 
     installed_count = sum(1 for a in actions if a.get("outcome") == "installed")
-    return format_result({
-        "status": "ok",
+    out: dict[str, Any] = {
+        # Without the second diagnosis nobody has looked at the result, and
+        # "0 missing" would be a guess.
+        "status": "ok" if verified else "unverified",
         "before_missing_count": len(missing),
-        "after_missing_count": len(post_missing),
+        "after_missing_count": len(post_missing) if verified else None,
         "installed_count": installed_count,
         "fixes_applied": fixes_applied,
         "saved_after_fix": saved_after,
         "actions": actions,
-        "post_diagnostics": post_diag.data if post_diag.status == "ok" else None,
-    })
+        "post_diagnostics": post_diag.data if verified else None,
+    }
+    if not verified:
+        out["verify_error"] = verify_error
+        out["note"] = (
+            "The libraries could not be diagnosed again after the changes, so "
+            "how many are still missing is not known. Run library.diagnose.")
+    return format_result(out)
+
+
+def _same_vendor(a: str, b: str) -> bool:
+    """Two spellings of a vendor name, as a folder and as CODESYS shows it."""
+    def squash(s: str) -> str:
+        return _re.sub(r"[^a-z0-9]+", "", (s or "").lower())
+    return squash(a) == squash(b)
+
+
+def _layout_vendor(match: dict) -> str:
+    """The vendor a file's path states, when the file lies in a
+    Vendor/Name/Version folder as in a library repository. Elsewhere the
+    folder above says nothing about the vendor, and this is ''."""
+    parts = _Path(match.get("path") or "").parts
+    if len(parts) < 4:
+        return ""
+    version, name, vendor = parts[-2], parts[-3], parts[-4]
+    if not _re.match(r"^\d+(\.\d+)*$", version):
+        return ""
+    if _normalize(name) != _normalize(match.get("name") or ""):
+        return ""
+    return vendor
+
+
+async def _reference_present(ctx: ToolContext, scope: dict, original: str,
+                             name: str) -> dict[str, Any]:
+    """Whether the project still lists `original`, and whether it lists any
+    reference to `name`. Both None when the list cannot be had."""
+    try:
+        listed = await ctx.ipc.call("library.list_project", dict(scope), timeout_s=30.0)
+    except Exception:  # noqa: BLE001
+        return {"original": None, "replacement": None}
+    if listed.status != "ok" or not isinstance(listed.data, dict):
+        return {"original": None, "replacement": None}
+    names = [str(r.get("name") or "") for r in (listed.data.get("references") or [])
+             if isinstance(r, dict)]
+    has_original = original in names
+    others = [n for n in names if n != original
+              and _normalize(n.split(",")[0]) == _normalize(name)]
+    return {"original": has_original, "replacement": bool(others)}
 
 
 REGISTRY.register(ToolSpec(
@@ -584,7 +724,8 @@ REGISTRY.register(ToolSpec(
         "Returns per-entry actions so the caller can see exactly what "
         "happened: `installed`, `version_fixed`, `version_mismatch_on_disk`, "
         "`not_found`, `install_failed`, `fix_failed_at_remove`, "
-        "`fix_failed_at_add`, `candidate_found_not_installed`. The summary "
+        "`fix_failed_at_add`, `fix_uncertain_after_remove`, `vendor_mismatch`, "
+        "`candidate_found_not_installed`. The summary "
         "fields `installed_count` and `fixes_applied` count those outcomes."
     ),
     input_schema={
@@ -631,6 +772,14 @@ REGISTRY.register(ToolSpec(
                 "type": "array",
                 "items": {"type": "string"},
                 "description": "Override default library search paths.",
+            },
+            "application": {
+                "type": "string",
+                "description": (
+                    "Which application's Library Manager, as "
+                    "Device/Application. Needed only when the project has "
+                    "several applications."
+                ),
             },
         },
         "additionalProperties": False,
@@ -688,6 +837,14 @@ REGISTRY.register(ToolSpec(
         "type": "object",
         "properties": {
             **_proj_arg(),
+            "application": {
+                "type": "string",
+                "description": (
+                    "Which application's Library Manager, as "
+                    "Device/Application. Needed only when the project has "
+                    "several applications."
+                ),
+            },
         },
         "additionalProperties": False,
     },

@@ -433,6 +433,7 @@ def op_set_parameter(args):
         raise RuntimeError("device.set_parameter: 'value' is required.")
     new_value = args.get("value")
     target_cid = args.get("connector")
+    matches = []
     for cid, p in _iter_device_params(dev):
         try:
             pname = str(p.name)
@@ -442,6 +443,19 @@ def op_set_parameter(args):
             continue
         if target_cid is not None and cid != str(target_cid):
             continue
+        matches.append((cid, p))
+    connectors = []
+    for cid, p in matches:
+        if cid not in connectors:
+            connectors.append(cid)
+    if target_cid is None and len(connectors) > 1:
+        # Which one is first depends on the order CODESYS lists them in.
+        raise RuntimeError(
+            "device.set_parameter: nothing was changed. '%s' has a parameter "
+            "called %r on several connectors (%s). Pass 'connector' with the "
+            "one that is meant; device.parameters shows each with its value."
+            % (h._safe_name(dev), name, ", ".join(str(c) for c in connectors)))
+    for cid, p in matches:
         before = str(getattr(p, "value", ""))
         p.value = new_value
         after = str(getattr(p, "value", ""))
@@ -1037,8 +1051,37 @@ def _check_io_variable(proj, variable):
     parts = [re.sub(r"\[.*$", "", p) for p in variable.split(".")]
     if len(parts) == 1 or len(parts) > 3:
         return None          # a new variable, or too deep to check from text
+    everything = h.walk_textual(proj)
+
+    def called(n):
+        return [o for p, o in everything if h._safe_name(o).lower() == n.lower()]
+
     owner, name = parts[-2], parts[-1]
-    owners = [o for p, o in h.walk_textual(proj) if h._safe_name(o).lower() == owner.lower()]
+    owners = called(owner)
+    if len(parts) == 3:
+        if owners:
+            # Application.Object.variable: the object has to be in that
+            # application, not just somewhere in the project.
+            # An object outside every application (the POUs view) is seen
+            # from each of them, so it counts for any application there is.
+            apps = [h._safe_name(a).lower() for a in h.find_applications(proj)]
+
+            def reached(o):
+                above = [s.lower() for s in h.tree_path(o).split("/")[:-1]]
+                if parts[0].lower() in above:
+                    return True
+                return parts[0].lower() in apps and not [s for s in above if s in apps]
+            inside = [o for o in owners if reached(o)]
+            if not inside:
+                return ("'%s' has no '%s' (needed for '%s'). '%s' is at %s"
+                        % (parts[0], owner, variable, owner,
+                           ", ".join(h.tree_path(o) for o in owners)))
+            owners = inside
+        else:
+            # Object.instance.member: the instance has to be declared in
+            # the object. Its members are the build's to check.
+            owner, name = parts[0], parts[1]
+            owners = called(owner)
     if not owners:
         return "'%s' was not found in the project (needed for '%s')" % (owner, variable)
     for o in owners:
@@ -1113,18 +1156,31 @@ def op_map_io(args):
         return {"device": h.tree_path(dev), "dry_run": True, "changed_nothing": True,
                 "mappings": result}
     done = []
+    rejected = None
     try:
         for row, variable in plan:
+            rejected = row["channel"]
             row["_mapping"].variable = variable
             done.append(row)
     except Exception as exc:
-        for row in done:
+        stuck = []
+        for earlier in done:
             try:
-                row["_mapping"].variable = row["variable"] or ""
+                earlier["_mapping"].variable = earlier["variable"] or ""
             except Exception:
-                pass
+                stuck.append(earlier["channel"])
+                continue
+            now = _g(earlier["_mapping"], "variable", None)
+            if (str(now) if now else "") != (earlier["variable"] or ""):
+                stuck.append(earlier["channel"])
+        if stuck:
+            raise RuntimeError(
+                "device.map_io: CODESYS rejected the mapping of '%s': %s. The "
+                "mappings made before it could not all be put back. These "
+                "channels still carry the new mapping: %s. Check them with "
+                "device.io_channels." % (rejected, exc, ", ".join(stuck)))
         raise RuntimeError("device.map_io: nothing was changed. CODESYS rejected "
-                           "the mapping of '%s': %s" % (row["channel"], exc))
+                           "the mapping of '%s': %s" % (rejected, exc))
     for item, (row, variable) in zip(result, plan):
         now = _g(row["_mapping"], "variable", None)
         item["variable"] = str(now) if now else None

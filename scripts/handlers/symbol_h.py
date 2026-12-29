@@ -181,6 +181,17 @@ def op_set(args):
         raise RuntimeError(
             "symbol.set: 'names' is empty, so nothing was changed. Leave out "
             "'name' and 'names' to mark the whole object.")
+    if names is not None:
+        for n in names:
+            if n is None or not str(n).strip():
+                raise RuntimeError(
+                    "symbol.set: 'names' has an empty entry, so nothing was "
+                    "changed. Give each variable by name.")
+    elif args.get("name") is not None and not str(args.get("name")).strip():
+        # An empty name is not "the whole object" either.
+        raise RuntimeError(
+            "symbol.set: 'name' is empty, so nothing was changed. Leave out "
+            "'name' and 'names' to mark the whole object.")
     if not names:
         names = [args.get("name")] if args.get("name") else [None]
     try:

@@ -311,7 +311,7 @@ def plan_rename(proj, obj, variable, old, new_name):
         buckets = {"impl": [], "decl": []}
         for r in rows:
             part = "impl" if (r["column"] is not None and impl_obj is not None) else "decl"
-            buckets[part].append((r["line"], r["column"] if part == "impl" else None))
+            buckets[part].append((r["line"], r["column"]))
         for part, text_obj in (("decl", decl_obj), ("impl", impl_obj)):
             spots = buckets[part]
             if not spots:
@@ -327,6 +327,18 @@ def plan_rename(proj, obj, variable, old, new_name):
             # The object that declares the variable holds the plain name;
             # anywhere else a plain declaration of the same name is a local.
             owner = (not variable) or guid == own_guid
+            if part == "decl":
+                # A column the compiler gives for a declaration is used
+                # when the name really is there: it tells A.x from B.x on
+                # one line. Otherwise the line alone has to do.
+                rows_of_text = before.replace("\r\n", "\n").split("\n")
+                exact = []
+                for line_no, column in spots:
+                    held = ""
+                    if column is not None and 1 <= line_no <= len(rows_of_text):
+                        held = rows_of_text[line_no - 1][column - 1:column - 1 + len(old)]
+                    exact.append((line_no, column if held.lower() == old.lower() else None))
+                spots = exact
             after, bad = h.rename_at(before, old, new_name, spots, part, owner)
             if bad:
                 problems.extend("%s (%s): %s" % (path, part, b) for b in bad)

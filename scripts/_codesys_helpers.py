@@ -351,6 +351,19 @@ def resolve_project(args):
 _TYPEGUID_TASK_REFERENCE = "413e2a7d-adb1-4d2c-be29-6ae6e4fab820"
 
 
+_KIND_RE = re.compile(
+    r"^\s*(?:\{[^}]*\}\s*)*(PROGRAM|FUNCTION_BLOCK|FUNCTION|INTERFACE|METHOD|"
+    r"PROPERTY|ACTION|TYPE|VAR_GLOBAL|UNION|STRUCT)\b", re.IGNORECASE)
+
+
+def declared_kind(decl_text):
+    """PROGRAM, FUNCTION_BLOCK, ... as the declaration states it, or None.
+    Comments and pragmas ahead of the keyword are skipped."""
+    code = blank_comments_and_strings(decl_text or "")
+    m = _KIND_RE.match(code)
+    return m.group(1).upper() if m else None
+
+
 def _is_textual(obj):
     """A textual code-bearing object exposes textual_declaration and/or
     textual_implementation. POUs, DUTs, GVLs match; task references and
@@ -1452,15 +1465,24 @@ def series_summary(values):
     return out
 
 
-def walk_textual(root):
-    """Every object under `root` that carries text, as (path, object)."""
+def walk_textual(root, unread=None):
+    """Every object under `root` that carries text, as (path, object).
+
+    Children that cannot be listed are written into `unread` (a list of
+    {object, error}) when one is given. A caller that stores or changes
+    what it finds has to pass one: without it a failed read looks the
+    same as a place with nothing in it.
+    """
     out = []
 
     def visit(o, path):
         try:
             children = list(o.get_children(False))
-        except Exception:
+        except Exception as exc:
             children = []
+            if unread is not None:
+                unread.append({"object": path or "(project)",
+                               "error": str(exc)[:200]})
         for ch in children:
             name = _safe_name(ch)
             here = path + "/" + name if path else name
@@ -1618,6 +1640,10 @@ def rename_at(text, old, new, spots, part="impl", owner=True):
     lines = (text or "").replace("\r\n", "\n").split("\n")
     edits, problems = set(), []
     hits = None
+    asked = {}
+    for line_no, column in spots:
+        if column is None:
+            asked[line_no] = asked.get(line_no, 0) + 1
     for line_no, column in spots:
         if line_no < 1 or line_no > len(lines):
             problems.append("line %d does not exist" % line_no)
@@ -1635,6 +1661,21 @@ def rename_at(text, old, new, spots, part="impl", owner=True):
                     on_line = plain
                 elif [x for x in plain if x.get("kind") == "declaration"]:
                     on_line = qualified
+            if len(on_line) > asked.get(line_no, 0):
+                # More places than the compiler named. Reached through
+                # different qualifiers (A.x and B.x) they are different
+                # variables, and nothing here says which one is meant.
+                reached = set(_qualifier_before(lines[line_no - 1], x["column"])
+                              for x in on_line)
+                if len(reached) > 1:
+                    message = ("line %d holds '%s' %d times (through %s) and the "
+                               "compiler names %d without saying which"
+                               % (line_no, old, len(on_line),
+                                  ", ".join(sorted(q or "no qualifier" for q in reached)),
+                                  asked.get(line_no, 0)))
+                    if message not in problems:
+                        problems.append(message)
+                    continue
             for x in on_line:
                 edits.add((line_no, x["column"]))
             continue
@@ -1650,6 +1691,16 @@ def rename_at(text, old, new, spots, part="impl", owner=True):
         line = lines[line_no - 1]
         lines[line_no - 1] = line[:column - 1] + new + line[column - 1 + len(old):]
     return ("\r\n" if crlf else "\n").join(lines), []
+
+
+_QUALIFIER_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)(?:\[[^\]]*\])?\s*\.\s*$")
+
+
+def _qualifier_before(line, column):
+    """The name in front of the dot before `column` (from 1), lower case:
+    'a' for the x in `A.x`. '' when the identifier stands alone."""
+    m = _QUALIFIER_RE.search(line[:column - 1])
+    return m.group(1).lower() if m else ""
 
 
 def parse_location(text):
@@ -1668,6 +1719,17 @@ def parse_location(text):
 
 def _quoted(text):
     return len(text) >= 2 and text[0] in ("'", '"') and text[-1] == text[0]
+
+
+_STRING_PREFIX_RE = re.compile(r"^W?STRING#", re.IGNORECASE)
+
+
+def _string_text(text):
+    """What is inside the quotes of 'abc', STRING#'abc' or WSTRING#"abc".
+    None when `text` is not a string literal."""
+    m = _STRING_PREFIX_RE.match(text)
+    body = text[m.end():] if m else text
+    return body[1:-1] if _quoted(body) else None
 
 
 def plain_value(value):
@@ -1726,11 +1788,13 @@ def values_match(actual, expected, tolerance=0.0):
     if isinstance(expected, bool):
         expected = "TRUE" if expected else "FALSE"
     raw_a, raw_e = str(actual).strip(), str(expected).strip()
-    if _quoted(raw_a):
-        return raw_a[1:-1] == (raw_e[1:-1] if _quoted(raw_e) else raw_e)
-    if _quoted(raw_e):
+    text_a, text_e = _string_text(raw_a), _string_text(raw_e)
+    if text_a is not None:
+        # A string, with or without its STRING# in front: text, as it is.
+        return text_a == (text_e if text_e is not None else raw_e)
+    if text_e is not None:
         # The expected side is a string and the controller's value is not.
-        return plain_value(raw_a) == raw_e[1:-1]
+        return plain_value(raw_a) == text_e
     a, e = plain_value(actual), plain_value(expected)
     bound = abs(float(tolerance or 0.0))
     ia, ie = _as_int(a), _as_int(e)
