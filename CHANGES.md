@@ -4,6 +4,8 @@
 
 ### Fixes to edits, simulation tests and exports
 
+- `codesys.online.test` checks a case's final expectations even when it
+  also has explicit steps. Previously those assertions were skipped (#50).
 - An edit stops when the text it would change cannot be read.
   `codesys.pou.add_variable`, `codesys.pou.replace_text`, `codesys.symbol.set`
   and the rename tools used to carry on with an empty text and could write

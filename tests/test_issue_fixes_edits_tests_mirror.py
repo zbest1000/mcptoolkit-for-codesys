@@ -179,6 +179,27 @@ def _one_case(expect, **more):
 
 
 class TestOnlineTest:
+    def test_case_expectations_after_steps(self, online):
+        online({"P.x": "FALSE"})
+        out = online_h.op_test(_one_case({"P.x": True}, steps=[{"cycles": 0}]))
+        assert out["all_passed"] is False
+        assert out["cycles_run"] == 0
+        assert out["cases"][0]["failures"] == [
+            {"step": 1, "expression": "P.x", "expected": True, "actual": "FALSE"}
+        ]
+
+    def test_case_expectations_do_not_replace_step_checks(self, online):
+        online({"P.x": "FALSE", "P.n": "REAL#1.1"})
+        step = {"cycles": 0, "expect": {"P.x": True}}
+        out = online_h.op_test(_one_case({"P.n": 1}, steps=[step], tolerance=0.2))
+        assert [f["expression"] for f in out["cases"][0]["failures"]] == ["P.x"]
+
+    def test_final_expectation_uses_the_last_step_number(self, online):
+        online({"P.x": "FALSE"})
+        steps = [{"cycles": 0}, {"cycles": 0, "expect": {"P.x": False}}]
+        out = online_h.op_test(_one_case({"P.x": True}, steps=steps))
+        assert out["cases"][0]["failures"][0]["step"] == 2
+
     def test_large_whole_numbers(self, online):
         online({"G.n": "LINT#9007199254740993"})
         out = online_h.op_test(_one_case({"G.n": "9007199254740992"}))

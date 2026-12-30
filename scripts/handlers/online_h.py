@@ -803,6 +803,10 @@ def op_test(args):
                     op_single_cycle(dict(args, cycles=cycles))
                     cycles_total += cycles
                 failures.extend(mismatches(step, case, number))
+            # The shorthand case was already checked as its only step.
+            # Explicit steps can also have a final, case-wide assertion.
+            if case.get("steps") and case.get("expect"):
+                failures.extend(mismatches(case, case, len(steps) - 1))
         except Exception as exc:  # noqa: BLE001
             error = str(exc)[:400]
         ok = not failures and error is None
