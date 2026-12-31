@@ -201,14 +201,14 @@ def render() -> str:
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>mcptoolkit-for-codesys: drive the CODESYS IDE from an AI assistant</title>
-<meta name="description" content="An open source Model Context Protocol server that lets Claude and other AI assistants work in the CODESYS V3.5 PLC programming environment.">
+<meta name="description" content="An open source Model Context Protocol server that lets any AI assistant or agent work in the CODESYS V3.5 PLC programming environment.">
 <style>{CSS}</style>
 </head>
 <body>
 <header>
 <h1>Let an AI assistant work in CODESYS</h1>
 <p class="lead">mcptoolkit-for-codesys is an open source Model Context Protocol
-server. It lets Claude, or any MCP client, open projects, write PLC code,
+server. It lets any AI agent or MCP client open projects, write PLC code,
 build, configure devices and talk to a running controller in CODESYS V3.5,
 while you watch it happen in the IDE.</p>
 <div class="actions">

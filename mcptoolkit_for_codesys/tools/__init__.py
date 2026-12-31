@@ -26,6 +26,9 @@ class ToolContext:
     ipc: IpcClient
     install: CodesysInstall
     manager: WatcherManager
+    # The server's review core (review.Review). None in tests that do not
+    # need it: the review tools then make one on the same workdir.
+    review: Any = None
 
 
 ToolHandler = Callable[[ToolContext, dict[str, Any]], Awaitable[str]]
@@ -38,6 +41,10 @@ ToolHandler = Callable[[ToolContext, dict[str, Any]], Awaitable[str]]
 # picture is reviewable in one place; the test suite guards these sets against
 # typos and against drift as tools are added/renamed.
 
+# A pause (pause.py) refuses every tool that is NOT in _READ_ONLY. A new tool
+# is therefore held during a pause until it is listed here, and listing a
+# tool here that changes anything would let it through a pause.
+#
 # Tools that only QUERY state — no change to project, IDE, or device. Note a
 # tool that writes a file to disk (e.g. *.export_xml, *.save_archive) is NOT
 # read-only: it modifies the filesystem.
@@ -71,6 +78,8 @@ _READ_ONLY = {
     "codesys.visu.element_properties", "codesys.visu.settings",
     "codesys.textlist.list", "codesys.textlist.read", "codesys.imagepool.read",
     "codesys.alarm.read", "codesys.trend.read", "codesys.pou.read_diagram",
+    # The assistant may look at the review; deciding is the user's.
+    "codesys.review.changes", "codesys.review.status",
 }
 
 # Irreversible or physically-actuating tools. Mirrors online.py's confirm-gated
@@ -263,3 +272,4 @@ from . import batch  # noqa: E402, F401
 from . import visu  # noqa: E402, F401
 from . import hmi  # noqa: E402, F401
 from . import graph  # noqa: E402, F401
+from . import review  # noqa: E402, F401

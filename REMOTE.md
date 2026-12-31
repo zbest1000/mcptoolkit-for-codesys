@@ -1,9 +1,9 @@
-# Remote setup: Claude and CODESYS on different machines (SSH)
+# Remote setup: the AI assistant and CODESYS on different machines (SSH)
 
-This covers the case where Claude runs on one PC ("PC-A") and CODESYS plus
+This covers the case where the assistant runs on one PC ("PC-A") and CODESYS plus
 this server run on another PC ("PC-B") on the same network. You drive CODESYS
-on PC-B from Claude on PC-A over SSH. If you're sitting at PC-B, you can
-watch the IDE on its screen while Claude operates it.
+on PC-B from the assistant on PC-A over SSH. If you're sitting at PC-B, you can
+watch the IDE on its screen while the assistant operates it.
 
 If everything runs on one machine, you don't need this. See [SETUP.md](SETUP.md).
 
@@ -15,9 +15,9 @@ command to `ssh`, that subprocess becomes an SSH session that runs the server on
 PC-B and pipes the JSON-RPC stream back to PC-A:
 
 ```
-  PC-A (Claude)                         PC-B (CODESYS machine)
+  PC-A (AI assistant)                   PC-B (CODESYS machine)
   ┌─────────────┐   ssh (stdin/stdout)  ┌──────────────────────────────┐
-  │ Claude      │──────────────────────▶│ launcher .cmd = MCP server    │
+  │ AI assistant│──────────────────────▶│ launcher .cmd = MCP server    │
   │  client     │   MCP JSON-RPC        │        │ file IPC              │
   └─────────────┘                       │        ▼                      │
                                         │ CODESYS.exe + watcher.py      │
@@ -34,14 +34,14 @@ On Windows, a process started by the SSH service runs in a non-interactive
 session, so a CODESYS that the SSH-launched server *spawns* will not appear
 on PC-B's physical screen.
 
-So if you want to watch the IDE on PC-B while Claude drives it:
+So if you want to watch the IDE on PC-B while the assistant drives it:
 
 1. Start CODESYS on PC-B yourself first, in your normal logged-in desktop
    (use the `start-codesys-visible` helper below). It opens visibly.
-2. When Claude connects over SSH, the server adopts that already-running
+2. When the assistant connects over SSH, the server adopts that already-running
    instance (they share a workdir) instead of spawning a hidden one. You see
    every action happen live, and you're there to answer any IDE prompt.
-3. Closing Claude leaves your IDE running, because an adopted watcher is not stopped on
+3. Closing the assistant's program leaves your IDE running, because an adopted watcher is not stopped on
    disconnect (v0.2.1+). Close CODESYS yourself when you're done.
 
 If you don't need to see the IDE, skip step 1 and add `--headless` to the
@@ -71,7 +71,7 @@ launcher. The server will run CODESYS UI-less inside the SSH session.
    Both the launcher and the visible-start helper must use the same
    `--workdir`, or the server won't find the instance to adopt.
 
-### On PC-A (the Claude machine)
+### On PC-A (the assistant's machine)
 
 Add this to your client config (for Claude Desktop,
 `%APPDATA%\Claude\claude_desktop_config.json`):
@@ -95,9 +95,9 @@ Add this to your client config (for Claude Desktop,
 ## Daily use (IDE visible on PC-B)
 
 1. **PC-B:** run `start-codesys-visible.cmd`. CODESYS opens on screen (~60 to 90 s).
-2. **PC-A:** open Claude and use a CODESYS tool. The server adopts the visible
+2. **PC-A:** open your assistant and use a CODESYS tool. The server adopts the visible
    instance and you watch it work on PC-B.
-3. **Done:** quitting Claude leaves CODESYS running. Close it yourself when
+3. **Done:** quitting it leaves CODESYS running. Close it yourself when
    finished. The server never closes a CODESYS that you started, also not
    when it stops answering: it reports that and leaves it to you.
 

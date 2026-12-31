@@ -9,7 +9,7 @@ freeze it:
    waits for someone to click, but with an AI driving it, nobody is there.
 2. A **wedged operation**: something that should take seconds but hangs.
 
-When Claude is operating CODESYS, often without a person watching, the system has
+When the assistant is operating CODESYS, often without a person watching, the system has
 to detect and handle these by itself. The sections below say how, and why each piece exists.
 
 ## Heartbeat and liveness

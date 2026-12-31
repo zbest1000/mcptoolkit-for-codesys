@@ -1,0 +1,22 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.zbest1000/mcptoolkit-for-codesys",
+  "title": "MCP Toolkit for CODESYS",
+  "description": "CODESYS MCP server for any AI agent: ST, ladder, FBD, SFC, CFC, HMI, online, remote IDE over SSH.",
+  "repository": {
+    "url": "https://github.com/zbest1000/mcptoolkit-for-codesys",
+    "source": "github"
+  },
+  "websiteUrl": "https://zbest1000.github.io/mcptoolkit-for-codesys/",
+  "version": "0.3.0",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "mcptoolkit-for-codesys",
+      "version": "0.3.0",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}

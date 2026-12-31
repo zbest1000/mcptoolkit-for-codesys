@@ -502,6 +502,7 @@ def _load_handler_modules():
         "handlers.visu_h",
         "handlers.hmi_h",
         "handlers.graph_h",
+        "handlers.review_h",
     ]
     for m in modules:
         try:
@@ -621,12 +622,40 @@ def _dispatch(cmd):
                         "elapsed_ms": int((time.time() - started) * 1000)})
         return refused
 
+    # A command that gives way (`_yield`) is not run while a handler holds
+    # something open for another host: the review page must not end a
+    # write that a server is still comparing.
+    gave_way = bool(args.get("_yield"))
+    if gave_way:
+        args = dict(args)
+        del args["_yield"]
+        waiting = _registry.run_hooks(_registry.HOLDING, (), log_error)
+        if waiting:
+            return {
+                "id": cmd_id,
+                "status": "error",
+                "data": {},
+                "error": waiting[0],
+                "error_kind": "WriteHeld",
+                "elapsed_ms": int((time.time() - started) * 1000),
+            }
+
+    # What a handler left open for a second command that never came is
+    # settled first, and this command's result says so. A command that
+    # gave way is not told: the sentence waits for one that does not.
+    unfinished = _registry.run_hooks(_registry.BEFORE, (op, args, gave_way), log_error)
+    for text in unfinished:
+        log_warn(text)
+
     try:
         data = fn(args)
+        data = data if isinstance(data, dict) else {"value": data}
+        if unfinished:
+            data["unfinished_writes"] = unfinished
         return {
             "id": cmd_id,
             "status": "ok",
-            "data": data if isinstance(data, dict) else {"value": data},
+            "data": data,
             "error": None,
             "error_kind": None,
             "elapsed_ms": int((time.time() - started) * 1000),
@@ -637,7 +666,7 @@ def _dispatch(cmd):
         return {
             "id": cmd_id,
             "status": "error",
-            "data": {},
+            "data": {"unfinished_writes": unfinished} if unfinished else {},
             "error": tb,
             "error_kind": "HandlerException",
             "elapsed_ms": int((time.time() - started) * 1000),
@@ -924,6 +953,7 @@ def main():
                 system.delay(_POLL_DELAY_MS)  # noqa: F821
             else:
                 _write_heartbeat("idle")  # throttled
+                _registry.run_hooks(_registry.IDLE, (), log_error)
                 system.delay(_IDLE_DELAY_MS)  # noqa: F821
         except KeyboardInterrupt:
             log_warn("KeyboardInterrupt: exiting watcher.")
@@ -932,6 +962,9 @@ def main():
             log_error("watcher loop exception:\n" + traceback.format_exc())
             system.delay(500)  # noqa: F821
 
+    # Nothing a handler holds open outlives the watcher.
+    for text in _registry.run_hooks(_registry.STOPPING, (), log_error):
+        log_warn(text)
     log_info("watcher exiting cleanly.")
     if quit_ide:
         # With the UI, CODESYS stays open after the script ends. The host that

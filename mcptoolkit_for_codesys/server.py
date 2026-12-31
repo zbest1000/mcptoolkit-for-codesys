@@ -7,6 +7,7 @@ Run via:
     mcptoolkit-for-codesys --workdir <dir>  # override IPC dir
     mcptoolkit-for-codesys --sp 22          # pin a specific CODESYS service pack
     mcptoolkit-for-codesys setup            # add the server to the MCP clients on this PC
+    mcptoolkit-for-codesys pause on|off     # hold the assistant back, or let it go on
 
 Env vars:
     MCPTOOLKIT_WORKDIR   directory for commands/ + results/ (default: %TEMP%/mcptoolkit-for-codesys)
@@ -21,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import logging
 import os
 import sys
@@ -32,7 +34,7 @@ from mcp.server.stdio import stdio_server
 from mcp.types import TextContent, Tool
 
 from . import __version__
-from .ipc import IpcClient, IpcTimeout, WatcherDied
+from .ipc import IpcClient, IpcTimeout, WatcherDied, last_gate
 from .watcher_manager import (
     WatcherManager,
     WatcherUnresponsive,
@@ -40,9 +42,12 @@ from .watcher_manager import (
     pick_install,
 )
 from .tools import REGISTRY, ToolContext, error_envelope
+from . import pause as _pause
 from . import plc_access
+from . import review as _review
 from .file_access import FileAccess, parse_allowed
 from .tools.batch import BATCH_TOOL, run_batch
+from .tools import review as _review_tools
 from . import resources as _resources
 
 
@@ -181,6 +186,19 @@ def _build_parser() -> argparse.ArgumentParser:
              "for every call. Also MCPTOOLKIT_UNLOCK_MINUTES.",
     )
     p.add_argument(
+        "--pause", action="store_true",
+        help="Start paused: the tools that change the project, the controller "
+             "or files are refused until `mcptoolkit-for-codesys pause off`. "
+             "Without this switch the server keeps the pause state it finds "
+             "in the workdir. Also MCPTOOLKIT_PAUSE=1.",
+    )
+    p.add_argument(
+        "--no-review", action="store_true",
+        help="Do not take a review baseline when a project is opened or "
+             "before the first change. The review tools still work; the "
+             "person starts a baseline from the workspace page.",
+    )
+    p.add_argument(
         "--startup-timeout",
         type=_positive_float,
         default=None,
@@ -224,6 +242,112 @@ INSTALL_ERROR_ADVICE = (
     "profile lives under AdditionalFolders, point CODESYS_PROFILE at it there "
     "-- the additional folder is derived from that path."
 )
+
+
+# After these a project is open that the review may have no baseline for.
+OPENS_A_PROJECT = frozenset({
+    "codesys.project.open", "codesys.project.create", "codesys.project.create_standard",
+})
+
+
+SAVES_AS = "codesys.project.save_as"
+
+
+async def before_change(review: Any, tool: str, arguments: dict[str, Any] | None,
+                        auto_baseline: bool = True) -> dict[str, Any]:
+    """What comes before a tool that is not read-only runs.
+
+    The review baseline is taken when the open project has none, so the
+    change is compared with how the project stood before it: a project
+    the user opened in CODESYS has no baseline until then. Before a save
+    under another path, the path the project has now is read, so the
+    review state can go with it. Never fails the call. The answer goes to
+    after_change."""
+    out: dict[str, Any] = {}
+    if review is None or tool in OPENS_A_PROJECT:
+        return out
+    target = (arguments or {}).get("project_path")
+    try:
+        if tool == SAVES_AS:
+            out["project_was"] = await review.project_now(target)
+        if auto_baseline:
+            taken = await review.ensure_baseline(target)
+            if taken:
+                out["review"] = taken
+    except _review.ReviewError as exc:
+        if not exc.extra.get("no_project"):
+            out["problem"] = str(exc)
+    except Exception as exc:  # noqa: BLE001 -- the tool runs either way
+        log.exception("review baseline before %s", tool)
+        out["problem"] = "%s: %s" % (type(exc).__name__, exc)
+    return out
+
+
+def protected_paths(workdir: Path) -> list[Path]:
+    """What in the workdir belongs to the user alone: the pause state and
+    the review store. The tools that write files are kept out of them."""
+    return [_pause.pause_file(workdir), Path(workdir) / _review.STORE]
+
+
+async def after_change(workdir: Path, review: Any, tool: str, arguments: dict[str, Any],
+                       payload: str, auto_baseline: bool = True,
+                       before: dict[str, Any] | None = None) -> str:
+    """What follows a call of a tool that is not read-only: it goes into
+    the journal. When it opened a project the review baseline is taken or
+    found, when it saved the project under another path the review state
+    is carried over to that path, and the result says which. `before` is
+    what before_change answered. Never fails the call."""
+    before = before or {}
+    try:
+        parsed = json.loads(payload)
+    except ValueError:
+        parsed = None
+    failed = isinstance(parsed, dict) and (
+        parsed.get("status") == "error" or bool(parsed.get("error_kind")))
+    if isinstance(parsed, dict) and parsed.get("error_kind") == _pause.PAUSED:
+        # Refused at the last gate. The refusal is in the journal already.
+        return payload
+    try:
+        _review.note_tool(workdir, tool, arguments, "failed" if failed else "ok")
+    except Exception:  # noqa: BLE001 -- the journal must not break a tool
+        log.exception("journal")
+    if not isinstance(parsed, dict):
+        return payload
+    said = None
+    if before.get("review"):
+        # Taken before the call, whether the call then worked or not.
+        said = before["review"]
+    elif before.get("problem") and not failed and auto_baseline:
+        said = {"baseline": "not taken", "problem": before["problem"]}
+    try:
+        if failed:
+            pass
+        elif tool == SAVES_AS:
+            data = parsed.get("data") if isinstance(parsed.get("data"), dict) else {}
+            summary = data.get("project") if isinstance(data.get("project"), dict) else {}
+            new = summary.get("path") or data.get("saved_as") or (arguments or {}).get("new_path")
+            old = before.get("project_was")
+            if not old:
+                said = {"baseline": "not carried over",
+                        "problem": "The path the project had before it was saved could not "
+                                   "be read%s, so its review baseline stayed with the old "
+                                   "path. The new path has no baseline."
+                                   % (" (%s)" % before["problem"] if before.get("problem") else "")}
+            else:
+                said = review.moved(old, new) or said
+        elif auto_baseline and tool in OPENS_A_PROJECT:
+            said = await review.opened()
+    except _review.ReviewError as exc:
+        said = {"baseline": "not carried over" if tool == SAVES_AS else "not taken",
+                "problem": str(exc)}
+    except Exception as exc:  # noqa: BLE001 -- the project is open either way
+        log.exception("review baseline")
+        said = {"baseline": "not carried over" if tool == SAVES_AS else "not taken",
+                "problem": "%s: %s" % (type(exc).__name__, exc)}
+    if said is None:
+        return payload
+    parsed["review"] = said
+    return json.dumps(parsed, indent=2, default=str)
 
 
 def _timeout_envelope(message: str, diag: dict) -> str:
@@ -302,11 +426,24 @@ async def _serve(args: argparse.Namespace) -> None:
         timeout_scale=_resolve_timeout_scale(args.timeout_scale),
     )
     ipc.plc_policy = _plc_policy(args)
+    review = _review.Review(ipc)
     ctx = (
-        ToolContext(ipc=ipc, install=install, manager=manager)
+        ToolContext(ipc=ipc, install=install, manager=manager, review=review)
         if install is not None
         else None
     )
+    workdir = ipc.workdir
+    _review_tools.use_workdir(workdir)
+    if getattr(args, "pause", False) or os.environ.get("MCPTOOLKIT_PAUSE") == "1":
+        found = _pause.read(workdir)
+        if not found.held or found.problem:
+            _pause.set_pause(workdir, True, by="server start switch")
+    state = _pause.read(workdir)
+    if state.held:
+        log.warning("paused%s: tools that change anything are refused. "
+                    "`mcptoolkit-for-codesys pause off --workdir %s` ends it.",
+                    " (%s)" % state.problem if state.problem else "", workdir)
+    auto_baseline = not getattr(args, "no_review", False)
     if manager is not None:
         # A waiting call stops as soon as CODESYS is gone, and the dialog
         # guard only clicks while a call is waiting.
@@ -335,7 +472,10 @@ async def _serve(args: argparse.Namespace) -> None:
     access = FileAccess(
         parse_allowed(getattr(args, "allow_dir", None),
                       os.environ.get("MCPTOOLKIT_ALLOWED_DIRS")),
-        protected=[install.install_dir] if install is not None else None,
+        # The pause state and the review store are the user's. No tool
+        # that writes a file may write there.
+        protected=([install.install_dir] if install is not None else [])
+        + list(protected_paths(workdir)),
     )
     if access.restricted:
         log.info("file access limited to: %s", ", ".join(str(p) for p in access.allowed))
@@ -354,6 +494,13 @@ async def _serve(args: argparse.Namespace) -> None:
             return [TextContent(type="text", text=error_envelope(
                 "UnknownTool", f"Unknown tool: {name}",
             ))]
+        # A pause comes first: before file checks, and before CODESYS is
+        # started for a call that will not run. A batch is not asked as a
+        # whole; each of its calls comes through here.
+        held = _pause.holds(spec.name)
+        paused = _pause.check(workdir, spec.name, arguments)
+        if paused is not None:
+            return [TextContent(type="text", text=paused)]
         denied = access.check(spec.name, arguments)
         if denied:
             return [TextContent(type="text", text=error_envelope(
@@ -367,10 +514,22 @@ async def _serve(args: argparse.Namespace) -> None:
                 type(install_error).__name__, str(install_error),
                 advice=INSTALL_ERROR_ADVICE,
             ))]
+        before: dict[str, Any] = {}
         try:
             if spec.needs_watcher and manager is not None:
                 await manager.ensure_started()
-            payload = await spec.handler(ctx, arguments or {})
+            if not held:
+                payload = await spec.handler(ctx, arguments or {})
+            else:
+                if spec.needs_watcher and manager is not None:
+                    before = await before_change(review, spec.name, arguments, auto_baseline)
+                # The pause is asked once more just before the first command
+                # goes to CODESYS: this call may have waited since the gate
+                # above, and the person may have paused in that time.
+                with last_gate(lambda: _pause.check(workdir, spec.name, arguments)) as gate:
+                    payload = await spec.handler(ctx, arguments or {})
+                if gate.refusal is not None:
+                    payload = gate.refusal
         except WatcherUnresponsive as exc:
             return [TextContent(type="text", text=error_envelope(
                 "WatcherUnresponsive", str(exc),
@@ -407,6 +566,9 @@ async def _serve(args: argparse.Namespace) -> None:
                 type(exc).__name__, str(exc),
                 advice="Host-side tool error. See the message; retry or adjust arguments.",
             ))]
+        if held:
+            payload = await after_change(workdir, review, spec.name, arguments or {},
+                                         payload, auto_baseline, before)
         return [TextContent(type="text", text=payload)]
 
     # Background guard: auto-confirm the watcher's own modal dialogs (storage
@@ -426,6 +588,8 @@ async def _serve(args: argparse.Namespace) -> None:
 def main() -> None:
     if sys.argv[1:2] == ["operator"]:
         raise SystemExit(plc_access.operator_cli(sys.argv[2:]))
+    if sys.argv[1:2] == ["pause"]:
+        raise SystemExit(_pause.cli(sys.argv[2:]))
     if sys.argv[1:2] == ["setup"]:
         from .client_setup import setup_cli
 

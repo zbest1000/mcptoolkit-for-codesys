@@ -11,6 +11,8 @@ command. Reads tolerate the same on the way back.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import contextvars
 import itertools
 import json
 import os
@@ -20,6 +22,44 @@ from pathlib import Path
 from typing import Callable
 
 from .schemas import Command, Result
+
+# Set inside `IpcClient.together()`: the client whose commands this task
+# may send while the others wait.
+_TOGETHER: contextvars.ContextVar = contextvars.ContextVar("ipc_together", default=None)
+
+
+# Set by the server around a tool that changes something (see last_gate).
+_LAST_GATE: contextvars.ContextVar = contextvars.ContextVar("ipc_last_gate", default=None)
+
+
+class LastGate:
+    """Asked once, just before the first command of a tool call is written.
+
+    The server asks whether a pause is on when a tool call comes in. The
+    call may then wait: for CODESYS to start, for commands of another call
+    that belong together. A pause the person sets in that time is seen
+    here, at the last moment the host has, and the command is not sent.
+    Later commands of the same call are let through: a write that is held
+    for comparison has to be finished or taken back.
+    """
+
+    def __init__(self, ask: Callable[[], str | None]):
+        self.ask = ask
+        self.asked = False
+        # The refusal, as the JSON text of an error envelope, when there was one.
+        self.refusal: str | None = None
+
+
+@contextlib.contextmanager
+def last_gate(ask: Callable[[], str | None]):
+    """Commands sent inside this block pass `ask` first: it returns None,
+    or the error envelope the tool call gets in place of being run."""
+    gate = LastGate(ask)
+    mark = _LAST_GATE.set(gate)
+    try:
+        yield gate
+    finally:
+        _LAST_GATE.reset(mark)
 
 
 class IpcError(RuntimeError):
@@ -102,6 +142,9 @@ class IpcClient:
         # Ids of calls still waiting for their answer.
         self._waiting: set[str] = set()
         self._sequence = itertools.count()
+        # Held by `together()`. Made on first use: a lock belongs to the
+        # event loop it is first awaited in.
+        self._together_lock: asyncio.Lock | None = None
         # Set by the server: False once the CODESYS behind this workdir is
         # gone, so a waiting call can stop instead of sitting out its timeout.
         self.watcher_alive: Callable[[], bool] | None = None
@@ -118,6 +161,30 @@ class IpcClient:
         return "%020d-%06d-%s" % (
             time.time_ns(), next(self._sequence) % 1000000, uuid.uuid4().hex[:12],
         )
+
+    @contextlib.asynccontextmanager
+    async def together(self):
+        """Commands sent inside this block reach the watcher with no other
+        command of this client between them.
+
+        The watcher runs commands in the order they were written. A write
+        that is held for comparison and its finish are two commands; a
+        save, a build or another write between them would meet a project
+        that holds both the new program and the old one. Calls from other
+        tasks wait until the block ends, and are sent then.
+        """
+        if _TOGETHER.get() is self:
+            # Already inside such a block: its commands stay together.
+            yield self
+            return
+        if self._together_lock is None:
+            self._together_lock = asyncio.Lock()
+        async with self._together_lock:
+            mark = _TOGETHER.set(self)
+            try:
+                yield self
+            finally:
+                _TOGETHER.reset(mark)
 
     @property
     def busy(self) -> bool:
@@ -151,6 +218,25 @@ class IpcClient:
         return result
 
     async def _call_once(self, op: str, args: dict, timeout_s: float) -> Result:
+        lock = self._together_lock
+        if lock is not None and lock.locked() and _TOGETHER.get() is not self:
+            # Another task sends commands that belong together. Wait for it,
+            # then go on without giving way again before the command is
+            # written: nothing awaits between here and _write_command.
+            async with lock:
+                pass
+        gate = _LAST_GATE.get()
+        if gate is not None and not gate.asked and op != "pou.finish_diagram":
+            gate.asked = True
+            gate.refusal = gate.ask()
+            if gate.refusal is not None:
+                try:
+                    said = json.loads(gate.refusal)
+                except ValueError:
+                    said = {}
+                return Result(id="not-sent", status="error",
+                              error=str(said.get("error") or "The command was not sent."),
+                              error_kind=str(said.get("error_kind") or "Refused"))
         timeout_s = timeout_s * self.timeout_scale
         cmd = Command(
             id=self.new_id(),

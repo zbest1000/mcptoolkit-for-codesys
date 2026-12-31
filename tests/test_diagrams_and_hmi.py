@@ -118,15 +118,19 @@ class TestFbd:
         assert out.find(NS + "expression").text == "y"
         assert _refs(out) == [blocks[1].get("localId")]
 
-    def test_extra_outputs_are_wired_after_the_main_one(self):
+    def test_other_outputs_are_written_on_their_pins(self):
+        # As CODESYS exports them. A second wired output of a box made
+        # CODESYS stop behind an assertion dialog.
         fbd = _body(plcopen.fbd("P", [
             {"assign": "z", "expr": {"block": "TON", "instance": "t1",
                                      "inputs": {"IN": "c", "PT": "T#2S"},
                                      "outputs": {"ET": "et"}}}]), "FBD")
         outs = fbd.findall(NS + "outVariable")
-        assert [o.find(NS + "expression").text for o in outs] == ["z", "et"]
-        pins = [o.find(NS + "connectionPointIn")[0].get("formalParameter") for o in outs]
-        assert pins == ["Q", "ET"]
+        assert [o.find(NS + "expression").text for o in outs] == ["z"]
+        assert [o.find(NS + "connectionPointIn")[0].get("formalParameter") for o in outs] == ["Q"]
+        pins = fbd.find(NS + "block").find(NS + "outputVariables")
+        assert [(v.get("formalParameter"), v.find(NS + "connectionPointOut").findtext(NS + "expression"))
+                for v in pins] == [("Q", None), ("ET", "et")]
 
     def test_values_and_not(self):
         fbd = _body(plcopen.fbd("P", [{"assign": "n", "expr": {"block": "ADD", "inputs": ["n", 1]}},

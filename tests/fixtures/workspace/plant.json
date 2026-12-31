@@ -1,0 +1,121 @@
+{
+  "about": "A project for the workspace page's development host and its host tests. The diagrams are exports recorded from CODESYS V3.5 SP22 (the files in ../diagrams). The text objects, the tree and the build messages are written by hand in the shape the watcher returns them. See mcptoolkit_for_codesys/devhost.py for the fields.",
+  "project": "Plant.project",
+  "other_objects": [
+    "Device",
+    "Device/Plc Logic",
+    "Device/Plc Logic/Application",
+    "Device/Plc Logic/Application/Library Manager",
+    "Device/Plc Logic/Application/Task Configuration",
+    "Device/Plc Logic/Application/Task Configuration/MainTask",
+    "Project Settings"
+  ],
+  "objects": [
+    {
+      "path": "Device/Plc Logic/Application/PLC_PRG",
+      "declaration": "PROGRAM PLC_PRG\nVAR\n\tfbPump : FB_Pump;\n\txStart : BOOL;\n\trLevel : REAL := 12.5; // percent\n\ttWait : TIME := T#2S;\nEND_VAR\n",
+      "implementation": "(* Main program: one pump,\n   started by hand. *)\nfbPump(xRun := xStart, rLevel := rLevel);\nIF fbPump.xFault THEN\n\txStart := FALSE;\nEND_IF\nConveyor();\nMixer();\n"
+    },
+    {
+      "path": "Device/Plc Logic/Application/FB_Pump",
+      "declaration": "FUNCTION_BLOCK FB_Pump\nVAR_INPUT\n\txRun : BOOL;\n\trLevel : REAL;\nEND_VAR\nVAR_OUTPUT\n\txFault : BOOL;\n\tsState : STRING(20) := 'idle';\nEND_VAR\nVAR\n\tnStarts : UDINT;\n\tfbEdge : R_TRIG;\nEND_VAR\n",
+      "implementation": "fbEdge(CLK := xRun);\nIF fbEdge.Q THEN\n\tnStarts := nStarts + 1;\nEND_IF\nxFault := rLevel < 5.0;\nsState := SEL(xRun, 'idle', 'running');\n"
+    },
+    {
+      "path": "Device/Plc Logic/Application/FB_Pump/Reset",
+      "declaration": "METHOD Reset : BOOL\n",
+      "implementation": "nStarts := 0;\nReset := TRUE;\n"
+    },
+    {
+      "path": "Device/Plc Logic/Application/GVL",
+      "declaration": "{attribute 'qualified_only'}\nVAR_GLOBAL\n\tnBatch : INT := 16#1F;\n\txEstop : BOOL;\nEND_VAR\n"
+    },
+    {
+      "path": "Device/Plc Logic/Application/ST_Recipe",
+      "declaration": "TYPE ST_Recipe :\nSTRUCT\n\tsName : STRING;\n\trAmount : LREAL;\nEND_STRUCT\nEND_TYPE\n"
+    },
+    {
+      "path": "Device/Plc Logic/Application/Conveyor",
+      "declaration": "PROGRAM Conveyor\nVAR\n\txStart, xRun, xStop, xDone, xLamp : BOOL;\n\ttDelay : TON;\nEND_VAR\n",
+      "xml_file": "../diagrams/sp22_ladder.xml"
+    },
+    {
+      "path": "Device/Plc Logic/Application/Mixer",
+      "declaration": "PROGRAM Mixer\nVAR\n\ta, b, c, y, z : BOOL;\n\tt1 : TON;\nEND_VAR\n",
+      "xml_file": "../diagrams/sp22_fbd_full.xml"
+    },
+    {
+      "path": "Device/Plc Logic/Application/Batch",
+      "declaration": "PROGRAM Batch\nVAR\n\txGo, xOk, xValve : BOOL;\n\tnRuns, nChecks : INT;\nEND_VAR\n",
+      "xml_file": "../diagrams/sp22_sfc_branches.xml"
+    },
+    {
+      "path": "Device/Plc Logic/Application/Line",
+      "declaration": "PROGRAM Line\nVAR\n\txStart, xStop, xRun, xMotor : BOOL;\n\trsRun : RS;\n\tctuStarts : CTU;\nEND_VAR\n",
+      "xml_file": "../diagrams/sp22_cfc_pages.xml"
+    },
+    {
+      "path": "Device/Plc Logic/Application/Old_Helper",
+      "declaration": "FUNCTION Old_Helper : INT\nVAR_INPUT\n\tn : INT;\nEND_VAR\n",
+      "implementation": "Old_Helper := n * 2;\n"
+    }
+  ],
+  "build": {
+    "errors": 0,
+    "warnings": 0,
+    "messages": []
+  },
+  "assistant": [
+    {
+      "tool": "codesys.pou.write",
+      "about": {"target": "FB_Pump"},
+      "set": {
+        "path": "Device/Plc Logic/Application/FB_Pump",
+        "implementation": "fbEdge(CLK := xRun);\nIF fbEdge.Q THEN\n\tnStarts := nStarts + 1;\nEND_IF\n// A fault below 8 percent, and it latches.\nxFault := xFault OR rLevel < 8.0;\nsState := SEL(xRun, 'idle', 'running');\nnRunTime := nRunTime + 1;\n"
+      }
+    },
+    {
+      "tool": "codesys.pou.write_ladder",
+      "about": {"name": "Conveyor", "parent": "Application"},
+      "set": {
+        "path": "Device/Plc Logic/Application/Conveyor",
+        "xml_file": "../diagrams/sp22_ladder_full.xml"
+      }
+    },
+    {
+      "tool": "codesys.pou.create",
+      "about": {"name": "FB_Valve", "parent": "Application"},
+      "add": {
+        "path": "Device/Plc Logic/Application/FB_Valve",
+        "declaration": "FUNCTION_BLOCK FB_Valve\nVAR_INPUT\n\txOpen : BOOL;\nEND_VAR\nVAR_OUTPUT\n\txIsOpen : BOOL;\nEND_VAR\n",
+        "implementation": "xIsOpen := xOpen;\n"
+      }
+    },
+    {
+      "tool": "codesys.pou.delete",
+      "about": {"target": "Old_Helper"},
+      "remove": "Device/Plc Logic/Application/Old_Helper"
+    },
+    {
+      "tool": "codesys.pou.write_sfc",
+      "about": {"name": "Batch", "parent": "Application"},
+      "set": {
+        "path": "Device/Plc Logic/Application/Batch",
+        "xml_file": "../diagrams/sp22_sfc_nested.xml"
+      }
+    },
+    {
+      "tool": "codesys.build.build",
+      "about": {"application": "Application"},
+      "build": {
+        "errors": 1,
+        "warnings": 1,
+        "messages": [
+          {"severity": "error", "severity_raw": "Error", "text": "C0046: Identifier 'nRunTime' not defined", "prefix": "C0046", "position": "Line 8, Column 1 (Impl)", "number": 46, "source": "FB_Pump", "line": 8, "column": 1, "part": "implementation", "code": "nRunTime := nRunTime + 1;"},
+          {"severity": "warning", "severity_raw": "Warning", "text": "C0373: Enumeration value not handled", "prefix": "C0373", "position": "Line 3, Column 1 (Impl)", "number": 373, "source": "PLC_PRG", "line": 3, "column": 1, "part": "implementation", "code": "fbPump(xRun := xStart, rLevel := rLevel);"},
+          {"severity": "info", "severity_raw": "Information", "text": "Compile complete -- 1 errors, 1 warnings", "prefix": "", "position": "", "number": null, "source": ""}
+        ]
+      }
+    }
+  ]
+}

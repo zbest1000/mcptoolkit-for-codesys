@@ -1,12 +1,12 @@
 [project]
 name = "mcptoolkit-for-codesys"
 version = "0.3.0"
-description = "MCP toolkit for CODESYS 3.5 SP22. Drives the IDE via its Python ScriptEngine."
+description = "CODESYS MCP server in Python for any AI agent: ST, ladder, FBD, SFC, CFC, HMI screens, online mode, remote to the IDE machine over SSH."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { file = "LICENSE" }
 authors = [{ name = "mcptoolkit-for-codesys contributors" }]
-keywords = ["codesys", "mcp", "model-context-protocol", "plc", "iec-61131", "automation", "scripting"]
+keywords = ["codesys", "mcp", "mcp-server", "model-context-protocol", "plc", "iec-61131-3", "ladder", "sfc", "cfc", "hmi", "scada", "industrial-automation", "ai-agents", "claude", "cursor"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",

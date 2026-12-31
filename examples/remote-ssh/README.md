@@ -1,6 +1,6 @@
 # examples/remote-ssh
 
-Templates for running the server on one PC and Claude on another, over SSH.
+Templates for running the server on one PC and the assistant on another, over SSH.
 Full walkthrough: [`../../REMOTE.md`](../../REMOTE.md).
 
 | File | Where it runs | What it does |
@@ -10,4 +10,4 @@ Full walkthrough: [`../../REMOTE.md`](../../REMOTE.md).
 
 Copy these to the CODESYS PC (e.g. `C:\mcp\`) and edit the paths at the top of
 each `.cmd` (and the workdir, which must match between the two). Then add the SSH
-config block from `REMOTE.md` to the Claude PC.
+config block from `REMOTE.md` to the assistant's PC.

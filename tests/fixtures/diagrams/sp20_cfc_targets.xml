@@ -1,0 +1,195 @@
+<?xml version="1.0" encoding="utf-8"?>
+<project xmlns="http://www.plcopen.org/xml/tc6_0200">
+  <fileHeader companyName="" productName="CODESYS" productVersion="CODESYS V3.5 SP20 Patch 1" creationDateTime="2026-12-29T01:38:30.1060786" />
+  <contentHeader name="integration.project" modificationDateTime="2026-12-29T01:38:22.9284374">
+    <coordinateInfo>
+      <fbd>
+        <scaling x="1" y="1" />
+      </fbd>
+      <ld>
+        <scaling x="1" y="1" />
+      </ld>
+      <sfc>
+        <scaling x="1" y="1" />
+      </sfc>
+    </coordinateInfo>
+    <addData>
+      <data name="http://www.3s-software.com/plcopenxml/projectinformation" handleUnknown="implementation">
+        <ProjectInformation />
+      </data>
+    </addData>
+  </contentHeader>
+  <types>
+    <dataTypes />
+    <pous>
+      <pou name="Targets" pouType="program">
+        <interface>
+          <localVars>
+            <variable name="xA">
+              <type>
+                <BOOL />
+              </type>
+            </variable>
+            <variable name="xBack">
+              <type>
+                <BOOL />
+              </type>
+            </variable>
+            <variable name="xPointed">
+              <type>
+                <BOOL />
+              </type>
+            </variable>
+            <variable name="aOut">
+              <type>
+                <array>
+                  <dimension lower="0" upper="4" />
+                  <baseType>
+                    <BOOL />
+                  </baseType>
+                </array>
+              </type>
+            </variable>
+            <variable name="nIdx">
+              <type>
+                <INT />
+              </type>
+            </variable>
+            <variable name="pOut">
+              <type>
+                <pointer>
+                  <baseType>
+                    <BOOL />
+                  </baseType>
+                </pointer>
+              </type>
+              <initialValue>
+                <simpleValue value="ADR(xPointed)" />
+              </initialValue>
+            </variable>
+          </localVars>
+        </interface>
+        <body>
+          <ST>
+            <xhtml xmlns="http://www.w3.org/1999/xhtml" />
+          </ST>
+          <addData>
+            <data name="http://www.3s-software.com/plcopenxml/cfc" handleUnknown="implementation">
+              <CFC>
+                <inVariable localId="1">
+                  <position x="2" y="8" />
+                  <connectionPointOut>
+                    <expression />
+                  </connectionPointOut>
+                  <expression>%QX0.0</expression>
+                </inVariable>
+                <connector localId="0" name="">
+                  <position x="0" y="0" />
+                  <connectionPointIn>
+                    <connection refLocalId="1" formalParameter="%QX0.0" />
+                  </connectionPointIn>
+                </connector>
+                <inVariable localId="3">
+                  <position x="2" y="6" />
+                  <connectionPointOut>
+                    <expression />
+                  </connectionPointOut>
+                  <expression>xA</expression>
+                </inVariable>
+                <connector localId="2" name="">
+                  <position x="0" y="0" />
+                  <connectionPointIn>
+                    <connection refLocalId="3" formalParameter="xA" />
+                  </connectionPointIn>
+                </connector>
+                <inVariable localId="5">
+                  <position x="2" y="4" />
+                  <connectionPointOut>
+                    <expression />
+                  </connectionPointOut>
+                  <expression>xA</expression>
+                </inVariable>
+                <connector localId="4" name="">
+                  <position x="0" y="0" />
+                  <connectionPointIn>
+                    <connection refLocalId="5" formalParameter="xA" />
+                  </connectionPointIn>
+                </connector>
+                <inVariable localId="7">
+                  <position x="2" y="2" />
+                  <connectionPointOut>
+                    <expression />
+                  </connectionPointOut>
+                  <expression>xA</expression>
+                </inVariable>
+                <connector localId="6" name="">
+                  <position x="0" y="0" />
+                  <connectionPointIn>
+                    <connection refLocalId="7" formalParameter="xA" />
+                  </connectionPointIn>
+                </connector>
+                <inVariable localId="9">
+                  <position x="2" y="10" />
+                  <connectionPointOut>
+                    <expression />
+                  </connectionPointOut>
+                  <expression>xA</expression>
+                </inVariable>
+                <connector localId="8" name="">
+                  <position x="0" y="0" />
+                  <connectionPointIn>
+                    <connection refLocalId="9" formalParameter="xA" />
+                  </connectionPointIn>
+                </connector>
+                <outVariable localId="10" executionOrderId="1">
+                  <position x="9" y="2" />
+                  <connectionPointIn>
+                    <relPosition x="0" y="0" />
+                    <connection refLocalId="6" />
+                  </connectionPointIn>
+                  <expression>aOut[nIdx + 1]</expression>
+                </outVariable>
+                <outVariable localId="11" executionOrderId="2">
+                  <position x="9" y="4" />
+                  <connectionPointIn>
+                    <relPosition x="0" y="0" />
+                    <connection refLocalId="4" />
+                  </connectionPointIn>
+                  <expression>pOut^</expression>
+                </outVariable>
+                <outVariable localId="12" executionOrderId="3">
+                  <position x="9" y="6" />
+                  <connectionPointIn>
+                    <relPosition x="0" y="0" />
+                    <connection refLocalId="2" />
+                  </connectionPointIn>
+                  <expression>%QX0.0</expression>
+                </outVariable>
+                <outVariable localId="13" executionOrderId="4">
+                  <position x="9" y="10" />
+                  <connectionPointIn>
+                    <relPosition x="0" y="0" />
+                    <connection refLocalId="8" />
+                  </connectionPointIn>
+                  <expression>aOut[nIdx + 2]</expression>
+                </outVariable>
+                <outVariable localId="14" executionOrderId="5">
+                  <position x="10" y="8" />
+                  <connectionPointIn>
+                    <relPosition x="0" y="0" />
+                    <connection refLocalId="0" />
+                  </connectionPointIn>
+                  <expression>xBack</expression>
+                </outVariable>
+              </CFC>
+            </data>
+          </addData>
+        </body>
+        <addData />
+      </pou>
+    </pous>
+  </types>
+  <instances>
+    <configurations />
+  </instances>
+</project>

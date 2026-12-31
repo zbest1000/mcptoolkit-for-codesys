@@ -1,0 +1,927 @@
+<?xml version="1.0" encoding="utf-8"?>
+<project xmlns="http://www.plcopen.org/xml/tc6_0200">
+  <fileHeader companyName="" productName="CODESYS" productVersion="CODESYS V3.5 SP19 Patch 7" creationDateTime="2026-12-28T22:20:03.7900186" />
+  <contentHeader name="integration.project" modificationDateTime="2026-12-28T22:20:01.3026019">
+    <coordinateInfo>
+      <fbd>
+        <scaling x="1" y="1" />
+      </fbd>
+      <ld>
+        <scaling x="1" y="1" />
+      </ld>
+      <sfc>
+        <scaling x="1" y="1" />
+      </sfc>
+    </coordinateInfo>
+    <addData>
+      <data name="http://www.3s-software.com/plcopenxml/projectinformation" handleUnknown="implementation">
+        <ProjectInformation />
+      </data>
+    </addData>
+  </contentHeader>
+  <types>
+    <dataTypes />
+    <pous>
+      <pou name="Line" pouType="program">
+        <interface>
+          <localVars>
+            <variable name="xStart">
+              <type>
+                <BOOL />
+              </type>
+            </variable>
+            <variable name="xStop">
+              <type>
+                <BOOL />
+              </type>
+            </variable>
+            <variable name="xBlocked">
+              <type>
+                <BOOL />
+              </type>
+            </variable>
+            <variable name="xRun">
+              <type>
+                <BOOL />
+              </type>
+            </variable>
+            <variable name="xMotor">
+              <type>
+                <BOOL />
+              </type>
+            </variable>
+            <variable name="xSeen">
+              <type>
+                <BOOL />
+              </type>
+            </variable>
+            <variable name="xAdded">
+              <type>
+                <BOOL />
+              </type>
+            </variable>
+            <variable name="nTotal">
+              <type>
+                <INT />
+              </type>
+            </variable>
+            <variable name="nBase">
+              <type>
+                <INT />
+              </type>
+            </variable>
+            <variable name="nSum">
+              <type>
+                <INT />
+              </type>
+            </variable>
+            <variable name="wStarts">
+              <type>
+                <WORD />
+              </type>
+            </variable>
+            <variable name="rSpeed">
+              <type>
+                <REAL />
+              </type>
+            </variable>
+            <variable name="rScaled">
+              <type>
+                <REAL />
+              </type>
+            </variable>
+            <variable name="rsRun">
+              <type>
+                <derived name="RS" />
+              </type>
+            </variable>
+            <variable name="ctuStarts">
+              <type>
+                <derived name="CTU" />
+              </type>
+            </variable>
+            <variable name="fbTotal">
+              <type>
+                <derived name="FbCount" />
+              </type>
+            </variable>
+          </localVars>
+        </interface>
+        <body>
+          <ST>
+            <xhtml xmlns="http://www.w3.org/1999/xhtml" />
+          </ST>
+          <addData>
+            <data name="http://www.3s-software.com/plcopenxml/cfc" handleUnknown="implementation">
+              <CFC page-oriented="true">
+                <vendorElement localId="0">
+                  <position x="0" y="0" />
+                  <alternativeText>
+                    <xhtml xmlns="http://www.w3.org/1999/xhtml">page</xhtml>
+                  </alternativeText>
+                  <addData>
+                    <data name="http://www.3s-software.com/plcopenxml/cfcpage" handleUnknown="implementation">
+                      <page name="Start" description="" marginwidth="12" width="72" height="96" index="0" xmlns="" />
+                    </data>
+                  </addData>
+                </vendorElement>
+                <vendorElement localId="1">
+                  <position x="0" y="0" />
+                  <alternativeText>
+                    <xhtml xmlns="http://www.w3.org/1999/xhtml">page</xhtml>
+                  </alternativeText>
+                  <addData>
+                    <data name="http://www.3s-software.com/plcopenxml/cfcpage" handleUnknown="implementation">
+                      <page name="Motor" description="" marginwidth="12" width="72" height="96" index="1" xmlns="" />
+                    </data>
+                  </addData>
+                </vendorElement>
+                <vendorElement localId="2">
+                  <position x="0" y="0" />
+                  <alternativeText>
+                    <xhtml xmlns="http://www.w3.org/1999/xhtml">page</xhtml>
+                  </alternativeText>
+                  <addData>
+                    <data name="http://www.3s-software.com/plcopenxml/cfcpage" handleUnknown="implementation">
+                      <page name="Totals" description="" marginwidth="14" width="90" height="60" index="2" xmlns="" />
+                    </data>
+                  </addData>
+                </vendorElement>
+                <vendorElement localId="6">
+                  <position x="2" y="4" />
+                  <alternativeText>
+                    <xhtml xmlns="http://www.w3.org/1999/xhtml">Run</xhtml>
+                  </alternativeText>
+                  <outputVariables>
+                    <variable formalParameter="Run">
+                      <connectionPointOut>
+                        <expression />
+                      </connectionPointOut>
+                    </variable>
+                  </outputVariables>
+                  <addData>
+                    <data name="http://www.3s-software.com/plcopenxml/cfcpageinfo" handleUnknown="implementation">
+                      <pageInfo pageId="2" pageArea="leftMargin" xmlns="" />
+                    </data>
+                    <data name="http://www.3s-software.com/plcopenxml/cfcelementtype" handleUnknown="implementation">
+                      <ElementType xmlns="">sinkConnectionMark</ElementType>
+                    </data>
+                  </addData>
+                </vendorElement>
+                <connector localId="5" name="">
+                  <position x="0" y="0" />
+                  <connectionPointIn>
+                    <connection refLocalId="6" formalParameter="Run" />
+                  </connectionPointIn>
+                </connector>
+                <inVariable localId="8">
+                  <position x="2" y="13" />
+                  <connectionPointOut>
+                    <expression />
+                  </connectionPointOut>
+                  <expression>nBase</expression>
+                  <addData>
+                    <data name="http://www.3s-software.com/plcopenxml/cfcpageinfo" handleUnknown="implementation">
+                      <pageInfo pageId="2" pageArea="leftMargin" xmlns="" />
+                    </data>
+                  </addData>
+                </inVariable>
+                <connector localId="7" name="">
+                  <position x="0" y="0" />
+                  <connectionPointIn>
+                    <connection refLocalId="8" formalParameter="nBase" />
+                  </connectionPointIn>
+                </connector>
+                <inVariable localId="10">
+                  <position x="2" y="14" />
+                  <connectionPointOut>
+                    <expression />
+                  </connectionPointOut>
+                  <expression>10</expression>
+                  <addData>
+                    <data name="http://www.3s-software.com/plcopenxml/cfcpageinfo" handleUnknown="implementation">
+                      <pageInfo pageId="2" pageArea="leftMargin" xmlns="" />
+                    </data>
+                  </addData>
+                </inVariable>
+                <connector localId="9" name="">
+                  <position x="0" y="0" />
+                  <connectionPointIn>
+                    <connection refLocalId="10" formalParameter="10" />
+                  </connectionPointIn>
+                </connector>
+                <block localId="4" executionOrderId="13" typeName="ADD">
+                  <position x="17" y="11" />
+                  <inputVariables>
+                    <variable formalParameter="EN">
+                      <connectionPointIn>
+                        <relPosition x="0" y="0" />
+                        <connection refLocalId="5" />
+                      </connectionPointIn>
+                    </variable>
+                    <variable formalParameter="In2">
+                      <connectionPointIn>
+                        <relPosition x="0" y="1" />
+                        <connection refLocalId="7" />
+                      </connectionPointIn>
+                    </variable>
+                    <variable formalParameter="In3">
+                      <connectionPointIn>
+                        <relPosition x="0" y="2" />
+                        <connection refLocalId="9" />
+                      </connectionPointIn>
+                    </variable>
+                  </inputVariables>
+                  <inOutVariables />
+                  <outputVariables>
+                    <variable formalParameter="ENO">
+                      <connectionPointOut>
+                        <relPosition x="0" y="0" />
+                        <expression />
+                      </connectionPointOut>
+                    </variable>
+                    <variable formalParameter="Out2">
+                      <connectionPointOut>
+                        <relPosition x="0" y="1" />
+                        <expression />
+                      </connectionPointOut>
+                    </variable>
+                  </outputVariables>
+                  <addData>
+                    <data name="http://www.3s-software.com/plcopenxml/cfcpageinfo" handleUnknown="implementation">
+                      <pageInfo pageId="2" pageArea="content" xmlns="" />
+                    </data>
+                    <data name="http://www.3s-software.com/plcopenxml/cfccalltype" handleUnknown="implementation">
+                      <CallType xmlns="">operator</CallType>
+                    </data>
+                  </addData>
+                </block>
+                <connector localId="3" name="">
+                  <position x="0" y="0" />
+                  <connectionPointIn>
+                    <connection refLocalId="4" formalParameter="ENO" />
+                  </connectionPointIn>
+                </connector>
+                <connector localId="11" name="">
+                  <position x="0" y="0" />
+                  <connectionPointIn>
+                    <connection refLocalId="4" formalParameter="" />
+                  </connectionPointIn>
+                </connector>
+                <inVariable localId="15">
+                  <position x="2" y="8" />
+                  <connectionPointOut>
+                    <expression />
+                  </connectionPointOut>
+                  <expression>rSpeed</expression>
+                  <addData>
+                    <data name="http://www.3s-software.com/plcopenxml/cfcpageinfo" handleUnknown="implementation">
+                      <pageInfo pageId="2" pageArea="leftMargin" xmlns="" />
+                    </data>
+                  </addData>
+                </inVariable>
+                <connector localId="14" name="">
+                  <position x="0" y="0" />
+                  <connectionPointIn>
+                    <connection refLocalId="15" formalParameter="rSpeed" />
+                  </connectionPointIn>
+                </connector>
+                <inVariable localId="17">
+                  <position x="2" y="9" />
+                  <connectionPointOut>
+                    <expression />
+                  </connectionPointOut>
+                  <expression>2.0</expression>
+                  <addData>
+                    <data name="http://www.3s-software.com/plcopenxml/cfcpageinfo" handleUnknown="implementation">
+                      <pageInfo pageId="2" pageArea="leftMargin" xmlns="" />
+                    </data>
+                  </addData>
+                </inVariable>
+                <connector localId="16" name="">
+                  <position x="0" y="0" />
+                  <connectionPointIn>
+                    <connection refLocalId="17" formalParameter="2.0" />
+                  </connectionPointIn>
+                </connector>
+                <block localId="13" executionOrderId="1" typeName="Scale">
+                  <position x="17" y="7" />
+                  <inputVariables>
+                    <variable formalParameter="rIn">
+                      <connectionPointIn>
+                        <relPosition x="0" y="0" />
+                        <connection refLocalId="14" />
+                      </connectionPointIn>
+                    </variable>
+                    <variable formalParameter="rFactor">
+                      <connectionPointIn>
+                        <relPosition x="0" y="1" />
+                        <connection refLocalId="16" />
+                      </connectionPointIn>
+                    </variable>
+                  </inputVariables>
+                  <inOutVariables />
+                  <outputVariables>
+                    <variable formalParameter="Scale">
+                      <connectionPointOut>
+                        <relPosition x="0" y="0" />
+                        <expression />
+                      </connectionPointOut>
+                    </variable>
+                  </outputVariables>
+                  <addData>
+                    <data name="http://www.3s-software.com/plcopenxml/cfcpageinfo" handleUnknown="implementation">
+                      <pageInfo pageId="2" pageArea="content" xmlns="" />
+                    </data>
+                    <data name="http://www.3s-software.com/plcopenxml/cfccalltype" handleUnknown="implementation">
+                      <CallType xmlns="">function</CallType>
+                    </data>
+                  </addData>
+                </block>
+                <connector localId="12" name="">
+                  <position x="0" y="0" />
+                  <connectionPointIn>
+                    <connection refLocalId="13" formalParameter="Scale" />
+                  </connectionPointIn>
+                </connector>
+                <vendorElement localId="21">
+                  <position x="2" y="3" />
+                  <alternativeText>
+                    <xhtml xmlns="http://www.w3.org/1999/xhtml">Run</xhtml>
+                  </alternativeText>
+                  <outputVariables>
+                    <variable formalParameter="Run">
+                      <connectionPointOut>
+                        <expression />
+                      </connectionPointOut>
+                    </variable>
+                  </outputVariables>
+                  <addData>
+                    <data name="http://www.3s-software.com/plcopenxml/cfcpageinfo" handleUnknown="implementation">
+                      <pageInfo pageId="1" pageArea="leftMargin" xmlns="" />
+                    </data>
+                    <data name="http://www.3s-software.com/plcopenxml/cfcelementtype" handleUnknown="implementation">
+                      <ElementType xmlns="">sinkConnectionMark</ElementType>
+                    </data>
+                  </addData>
+                </vendorElement>
+                <connector localId="20" name="">
+                  <position x="0" y="0" />
+                  <connectionPointIn>
+                    <connection refLocalId="21" formalParameter="Run" />
+                  </connectionPointIn>
+                </connector>
+                <block localId="19" executionOrderId="10" typeName="CTU" instanceName="ctuStarts">
+                  <position x="15" y="6" />
+                  <inputVariables>
+                    <variable formalParameter="CU">
+                      <connectionPointIn>
+                        <relPosition x="0" y="0" />
+                        <connection refLocalId="20" />
+                      </connectionPointIn>
+                    </variable>
+                    <variable formalParameter="RESET">
+                      <connectionPointIn>
+                        <relPosition x="0" y="1" />
+                      </connectionPointIn>
+                    </variable>
+                    <variable formalParameter="PV">
+                      <connectionPointIn>
+                        <relPosition x="0" y="2" />
+                      </connectionPointIn>
+                    </variable>
+                  </inputVariables>
+                  <inOutVariables />
+                  <outputVariables>
+                    <variable formalParameter="Q">
+                      <connectionPointOut>
+                        <relPosition x="0" y="0" />
+                        <expression />
+                      </connectionPointOut>
+                    </variable>
+                    <variable formalParameter="CV">
+                      <connectionPointOut>
+                        <relPosition x="0" y="1" />
+                        <expression />
+                      </connectionPointOut>
+                    </variable>
+                  </outputVariables>
+                  <addData>
+                    <data name="http://www.3s-software.com/plcopenxml/cfcpageinfo" handleUnknown="implementation">
+                      <pageInfo pageId="1" pageArea="content" xmlns="" />
+                    </data>
+                    <data name="http://www.3s-software.com/plcopenxml/cfccalltype" handleUnknown="implementation">
+                      <CallType xmlns="">functionblock</CallType>
+                    </data>
+                  </addData>
+                </block>
+                <connector localId="18" name="">
+                  <position x="0" y="0" />
+                  <connectionPointIn>
+                    <connection refLocalId="19" formalParameter="CV" />
+                  </connectionPointIn>
+                </connector>
+                <connector localId="24" name="">
+                  <position x="0" y="0" />
+                  <connectionPointIn>
+                    <connection refLocalId="21" formalParameter="Run" />
+                  </connectionPointIn>
+                </connector>
+                <inVariable localId="26">
+                  <position x="2" y="4" />
+                  <connectionPointOut>
+                    <expression />
+                  </connectionPointOut>
+                  <expression>xBlocked</expression>
+                  <addData>
+                    <data name="http://www.3s-software.com/plcopenxml/cfcpageinfo" handleUnknown="implementation">
+                      <pageInfo pageId="1" pageArea="leftMargin" xmlns="" />
+                    </data>
+                  </addData>
+                </inVariable>
+                <connector localId="25" name="">
+                  <position x="0" y="0" />
+                  <connectionPointIn>
+                    <connection refLocalId="26" formalParameter="xBlocked" />
+                  </connectionPointIn>
+                </connector>
+                <block localId="23" executionOrderId="8" typeName="AND">
+                  <position x="15" y="2" />
+                  <inputVariables>
+                    <variable formalParameter="In1">
+                      <connectionPointIn>
+                        <relPosition x="0" y="0" />
+                        <connection refLocalId="24" />
+                      </connectionPointIn>
+                    </variable>
+                    <variable formalParameter="In2" negated="true">
+                      <connectionPointIn>
+                        <relPosition x="0" y="1" />
+                        <connection refLocalId="25" />
+                      </connectionPointIn>
+                    </variable>
+                  </inputVariables>
+                  <inOutVariables />
+                  <outputVariables>
+                    <variable formalParameter="Out1">
+                      <connectionPointOut>
+                        <relPosition x="0" y="0" />
+                        <expression />
+                      </connectionPointOut>
+                    </variable>
+                  </outputVariables>
+                  <addData>
+                    <data name="http://www.3s-software.com/plcopenxml/cfcpageinfo" handleUnknown="implementation">
+                      <pageInfo pageId="1" pageArea="content" xmlns="" />
+                    </data>
+                    <data name="http://www.3s-software.com/plcopenxml/cfccalltype" handleUnknown="implementation">
+                      <CallType xmlns="">operator</CallType>
+                    </data>
+                  </addData>
+                </block>
+                <connector localId="22" name="">
+                  <position x="0" y="0" />
+                  <connectionPointIn>
+                    <connection refLocalId="23" formalParameter="" />
+                  </connectionPointIn>
+                </connector>
+                <comment localId="27" height="0" width="0">
+                  <position x="13" y="7" />
+                  <content>
+                    <xhtml xmlns="http://www.w3.org/1999/xhtml">The line runs from start to stop.
+A fault on page 3 stops it.</xhtml>
+                  </content>
+                  <addData>
+                    <data name="http://www.3s-software.com/plcopenxml/cfcpageinfo" handleUnknown="implementation">
+                      <pageInfo pageId="0" pageArea="content" xmlns="" />
+                    </data>
+                  </addData>
+                </comment>
+                <inVariable localId="31">
+                  <position x="2" y="5" />
+                  <connectionPointOut>
+                    <expression />
+                  </connectionPointOut>
+                  <expression>nTotal</expression>
+                  <addData>
+                    <data name="http://www.3s-software.com/plcopenxml/cfcpageinfo" handleUnknown="implementation">
+                      <pageInfo pageId="2" pageArea="leftMargin" xmlns="" />
+                    </data>
+                  </addData>
+                </inVariable>
+                <connector localId="30" name="">
+                  <position x="0" y="0" />
+                  <connectionPointIn>
+                    <connection refLocalId="31" formalParameter="nTotal" />
+                  </connectionPointIn>
+                </connector>
+                <inVariable localId="33">
+                  <position x="2" y="18" />
+                  <connectionPointOut>
+                    <expression />
+                  </connectionPointOut>
+                  <expression>5</expression>
+                  <addData>
+                    <data name="http://www.3s-software.com/plcopenxml/cfcpageinfo" handleUnknown="implementation">
+                      <pageInfo pageId="2" pageArea="leftMargin" xmlns="" />
+                    </data>
+                  </addData>
+                </inVariable>
+                <connector localId="32" name="">
+                  <position x="0" y="0" />
+                  <connectionPointIn>
+                    <connection refLocalId="33" formalParameter="5" />
+                  </connectionPointIn>
+                </connector>
+                <block localId="29" executionOrderId="3" typeName="GT">
+                  <position x="17" y="16" />
+                  <inputVariables>
+                    <variable formalParameter="In1">
+                      <connectionPointIn>
+                        <relPosition x="0" y="0" />
+                        <connection refLocalId="30" />
+                      </connectionPointIn>
+                    </variable>
+                    <variable formalParameter="In2">
+                      <connectionPointIn>
+                        <relPosition x="0" y="1" />
+                        <connection refLocalId="32" />
+                      </connectionPointIn>
+                    </variable>
+                  </inputVariables>
+                  <inOutVariables />
+                  <outputVariables>
+                    <variable formalParameter="Out1">
+                      <connectionPointOut>
+                        <relPosition x="0" y="0" />
+                        <expression />
+                      </connectionPointOut>
+                    </variable>
+                  </outputVariables>
+                  <addData>
+                    <data name="http://www.3s-software.com/plcopenxml/cfcpageinfo" handleUnknown="implementation">
+                      <pageInfo pageId="2" pageArea="content" xmlns="" />
+                    </data>
+                    <data name="http://www.3s-software.com/plcopenxml/cfccalltype" handleUnknown="implementation">
+                      <CallType xmlns="">operator</CallType>
+                    </data>
+                  </addData>
+                </block>
+                <connector localId="28" name="">
+                  <position x="0" y="0" />
+                  <connectionPointIn>
+                    <connection refLocalId="29" formalParameter="" />
+                  </connectionPointIn>
+                </connector>
+                <vendorElement localId="34">
+                  <position x="78" y="17" />
+                  <alternativeText>
+                    <xhtml xmlns="http://www.w3.org/1999/xhtml">Fault</xhtml>
+                  </alternativeText>
+                  <inputVariables>
+                    <variable formalParameter="Fault">
+                      <connectionPointIn>
+                        <relPosition x="0" y="0" />
+                        <connection refLocalId="28" />
+                      </connectionPointIn>
+                    </variable>
+                  </inputVariables>
+                  <addData>
+                    <data name="http://www.3s-software.com/plcopenxml/cfcpageinfo" handleUnknown="implementation">
+                      <pageInfo pageId="2" pageArea="rightMargin" xmlns="" />
+                    </data>
+                    <data name="http://www.3s-software.com/plcopenxml/cfcelementtype" handleUnknown="implementation">
+                      <ElementType xmlns="">sourceConnectionMark</ElementType>
+                    </data>
+                  </addData>
+                </vendorElement>
+                <inVariable localId="38">
+                  <position x="2" y="4" />
+                  <connectionPointOut>
+                    <expression />
+                  </connectionPointOut>
+                  <expression>xStart</expression>
+                  <addData>
+                    <data name="http://www.3s-software.com/plcopenxml/cfcpageinfo" handleUnknown="implementation">
+                      <pageInfo pageId="0" pageArea="leftMargin" xmlns="" />
+                    </data>
+                  </addData>
+                </inVariable>
+                <connector localId="37" name="">
+                  <position x="0" y="0" />
+                  <connectionPointIn>
+                    <connection refLocalId="38" formalParameter="xStart" />
+                  </connectionPointIn>
+                </connector>
+                <inVariable localId="42">
+                  <position x="2" y="3" />
+                  <connectionPointOut>
+                    <expression />
+                  </connectionPointOut>
+                  <expression>xStop</expression>
+                  <addData>
+                    <data name="http://www.3s-software.com/plcopenxml/cfcpageinfo" handleUnknown="implementation">
+                      <pageInfo pageId="0" pageArea="leftMargin" xmlns="" />
+                    </data>
+                  </addData>
+                </inVariable>
+                <connector localId="41" name="">
+                  <position x="0" y="0" />
+                  <connectionPointIn>
+                    <connection refLocalId="42" formalParameter="xStop" />
+                  </connectionPointIn>
+                </connector>
+                <vendorElement localId="44">
+                  <position x="2" y="5" />
+                  <alternativeText>
+                    <xhtml xmlns="http://www.w3.org/1999/xhtml">Fault</xhtml>
+                  </alternativeText>
+                  <outputVariables>
+                    <variable formalParameter="Fault">
+                      <connectionPointOut>
+                        <expression />
+                      </connectionPointOut>
+                    </variable>
+                  </outputVariables>
+                  <addData>
+                    <data name="http://www.3s-software.com/plcopenxml/cfcpageinfo" handleUnknown="implementation">
+                      <pageInfo pageId="0" pageArea="leftMargin" xmlns="" />
+                    </data>
+                    <data name="http://www.3s-software.com/plcopenxml/cfcelementtype" handleUnknown="implementation">
+                      <ElementType xmlns="">sinkConnectionMark</ElementType>
+                    </data>
+                  </addData>
+                </vendorElement>
+                <connector localId="43" name="">
+                  <position x="0" y="0" />
+                  <connectionPointIn>
+                    <connection refLocalId="44" formalParameter="Fault" />
+                  </connectionPointIn>
+                </connector>
+                <block localId="40" executionOrderId="4" typeName="OR">
+                  <position x="15" y="2" />
+                  <inputVariables>
+                    <variable formalParameter="In1">
+                      <connectionPointIn>
+                        <relPosition x="0" y="0" />
+                        <connection refLocalId="41" />
+                      </connectionPointIn>
+                    </variable>
+                    <variable formalParameter="In2">
+                      <connectionPointIn>
+                        <relPosition x="0" y="1" />
+                        <connection refLocalId="43" />
+                      </connectionPointIn>
+                    </variable>
+                  </inputVariables>
+                  <inOutVariables />
+                  <outputVariables>
+                    <variable formalParameter="Out1">
+                      <connectionPointOut>
+                        <relPosition x="0" y="0" />
+                        <expression />
+                      </connectionPointOut>
+                    </variable>
+                  </outputVariables>
+                  <addData>
+                    <data name="http://www.3s-software.com/plcopenxml/cfcpageinfo" handleUnknown="implementation">
+                      <pageInfo pageId="0" pageArea="content" xmlns="" />
+                    </data>
+                    <data name="http://www.3s-software.com/plcopenxml/cfccalltype" handleUnknown="implementation">
+                      <CallType xmlns="">operator</CallType>
+                    </data>
+                  </addData>
+                </block>
+                <connector localId="39" name="">
+                  <position x="0" y="0" />
+                  <connectionPointIn>
+                    <connection refLocalId="40" formalParameter="" />
+                  </connectionPointIn>
+                </connector>
+                <block localId="36" executionOrderId="5" typeName="RS" instanceName="rsRun">
+                  <position x="23" y="2" />
+                  <inputVariables>
+                    <variable formalParameter="SET">
+                      <connectionPointIn>
+                        <relPosition x="0" y="0" />
+                        <connection refLocalId="37" />
+                      </connectionPointIn>
+                    </variable>
+                    <variable formalParameter="RESET1">
+                      <connectionPointIn>
+                        <relPosition x="0" y="1" />
+                        <connection refLocalId="39" />
+                      </connectionPointIn>
+                    </variable>
+                  </inputVariables>
+                  <inOutVariables />
+                  <outputVariables>
+                    <variable formalParameter="Q1">
+                      <connectionPointOut>
+                        <relPosition x="0" y="0" />
+                        <expression />
+                      </connectionPointOut>
+                    </variable>
+                  </outputVariables>
+                  <addData>
+                    <data name="http://www.3s-software.com/plcopenxml/cfcpageinfo" handleUnknown="implementation">
+                      <pageInfo pageId="0" pageArea="content" xmlns="" />
+                    </data>
+                    <data name="http://www.3s-software.com/plcopenxml/cfccalltype" handleUnknown="implementation">
+                      <CallType xmlns="">functionblock</CallType>
+                    </data>
+                  </addData>
+                </block>
+                <connector localId="35" name="">
+                  <position x="0" y="0" />
+                  <connectionPointIn>
+                    <connection refLocalId="36" formalParameter="Q1" />
+                  </connectionPointIn>
+                </connector>
+                <vendorElement localId="45">
+                  <position x="62" y="5" />
+                  <alternativeText>
+                    <xhtml xmlns="http://www.w3.org/1999/xhtml">Run</xhtml>
+                  </alternativeText>
+                  <inputVariables>
+                    <variable formalParameter="Run">
+                      <connectionPointIn>
+                        <relPosition x="0" y="0" />
+                        <connection refLocalId="35" />
+                      </connectionPointIn>
+                    </variable>
+                  </inputVariables>
+                  <addData>
+                    <data name="http://www.3s-software.com/plcopenxml/cfcpageinfo" handleUnknown="implementation">
+                      <pageInfo pageId="0" pageArea="rightMargin" xmlns="" />
+                    </data>
+                    <data name="http://www.3s-software.com/plcopenxml/cfcelementtype" handleUnknown="implementation">
+                      <ElementType xmlns="">sourceConnectionMark</ElementType>
+                    </data>
+                  </addData>
+                </vendorElement>
+                <connector localId="46" name="">
+                  <position x="0" y="0" />
+                  <connectionPointIn>
+                    <connection refLocalId="6" formalParameter="Run" />
+                  </connectionPointIn>
+                </connector>
+                <connector localId="47" name="">
+                  <position x="0" y="0" />
+                  <connectionPointIn>
+                    <connection refLocalId="36" formalParameter="Q1" />
+                  </connectionPointIn>
+                </connector>
+                <connector localId="48" name="">
+                  <position x="0" y="0" />
+                  <connectionPointIn>
+                    <connection refLocalId="31" formalParameter="nTotal" />
+                  </connectionPointIn>
+                </connector>
+                <connector localId="49" name="">
+                  <position x="0" y="0" />
+                  <connectionPointIn>
+                    <connection refLocalId="6" formalParameter="Run" />
+                  </connectionPointIn>
+                </connector>
+                <outVariable localId="50" executionOrderId="2">
+                  <position x="78" y="8" />
+                  <connectionPointIn>
+                    <relPosition x="0" y="0" />
+                    <connection refLocalId="12" />
+                  </connectionPointIn>
+                  <expression>rScaled</expression>
+                  <addData>
+                    <data name="http://www.3s-software.com/plcopenxml/cfcpageinfo" handleUnknown="implementation">
+                      <pageInfo pageId="2" pageArea="rightMargin" xmlns="" />
+                    </data>
+                  </addData>
+                </outVariable>
+                <outVariable localId="51" executionOrderId="6">
+                  <position x="62" y="4" />
+                  <connectionPointIn>
+                    <relPosition x="0" y="0" />
+                    <connection refLocalId="47" />
+                  </connectionPointIn>
+                  <expression>xRun</expression>
+                  <addData>
+                    <data name="http://www.3s-software.com/plcopenxml/cfcpageinfo" handleUnknown="implementation">
+                      <pageInfo pageId="0" pageArea="rightMargin" xmlns="" />
+                    </data>
+                  </addData>
+                </outVariable>
+                <outVariable localId="52" executionOrderId="7" storage="set">
+                  <position x="78" y="4" />
+                  <connectionPointIn>
+                    <relPosition x="0" y="0" />
+                    <connection refLocalId="46" />
+                  </connectionPointIn>
+                  <expression>xSeen</expression>
+                  <addData>
+                    <data name="http://www.3s-software.com/plcopenxml/cfcpageinfo" handleUnknown="implementation">
+                      <pageInfo pageId="2" pageArea="rightMargin" xmlns="" />
+                    </data>
+                  </addData>
+                </outVariable>
+                <outVariable localId="53" executionOrderId="9">
+                  <position x="62" y="3" />
+                  <connectionPointIn>
+                    <relPosition x="0" y="0" />
+                    <connection refLocalId="22" />
+                  </connectionPointIn>
+                  <expression>xMotor</expression>
+                  <addData>
+                    <data name="http://www.3s-software.com/plcopenxml/cfcpageinfo" handleUnknown="implementation">
+                      <pageInfo pageId="1" pageArea="rightMargin" xmlns="" />
+                    </data>
+                  </addData>
+                </outVariable>
+                <outVariable localId="54" executionOrderId="11">
+                  <position x="62" y="9" />
+                  <connectionPointIn>
+                    <relPosition x="0" y="0" />
+                    <connection refLocalId="18" />
+                  </connectionPointIn>
+                  <expression>wStarts</expression>
+                  <addData>
+                    <data name="http://www.3s-software.com/plcopenxml/cfcpageinfo" handleUnknown="implementation">
+                      <pageInfo pageId="1" pageArea="rightMargin" xmlns="" />
+                    </data>
+                  </addData>
+                </outVariable>
+                <block localId="55" executionOrderId="12" typeName="FbCount" instanceName="fbTotal">
+                  <position x="17" y="2" />
+                  <inputVariables>
+                    <variable formalParameter="xUp">
+                      <connectionPointIn>
+                        <relPosition x="0" y="0" />
+                        <connection refLocalId="49" />
+                      </connectionPointIn>
+                    </variable>
+                  </inputVariables>
+                  <inOutVariables>
+                    <variable formalParameter="nTotal">
+                      <connectionPointIn>
+                        <relPosition x="0" y="1" />
+                        <connection refLocalId="48" />
+                      </connectionPointIn>
+                      <connectionPointOut>
+                        <expression />
+                      </connectionPointOut>
+                    </variable>
+                  </inOutVariables>
+                  <outputVariables>
+                    <variable formalParameter="xDone">
+                      <connectionPointOut>
+                        <relPosition x="0" y="0" />
+                        <expression />
+                      </connectionPointOut>
+                    </variable>
+                  </outputVariables>
+                  <addData>
+                    <data name="http://www.3s-software.com/plcopenxml/cfcpageinfo" handleUnknown="implementation">
+                      <pageInfo pageId="2" pageArea="content" xmlns="" />
+                    </data>
+                    <data name="http://www.3s-software.com/plcopenxml/cfccalltype" handleUnknown="implementation">
+                      <CallType xmlns="">functionblock</CallType>
+                    </data>
+                  </addData>
+                </block>
+                <outVariable localId="56" executionOrderId="14">
+                  <position x="78" y="12" />
+                  <connectionPointIn>
+                    <relPosition x="0" y="0" />
+                    <connection refLocalId="3" />
+                  </connectionPointIn>
+                  <expression>xAdded</expression>
+                  <addData>
+                    <data name="http://www.3s-software.com/plcopenxml/cfcpageinfo" handleUnknown="implementation">
+                      <pageInfo pageId="2" pageArea="rightMargin" xmlns="" />
+                    </data>
+                  </addData>
+                </outVariable>
+                <outVariable localId="57" executionOrderId="15">
+                  <position x="78" y="13" />
+                  <connectionPointIn>
+                    <relPosition x="0" y="0" />
+                    <connection refLocalId="11" />
+                  </connectionPointIn>
+                  <expression>nSum</expression>
+                  <addData>
+                    <data name="http://www.3s-software.com/plcopenxml/cfcpageinfo" handleUnknown="implementation">
+                      <pageInfo pageId="2" pageArea="rightMargin" xmlns="" />
+                    </data>
+                  </addData>
+                </outVariable>
+              </CFC>
+            </data>
+          </addData>
+        </body>
+        <addData />
+      </pou>
+    </pous>
+  </types>
+  <instances>
+    <configurations />
+  </instances>
+</project>

@@ -65,6 +65,43 @@ def _inside(path: str, folder: str) -> bool:
     return path == folder or path.startswith(folder + os.sep)
 
 
+def _mark(path: str):
+    """What the system says a path leads to, or None when nothing is there."""
+    try:
+        return os.stat(path)
+    except (OSError, ValueError):
+        return None
+
+
+def _reaches(path: str, folders: list[str]) -> int | None:
+    """The index of the first of `folders` that `path` is, or is inside
+    of, by what the paths lead to and not by how they are spelled. A short
+    8.3 name, a \\\\?\\ prefix, a share name of this computer, a link and
+    another case all lead to the same file. `path` may name a file that
+    does not exist yet: the folders above it are compared. None when it
+    reaches none of them."""
+    marks = [_mark(f) for f in folders]
+    if not any(m is not None for m in marks):
+        return None
+    at = path
+    while True:
+        here = _mark(at)
+        if here is not None:
+            for i, mark in enumerate(marks):
+                if mark is not None and os.path.samestat(here, mark):
+                    return i
+        above = os.path.dirname(at)
+        if not above or above == at:
+            return None
+        at = above
+
+
+def _names_a_stream(path: str) -> bool:
+    """True on Windows for `file:stream`, which writes into another stream
+    of `file`. Elsewhere a colon is a character like any other."""
+    return os.name == "nt" and ":" in os.path.splitdrive(path)[1]
+
+
 def parse_allowed(values: Iterable[str] | None, env: str | None = None) -> list[Path]:
     """Folders from repeated --allow-dir values and the environment variable
     (separated like PATH)."""
@@ -88,6 +125,9 @@ class FileAccess:
         self._allowed = [_norm(p) for p in self.allowed]
         base = [os.environ.get("SystemRoot") or os.environ.get("WINDIR") or ""]
         self._protected = [_norm(p) for p in list(protected or []) + base if str(p)]
+        # As given, for the comparison by file identity.
+        self._protected_as_given = [os.path.abspath(os.path.expandvars(str(p)))
+                                    for p in list(protected or []) + base if str(p)]
 
     @property
     def restricted(self) -> bool:
@@ -110,10 +150,21 @@ class FileAccess:
         for name, raw in self._paths(tool, args or {}):
             path = _norm(raw)
             if tool in WRITES:
-                for folder in self._protected:
-                    if _inside(path, folder):
-                        return (f"`{name}` points into {folder}, where these tools "
-                                f"do not write. Choose a folder of your own.")
+                full = os.path.abspath(os.path.expandvars(raw))
+                if _names_a_stream(full):
+                    # name:stream writes into another stream of the file `name`.
+                    return (f"`{name}` ({raw}) has a colon after the drive, which "
+                            f"names a stream inside a file. These tools do not "
+                            f"write there. Give a plain file path.")
+                # By spelling, which also covers what does not exist yet,
+                # and by what the path leads to.
+                hit = next((f for f in self._protected if _inside(path, f)), None)
+                if hit is None:
+                    reached = _reaches(full, self._protected_as_given)
+                    hit = None if reached is None else self._protected[reached]
+                if hit is not None:
+                    return (f"`{name}` points into {hit}, where these tools "
+                            f"do not write. Choose a folder of your own.")
             if self._allowed and not any(_inside(path, a) for a in self._allowed):
                 return (f"`{name}` ({raw}) is outside the folders this server may "
                         f"use: {', '.join(str(p) for p in self.allowed)}. The person "

@@ -1,0 +1,198 @@
+<?xml version="1.0" encoding="utf-8"?>
+<project xmlns="http://www.plcopen.org/xml/tc6_0200">
+  <fileHeader companyName="" productName="CODESYS" productVersion="CODESYS V3.5 SP22 Patch 1" creationDateTime="2026-12-28T22:47:08.6871064" />
+  <contentHeader name="integration.project" modificationDateTime="2026-12-28T22:46:50.2860485">
+    <coordinateInfo>
+      <fbd>
+        <scaling x="1" y="1" />
+      </fbd>
+      <ld>
+        <scaling x="1" y="1" />
+      </ld>
+      <sfc>
+        <scaling x="1" y="1" />
+      </sfc>
+    </coordinateInfo>
+    <addData>
+      <data name="http://www.3s-software.com/plcopenxml/projectinformation" handleUnknown="implementation">
+        <ProjectInformation />
+      </data>
+    </addData>
+  </contentHeader>
+  <types>
+    <dataTypes />
+    <pous>
+      <pou name="FbdEnOp" pouType="program">
+        <interface>
+          <localVars>
+            <variable name="a">
+              <type>
+                <BOOL />
+              </type>
+            </variable>
+            <variable name="b">
+              <type>
+                <BOOL />
+              </type>
+            </variable>
+            <variable name="c">
+              <type>
+                <BOOL />
+              </type>
+            </variable>
+            <variable name="d">
+              <type>
+                <BOOL />
+              </type>
+            </variable>
+            <variable name="e">
+              <type>
+                <BOOL />
+              </type>
+            </variable>
+            <variable name="x">
+              <type>
+                <BOOL />
+              </type>
+            </variable>
+            <variable name="y">
+              <type>
+                <BOOL />
+              </type>
+            </variable>
+            <variable name="z">
+              <type>
+                <BOOL />
+              </type>
+            </variable>
+            <variable name="w">
+              <type>
+                <BOOL />
+              </type>
+            </variable>
+            <variable name="xSkip">
+              <type>
+                <BOOL />
+              </type>
+            </variable>
+            <variable name="xRet">
+              <type>
+                <BOOL />
+              </type>
+            </variable>
+            <variable name="xOk">
+              <type>
+                <BOOL />
+              </type>
+            </variable>
+            <variable name="n">
+              <type>
+                <INT />
+              </type>
+            </variable>
+            <variable name="m">
+              <type>
+                <INT />
+              </type>
+            </variable>
+            <variable name="k">
+              <type>
+                <INT />
+              </type>
+            </variable>
+            <variable name="et">
+              <type>
+                <TIME />
+              </type>
+            </variable>
+          </localVars>
+        </interface>
+        <body>
+          <FBD>
+            <vendorElement localId="10000000000">
+              <position x="0" y="0" />
+              <alternativeText>
+                <xhtml xmlns="http://www.w3.org/1999/xhtml">FBD Implementation Attributes</xhtml>
+              </alternativeText>
+              <addData>
+                <data name="http://www.3s-software.com/plcopenxml/fbd/implementationattributes" handleUnknown="implementation">
+                  <fbdattributes xmlns="">
+                    <attribute name="BoxInputFlagsSupported" value="true" />
+                  </fbdattributes>
+                </data>
+              </addData>
+            </vendorElement>
+            <inVariable localId="10000000001">
+              <position x="0" y="0" />
+              <connectionPointOut />
+              <expression>a</expression>
+            </inVariable>
+            <inVariable localId="10000000002">
+              <position x="0" y="0" />
+              <connectionPointOut />
+              <expression>n</expression>
+            </inVariable>
+            <inVariable localId="10000000003">
+              <position x="0" y="0" />
+              <connectionPointOut />
+              <expression>1</expression>
+            </inVariable>
+            <block localId="10000000004" typeName="ADD">
+              <position x="0" y="0" />
+              <inputVariables>
+                <variable formalParameter="EN">
+                  <connectionPointIn>
+                    <connection refLocalId="10000000001" />
+                  </connectionPointIn>
+                </variable>
+                <variable formalParameter="In2">
+                  <connectionPointIn>
+                    <connection refLocalId="10000000002" />
+                  </connectionPointIn>
+                </variable>
+                <variable formalParameter="In3">
+                  <connectionPointIn>
+                    <connection refLocalId="10000000003" />
+                  </connectionPointIn>
+                </variable>
+              </inputVariables>
+              <inOutVariables />
+              <outputVariables>
+                <variable formalParameter="ENO">
+                  <connectionPointOut />
+                </variable>
+                <variable formalParameter="Out2">
+                  <connectionPointOut>
+                    <expression>m</expression>
+                  </connectionPointOut>
+                </variable>
+              </outputVariables>
+              <addData>
+                <data name="http://www.3s-software.com/plcopenxml/fbdcalltype" handleUnknown="implementation">
+                  <CallType xmlns="">operator</CallType>
+                </data>
+                <data name="http://www.3s-software.com/plcopenxml/inputparamtypes" handleUnknown="implementation">
+                  <InputParamTypes xmlns="" />
+                </data>
+                <data name="http://www.3s-software.com/plcopenxml/outputparamtypes" handleUnknown="implementation">
+                  <OutputParamTypes xmlns="" />
+                </data>
+              </addData>
+            </block>
+            <outVariable localId="10000000005">
+              <position x="0" y="0" />
+              <connectionPointIn>
+                <connection refLocalId="10000000004" formalParameter="ENO" />
+              </connectionPointIn>
+              <expression>m</expression>
+            </outVariable>
+          </FBD>
+        </body>
+        <addData />
+      </pou>
+    </pous>
+  </types>
+  <instances>
+    <configurations />
+  </instances>
+</project>

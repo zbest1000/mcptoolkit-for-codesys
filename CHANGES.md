@@ -2,6 +2,136 @@
 
 ## [Unreleased]
 
+### All five IEC 61131-3 languages, written, read back and checked
+
+- New tool `codesys.pou.write_cfc` writes a program in continuous function
+  chart: boxes and wires, pages, connection marks between pages, comments,
+  positions, a run order, EN and ENO, negated pins, set and reset outputs,
+  in-out pins, jumps, labels and returns. Standard blocks get all their
+  pins, and a pin that does not exist is refused with the valid names.
+  Pins of project and library types are read from the project.
+- `codesys.pou.write_sfc` takes alternative and parallel branches nested to
+  any depth, `entry` and `exit` code, actions with the qualifiers N, S, R,
+  P, L, D, SD, DS and SL, a minimum and maximum step time, and the SFC
+  flags. A sequence without these is written as before.
+- `codesys.pou.write_ladder` takes `jump`, `label`, `return`, operators on
+  EN and ENO and other outputs of a box. `codesys.pou.write_fbd` takes
+  several variables for one result, set and reset, an edge at an input,
+  in-out pins, `jump`, `label` and `return`.
+- `codesys.pou.read_diagram` returns each language in the form its write
+  tool takes, with `editable: true`. When writing it back would not give
+  the same program it returns `editable: false` and the reasons.
+- Every graphical write goes through one checked import. All input
+  problems are reported at once with their place. The import messages of
+  CODESYS are returned. The program is read back and compared with what was
+  sent. On an error or a loss during import the old program stays.
+  Methods, properties and unused actions survive an overwrite.
+- A write that would change a function block into a program, or the
+  reverse, is refused unless `declaration` is given.
+
+Fixed in what was there before:
+
+- The SFC initial flag was written on every step.
+- A named action used on two steps became two actions, so a reset on a
+  later step did not stop it.
+- Reading a plain SFC left out step code, and writing it back removed it.
+- The closing of a branch listed only its first path.
+- An FBD box with two outputs and no `assign` hung CODESYS on import.
+- `NOT` in front of something that is not one variable was written as a
+  variable of that name.
+- An overwrite removed the methods and properties under the program.
+
+Tested on a sandbox system with CODESYS V3.5 SP22, SP20 and SP19: the
+programs import, read back the same, build and run in simulation with
+values checked. Please check on your own setup.
+
+Not included: EN and ENO in FBD and on a function in CFC, a coil in the
+middle of a rung, CFC composers, selectors and macros, and a tool that
+changes one network only. The exact comparison with what was sent runs
+after the old program is given up, so a difference there is a warning.
+
+Credit: the file layout that CODESYS accepts for CFC wires, pages and
+marks and for SFC branches and step actions, the idea of collecting the
+import messages, and the text width measurements used for placing CFC
+elements come from
+[`johannesPettersson80/codesys-mcp-toolkit`](https://github.com/johannesPettersson80/codesys-mcp-toolkit)
+(MIT licence). The code here is written separately.
+
+### A graphical write that CODESYS kept differently is taken back
+
+- A write of ladder, FBD, SFC or CFC that CODESYS kept differently from
+  what was sent is no longer a warning. The write is held, compared, and
+  taken back. The old program stays, with everything under it. The call
+  fails with `DiagramNotKept` and names the first differences.
+- `keep_if_different: true` keeps the result and reports
+  `same_as_sent: false`.
+- A held write whose server goes away is taken back by CODESYS before its
+  next command or within a minute. The next result says so in
+  `unfinished_writes`.
+- An object named `<name>_mcp_old` that a write finds is reported in
+  `warnings`.
+
+I tested this on a sandbox system with SP22, SP20 and SP19. I found no case
+where CODESYS itself changes a chart, so the live test changes one name in
+the export on its way back. The hold and the take-back in CODESYS are real.
+The path after a restart of the watcher is tested with stand-in objects
+only. Please check on your own setup.
+
+### Workspace page, review and pause
+
+- The watch page is now a workspace. Run `mcptoolkit-for-codesys-dashboard`
+  in a terminal and open the link it prints. It shows status, the project
+  tree, the object the assistant works on, text with a before and after
+  diff, ladder, FBD, SFC and CFC drawings, build problems, and the review
+  list with Accept, Revert, Undo, Accept all, Pause and Resume.
+- Review: a baseline is taken when a project is opened, or before the
+  assistant's first change. It is kept across restarts and moves only on
+  accept. Reading never takes one. Save as carries the review state to the
+  new path. A revert is refused when the object changed since it was shown,
+  and can be undone. A diagram is put back only over the diagram that was
+  looked at.
+- Pause: `mcptoolkit-for-codesys pause on` holds the assistant back. Tools
+  that change the project, the controller or files are refused with
+  `PausedByUser`. Reading tools work. The pause survives a restart and no
+  tool ends it. It is asked again just before a command is sent. One that
+  was already sent may still run.
+- Two read-only tools: `codesys.review.changes` and `codesys.review.status`.
+  Accept, revert and pause have no tool. They belong to the person.
+- New server switches `--pause` and `--no-review`. New page switches
+  `--look-only`, `--host-name`, `--refresh-s`, `--max-connections`,
+  `--timeout-scale`, `--fixture` and `--fixture-pace`.
+- The actions of the page need a token that is printed in the terminal. It
+  is kept in memory, in no file and in no tool result. Host and Origin are
+  checked, and all text is written as text. The page cannot change the PLC
+  access level.
+- File tools cannot reach the pause file or the review store under any
+  spelling.
+- Changed: the page started without a terminal shows status only. Project
+  content needs the token.
+- The page fills the window, shows one pane at a time on narrow screens,
+  has a dark scheme, and works with arrow keys on tabs and tree. CFC
+  drawings lead wires around boxes, mark a connection with a dot, and say
+  when a wire could not be led.
+
+Not included: revert of added, removed or only renamed objects, undo of an
+accept, the card inside the chat, and live push (the page asks every two
+seconds). The project is known by its path, so the same project under a
+drive letter and under a share name counts as two.
+
+I tested this on a sandbox system with SP22, SP20 and SP19, and looked at
+the page with a recorded project. Please check on your own setup.
+
+The ideas of a live panel, a review baseline and a pause on the tool side
+come from
+[`johannesPettersson80/codesys-mcp-toolkit`](https://github.com/johannesPettersson80/codesys-mcp-toolkit)
+(MIT licence). The second click for Revert and Accept all follows theirs.
+The code here is written separately.
+
+### Listing in MCP directories
+
+- `server.json` describes the server for the MCP registry, and the README
+  opening says what the server does in the words people search for.
+
 ### A failed read is no longer taken for empty, clean or saved
 
 - `codesys.project.checkpoint` stops when part of the project tree cannot be

@@ -85,7 +85,7 @@ CODESYS. They exist for debugging the integration, and they are off unless
 you deliberately turn them on (by setting `MCPTOOLKIT_DEV=1` or placing a file
 named `dev.flag` in the workdir).
 
-- They are not exposed as normal tools, so Claude can't call them.
+- They are not exposed as normal tools, so the assistant can't call them.
 - Leave them off in any shared or production setting. Don't ship a `dev.flag`.
 
 *Why they exist at all:* when adapting to a new CODESYS version, a developer
@@ -159,12 +159,46 @@ controller, and any dialog whose text it cannot read. Those are left for a
 human to decide. It only acts while CODESYS is starting or a tool call is
 waiting: a dialog you opened yourself in a visible CODESYS is not touched.
 
-## The watch page is look-only and local
+## The workspace page: local, and actions need a token
 
-The [dashboard](dashboard.md) shows status but sends no commands, and it listens
-only on your own machine (localhost) by default. It will warn you loudly if you
-try to expose it on the network, because it reveals internal detail (logs, paths,
-dialog text) without any password.
+The [workspace page](dashboard.md) listens only on your own machine
+(127.0.0.1) unless you give `--host`. With `--host` you must also name the
+address the page may be opened under with `--host-name`. Requests for any
+other name are refused.
+
+Reading the project and every action (accept, revert, undo, pause, resume)
+need a token. The token is printed in the terminal where you started the
+page. It is kept in memory only. It is in no file and in no tool result, so
+the assistant never sees it. A reload of the page asks for it again.
+
+Actions are POST requests with the token in a header, a checked Host and
+Origin, and a JSON body. Another web site open in your browser cannot send
+them. All text on the page is written as text, never as HTML.
+
+The page cannot change the PLC access level and never handles the
+passphrase. It serves at most 32 requests at one time, and stopping it waits
+for a running action to end.
+
+Started without a terminal (for example by `pythonw`), no token is shown and
+the page shows status only. `--look-only` gives a page that shows and reads
+again, and decides nothing.
+
+## Pause and review belong to you
+
+`mcptoolkit-for-codesys pause on` holds the assistant back. Every tool that
+changes the project, the controller or files is refused. Reading tools keep
+working. The list of reading tools comes from the tool registry, so a new
+tool is held back until it is marked as read-only. The pause survives a
+restart, and no tool ends it. `pause off` needs a real console. A pause file
+that cannot be read counts as a pause.
+
+The pause is asked once more just before the first command of a tool call is
+sent to CODESYS. A command that was already sent may still run.
+
+Pause and review state are in the workdir. No tool writes them, and the file
+tools refuse those paths under any spelling (links, short names, shares). A
+program running as the same Windows user can still write them. This is one
+more reason for the rule above: protect the workdir.
 
 ## Running over SSH (remote)
 

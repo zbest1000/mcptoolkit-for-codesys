@@ -18,7 +18,7 @@ if str(SCRIPTS) not in sys.path:
 
 import _codesys_helpers as h  # noqa: E402
 from handlers import (  # noqa: E402
-    build_h, checkpoint_h, device_h, graph_h, hmi_h, internal_h, library_h,
+    build_h, checkpoint_h, device_h, hmi_h, internal_h, library_h,
     online_h, pou_h, project_h, symbol_h, task_h,
 )
 
@@ -311,62 +311,8 @@ class TestTypedStrings:
 
 
 # --- 42 -------------------------------------------------------------------
-class DiagramParent(Obj):
-    def __init__(self, fail_new=True, fail_backup=False):
-        Obj.__init__(self, "Application")
-        self.fail_new = fail_new
-        self.fail_backup = fail_backup
-
-    def import_xml(self, path, *a):
-        if path.endswith(".old"):
-            if self.fail_backup:
-                raise IOError("backup refused")
-            old = Obj("P", decl="PROGRAM P")
-            old.remove = lambda: self._children.remove(old)
-            self.add(old)
-            return
-        if self.fail_new:
-            raise IOError("import failed")
-        self.add(Obj("P", decl="PROGRAM P"))
-
-
-class TestDiagramOverwrite:
-    @pytest.fixture
-    def setup(self, tmp_path, monkeypatch):
-        def build(**kind):
-            parent = DiagramParent(**kind)
-            old = Obj("P", decl="PROGRAM P")
-            old.remove = lambda: parent._children.remove(old)
-            parent.add(old)
-            proj = SimpleNamespace(
-                export_xml=lambda objs, path, *a: Path(path).write_text("<old/>"))
-            monkeypatch.setattr(graph_h.h, "resolve_project", lambda args: proj)
-            monkeypatch.setattr(graph_h.h, "resolve_application", lambda p, name=None: parent)
-            monkeypatch.setattr(graph_h, "_tmp", lambda name: str(tmp_path / "P.xml"))
-            return parent
-        return build
-
-    def test_a_raising_import_puts_the_old_object_back(self, setup, tmp_path):
-        parent = setup()
-        with pytest.raises(RuntimeError, match="The old P is back"):
-            graph_h.op_write_diagram({"name": "P", "xml": "<x/>", "overwrite": True})
-        assert [c.get_name() for c in parent.get_children()] == ["P"]
-        assert not (tmp_path / "P.xml.old").exists()
-
-    def test_the_copy_is_kept_when_it_cannot_be_put_back(self, setup, tmp_path):
-        parent = setup(fail_backup=True)
-        with pytest.raises(RuntimeError) as err:
-            graph_h.op_write_diagram({"name": "P", "xml": "<x/>", "overwrite": True})
-        assert "could NOT be put back" in str(err.value)
-        assert str(tmp_path / "P.xml.old") in str(err.value)
-        assert parent.get_children() == []
-        assert (tmp_path / "P.xml.old").read_text() == "<old/>"
-
-    def test_a_good_import_replaces_and_cleans_up(self, setup, tmp_path):
-        setup(fail_new=False)
-        out = graph_h.op_write_diagram({"name": "P", "xml": "<x/>", "overwrite": True})
-        assert out["replaced"] is True
-        assert list(tmp_path.iterdir()) == []
+# A diagram that replaces a program: the old one is set aside, not deleted,
+# until the new one is complete. See tests/test_safe_diagram_import.py.
 
 
 # --- 43 -------------------------------------------------------------------

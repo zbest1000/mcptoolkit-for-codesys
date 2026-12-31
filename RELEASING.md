@@ -26,7 +26,8 @@ automatic. There is one source of version truth: `version` in
    git log <last-tag>..HEAD --oneline | \
      python <skill>/version_bumper.py --current-version <last-version> --input-format git-log --analysis
    ```
-2. **Bump `pyproject.toml`**: set `version = "X.Y.Z"`.
+2. **Bump `pyproject.toml`**: set `version = "X.Y.Z"`. Set the same version in
+   `server.json`, in both places. A test fails when they differ.
 3. **Update `CHANGES.md`**: move the `## [Unreleased]` notes under a new
    `## X.Y.Z` heading.
 4. **Commit** on `main`:

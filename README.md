@@ -2,7 +2,7 @@
 
 # mcptoolkit-for-codesys
 
-**Drive the CODESYS V3.5 SP22 PLC IDE from Claude through a Model Context Protocol server.**
+**A CODESYS MCP server in Python: write PLC programs in all five IEC 61131-3 languages, build HMI screens, go online, and reach the IDE machine remotely, from any AI agent that speaks MCP.**
 
 [![tests](https://github.com/zbest1000/mcptoolkit-for-codesys/actions/workflows/test.yml/badge.svg)](https://github.com/zbest1000/mcptoolkit-for-codesys/actions/workflows/test.yml)
 [![release](https://img.shields.io/github/v/release/zbest1000/mcptoolkit-for-codesys)](https://github.com/zbest1000/mcptoolkit-for-codesys/releases)
@@ -11,10 +11,26 @@
 
 </div>
 
-A Model Context Protocol server that drives the CODESYS V3.5 SP22 IDE through
-its Python ScriptEngine. It lets Claude (or any MCP client) open projects, create
-POUs/DUTs/GVLs with methods and properties, build, add and version devices, manage
-libraries, and log into a live PLC to read, write, and force variables.
+<!-- mcp-name: io.github.zbest1000/mcptoolkit-for-codesys -->
+
+A Model Context Protocol (MCP) server for CODESYS V3.5, written in Python. It
+drives the CODESYS IDE through its Python ScriptEngine, so any AI agent or MCP client (Claude,
+Cursor, or your own) can work in a real project:
+
+- Write programs in all five IEC 61131-3 languages: Structured Text, ladder
+  (LD), function block diagram (FBD), sequential function chart (SFC) with
+  branches and step actions, and continuous function chart (CFC).
+- Open and create projects, POUs, DUTs and GVLs with methods and properties,
+  build, add and version devices, map I/O and manage libraries.
+- Build HMI screens: visualizations, alarms, trends, text lists and image
+  pools.
+- Log into a live PLC or the simulation to read, write and force variables,
+  and run test cases against the program.
+- Keep checkpoints of a project and put single objects back.
+- Run on the engineering PC and be used from another computer over SSH.
+
+Access to a real controller is off until the person who starts the server
+turns it on. See [Security model](#security-model).
 
 > **Setup guide:** the [Setup Guide](https://github.com/zbest1000/mcptoolkit-for-codesys/blob/main/SETUP.md) is a plain-English,
 > step-by-step install that assumes no programming experience.
@@ -29,7 +45,7 @@ libraries, and log into a live PLC to read, write, and force variables.
 **Status:** v0.3.0, verified end-to-end on a real CODESYS V3.5 SP22 Patch 1
 instance. Everything from creating a project through the full online cycle
 (login → run → read live values → write → stop → logout) works against a running
-soft PLC, driven through the server's 151 tools. It is covered by a host
+soft PLC, driven through the server's 154 tools. It is covered by a host
 unit test suite and a live integration suite. You can run the live one yourself
 (see [Install](#install)). SP19 Patch 7 and SP20 Patch 1 have been run through
 the same live suite and pass it, the online cycle included (in simulation
@@ -77,8 +93,12 @@ mode). The full history is in [`CHANGES.md`](https://github.com/zbest1000/mcptoo
   snapshots. Physical-impact ops are `confirm`-gated.
 - Reliability: heartbeat + liveness detection, hung-watcher auto-recovery,
   process adoption (no duplicate IDEs), and a background modal-dialog guard.
-- Observability: structured JSON logs + an optional read-only web
-  dashboard, plus a hang-proof `codesys.diagnose` tool.
+- Observability: structured JSON logs and a hang-proof `codesys.diagnose`
+  tool.
+- A workspace page in your browser: status, project tree, code with a before
+  and after diff, drawings of ladder, FBD, SFC and CFC, build problems, and a
+  review list where you accept or revert what the assistant changed. You can
+  pause the assistant from there.
 
 ## Why another CODESYS MCP
 
@@ -95,16 +115,16 @@ These design choices keep it stable on current service packs:
 - Pydantic-validated wire contracts on the host side, so a malformed call
   fails before it reaches CODESYS.
 - Self-registering handler modules. Each tool group is one small Python file
-  that registers itself, which keeps the 151-tool surface easy to extend.
+  that registers itself, which keeps the 154-tool surface easy to extend.
 
-The tool list (151 tools across 10 areas), unattended operation (see
+The tool list (154 tools across 10 areas), unattended operation (see
 [Reliability](#reliability--modal-dialog-defense)) and the safety model
 (see [Security model](#security-model)) each have their own section below.
 
 ## How it works
 
 ```
- Claude ─── stdio ───▶ mcptoolkit_for_codesys.server (CPython 3.11+)
+ AI agent ──── stdio ───▶ mcptoolkit_for_codesys.server (CPython 3.11+)
                               │
                               │ writes commands/<id>.json
                               ▼
@@ -121,7 +141,7 @@ The tool list (151 tools across 10 areas), unattended operation (see
 
 **Two programs, two Pythons.** CODESYS can only be scripted from inside its own
 embedded Python (IronPython 2.7), which is too old to speak modern MCP. So a
-modern-Python server handles Claude, and a small watcher running inside
+modern-Python server handles the assistant, and a small watcher running inside
 CODESYS does the actual work. The server supervises one long-lived `CODESYS.exe`
 running `watcher.py` on the IDE's primary UI thread. The watcher yields via
 `system.delay()` and never touches `System.Threading`, which is the only model
@@ -148,7 +168,7 @@ fragile and the IDE can freeze on a dialog. Files survive both, and each write
 is atomic (`*.tmp` + rename), so a half-written message is never read.
 
 **Startup is lazy.** CODESYS takes 30 to 90 s to open, so the server spawns it on
-the first tool call, not at launch. Otherwise Claude's ~60 s connect timeout
+the first tool call, not at launch. Otherwise the assistant's ~60 s connect timeout
 would trip every time. The first tool call is slow and the rest are fast.
 
 ## Install
@@ -293,23 +313,23 @@ which are recorded in the conversation transcript. Full reference:
 [Environment variables](#environment-variables) and
 [docs/configuration.md](https://github.com/zbest1000/mcptoolkit-for-codesys/blob/main/docs/configuration.md).
 
-The first call from Claude spawns the IDE (visible by default; pass
+The first call from the assistant spawns the IDE (visible by default; pass
 `--headless` to launch with `--noUI`).
 
-Claude and CODESYS can run on different machines. You can drive a CODESYS IDE
-on another PC over SSH and still watch the IDE on that PC's screen while Claude
+The assistant and CODESYS can run on different machines. You can drive a CODESYS IDE
+on another PC over SSH and still watch the IDE on that PC's screen while the assistant
 operates it. See [Remote access over SSH](#remote-access-over-ssh) below.
 
 ## Example: a first session
 
-You drive everything through Claude in plain language. You never call tools
+You drive everything through the assistant in plain language. You never call tools
 directly. For example:
 
 > **You:** Create a standard CODESYS project at `C:\work\demo.project`, add a
 > function block `Motor` with a `Start` method, build it, and tell me whether it
 > compiles.
 
-Claude calls, in order:
+The assistant calls, in order:
 
 1. `codesys.project.create_standard`: copies the shipped Standard template
    (Device + Application + MainTask + PLC_PRG) to that path and opens it.
@@ -317,23 +337,23 @@ Claude calls, in order:
 3. `codesys.pou.create_method`: adds `Start` on `Motor`.
 4. `codesys.build.build`: compiles and returns structured errors/warnings.
 
-Claude then summarizes the result. The first call opens CODESYS
+The assistant then summarizes the result. The first call opens CODESYS
 (~60 to 90 s). The rest are quick, and you can watch each step in the IDE
 window. More things you can ask for:
 
 - *"Open `C:\plant\line2.project` and list any missing libraries."* →
   `project.open` (which auto-attaches a diagnosis) + `library.diagnose`.
 - *"Log into the PLC, start it, and read `PLC_PRG.iCounter`."* → `online.login`
-  → `online.start` (Claude must pass `confirm: true` because it actuates equipment) →
+  → `online.start` (the assistant must pass `confirm: true` because it actuates equipment) →
   `online.read`.
 - *"Export the project as a git-friendly source tree under `.\src`."* →
   `project.mirror_export`.
 
-The full list of 151 tools is in [Tools](#tools) below.
+The full list of 154 tools is in [Tools](#tools) below.
 
 ## Remote access over SSH
 
-You can run Claude on one PC and CODESYS on another on the same network.
+You can run the assistant on one PC and CODESYS on another on the same network.
 MCP's stdio transport means the client launches the server as a subprocess.
 Set that command to `ssh`, and it runs the server on the remote machine and pipes
 the JSON-RPC stream back:
@@ -425,16 +445,20 @@ timestamp, level, pid, message, and an `extra` block carrying the op
 name, correlation id, elapsed_ms, and status. The log rotates at ~5MB
 (`watcher.log.1` is the previous segment).
 
-Run the optional dashboard for a live view (read-only, stdlib, no extra
-deps):
+Run the workspace page in a terminal for a live view. It uses only the
+Python standard library:
 
 ```
 mcptoolkit-for-codesys-dashboard --workdir <dir> [--port 8765]
 ```
 
-It tails the workdir at `http://127.0.0.1:8765`: liveness pill, heartbeat
-(idle/busy + current op), command/result queue depth, recent log lines, and
-any blocking modal dialog (title + message + buttons).
+Open the link it prints. The page shows status (liveness, heartbeat, queue
+depth, log lines, any blocking dialog), the project tree, the object the
+assistant works on, text with a before and after diff, drawings of ladder,
+FBD, SFC and CFC, build problems, and the review list with Accept, Revert,
+Undo, Accept all, Pause and Resume. The actions need the token printed in
+that terminal. `--look-only` gives a page that shows and decides nothing.
+See [docs/dashboard.md](docs/dashboard.md).
 
 Pair with `codesys.health` / `codesys.diagnose` for fast liveness probes:
 
@@ -446,12 +470,12 @@ Pair with `codesys.health` / `codesys.diagnose` for fast liveness probes:
 
 ## Tools
 
-151 tools across 10 areas. Each is namespaced `codesys.<area>.<verb>`. Tool
+154 tools across 10 areas. Each is namespaced `codesys.<area>.<verb>`. Tool
 descriptions (returned by `list_tools`) carry the per-argument detail. This
 section is the map.
 
 <details>
-<summary><b>Browse all 151 tools by area</b></summary>
+<summary><b>Browse all 154 tools by area</b></summary>
 <br>
 
 ### Meta
@@ -527,27 +551,81 @@ section is the map.
   alone. Needs a project that compiles.
 - `codesys.pou.move`: move a POU, DUT, GVL or folder under another parent.
 - `codesys.pou.write_ladder`: a program in ladder diagram from a list of
-  rungs: contacts in series and parallel, normally closed and edge contacts,
-  coils (normal, negated, set, reset), function blocks such as timers.
+  rungs: nested branches, edge and negated contacts, coils (normal, negated,
+  set, reset), function blocks with their other outputs written to
+  variables, operators on EN and ENO, and `jump`, `label` and `return`.
 - `codesys.pou.write_fbd`: a program in function block diagram from a list
-  of networks: operators, functions and function blocks, nested, with
-  negated inputs.
-- `codesys.pou.write_sfc`: a program in sequential function chart as one
-  sequence of steps and transitions with a jump back. Branches and step
-  actions are not written.
-- `codesys.pou.read_diagram`: read a ladder, FBD, SFC or CFC program as a
-  list of elements and their wiring.
+  of networks: nested boxes, negated inputs and results, an edge at a box
+  input, several variables for one result, set and reset, in-out pins,
+  functions of the project, and `jump`, `label` and `return`.
+- `codesys.pou.write_sfc`: a program in sequential function chart: steps
+  and transitions, alternative and parallel branches nested to any depth,
+  jumps, and code on a step. A step takes `entry` and `exit` code, actions
+  with the qualifiers N, S, R, P and the timed ones L, D, SD, DS and SL,
+  and a minimum and maximum time. An action can have a name. One name is
+  one action: S on one step and R on a later step start and stop the same
+  code. `flags` turns on SFCInit, SFCReset, SFCError and the others.
+- `codesys.pou.write_cfc`: a program in continuous function chart: boxes
+  and wires, pages, connection marks between pages, comments, inputs and
+  outputs with their own positions, a run order, EN and ENO, negated pins,
+  set and reset outputs, in-out pins, jumps, labels and returns. Standard
+  function blocks and operators get all their pins in declared order, and
+  a pin that does not exist is refused with the valid names. Pins of
+  project and library types are read from the project. What has no
+  position is placed automatically from measured text widths.
+- `codesys.pou.read_diagram`: read a ladder, FBD, SFC or CFC program. Each
+  comes back in the form its write tool takes (`rungs`, `fbd_networks`,
+  `sequence`, `chart`) with `editable: true`, so a program can be read,
+  changed and written again. When writing it back would not give the same
+  program, the answer is `editable: false` and `not_represented` lists
+  what and why. Nothing is dropped without saying so.
 
   CODESYS has no scripting calls for the content of a graphical program, so
   these write and read PLCopenXML and let CODESYS import and export it.
-  Continuous function chart (CFC) is read only: CODESYS drops the wires of
-  an imported CFC. `codesys.pou.create` makes an empty program in any
-  language.
+  `codesys.pou.create` makes an empty program in any language.
+
+  Every write is checked before the old program is given up. All problems
+  in the input are reported at once, each with its place. The import
+  messages of CODESYS are returned. The program is read back and compared
+  with what was sent, element for element. If CODESYS kept anything else,
+  the call fails with `DiagramNotKept`, names the first differences, and
+  the program that was there stays as it was. `keep_if_different: true`
+  keeps the result anyway and reports `same_as_sent: false`. A write whose
+  server goes away before the comparison is taken back by CODESYS, and the
+  next result says so in `unfinished_writes`.
+  Methods, properties and actions the chart does not use survive an
+  overwrite. A write that would turn a function block into a program, or
+  the reverse, is refused unless `declaration` is given.
+
+  Not written: EN and ENO in FBD and on a function in CFC, a coil in the
+  middle of a rung, and CFC composers, selectors and macros. CODESYS did
+  not import these reliably on the sandbox, so they are refused on write
+  and read as not editable. There is no tool yet that changes one network
+  and leaves the rest untouched.
 
 **Path syntax** for `target=...` arguments: a bare name (recursive search
 across the project, with task-reference shadows filtered out), a
 `first/anywhere/then/relative` path (first component anywhere in the tree,
 rest walked as direct children), or `/leading/slash/forces/root/relative`.
+
+### Review and pause
+- `codesys.review.changes`: what differs from what the person last accepted,
+  per object, with the text before and after. Read-only. Answers
+  `no_baseline: true` when no baseline is stored.
+- `codesys.review.status`: whether a pause is on, where the baseline comes
+  from, and how many objects wait for review. Read-only.
+
+  Accept, revert, undo and pause belong to the person, not to the assistant.
+  There is no tool for them. They are on the workspace page, and the pause
+  is also a command: `mcptoolkit-for-codesys pause on`, `pause off` and
+  `pause status`. While a pause is on, every tool that changes the project,
+  the controller or files is refused with `PausedByUser`, and reading tools
+  keep working. The pause survives a restart. A baseline is taken when a
+  project is opened or before the assistant's first change, is kept in the
+  workdir, and moves only when you accept. A revert is refused when the
+  object changed since you looked at it, and a revert can be undone.
+  `--pause` starts the server paused, `--no-review` takes no baseline on
+  its own.
 
 ### Build
 - `codesys.build.build` / `rebuild` / `clean` / `clean_all` / `generate_code` / `messages`.
@@ -645,7 +723,9 @@ SP19 do not, and the tools then say so.
   PNG. Needs CODESYS running with its window.
 - The resource `codesys://guide/hmi-design` is a design guide for operator
   screens after high-performance HMI practice (ISA-101). The same text is in
-  `skills/hmi-scada-design/SKILL.md` for clients that load skills.
+  `skills/hmi-scada-design/SKILL.md` for clients that load skills. Two more
+  resources are served: `codesys://reference/structured-text` and
+  `codesys://guide/working-safely`.
 - `codesys.visu.info`: element types, events, action kinds, short property
   names and colour names.
 - `codesys.visu.settings` / `set_settings`: the Visualization Manager and
@@ -950,7 +1030,7 @@ install (`C:\Program Files\CODESYS 3.5.22.10`), not mocked.
   handler re-queries the parent's children to recover it. If even that fails, the
   response is `{created: true, name, note: "handle not recoverable"}`. The folder
   is created either way.
-- The workdir is redirected under the Store-app Claude Desktop. Because Claude
+- The workdir is redirected under the Store-app Claude Desktop. Because the assistant
   Desktop is a Microsoft Store (packaged) app, a `MCPTOOLKIT_WORKDIR` you set is
   app-container-redirected to
   `%LOCALAPPDATA%\Packages\Claude_pzs8sxrjxfjjc\LocalCache\Local\mcptoolkit-for-codesys\`
@@ -1010,8 +1090,8 @@ Git/SVN add-on interfaces.
 
 Not available in the script API, as far as probing and the API stubs show:
 online method calls, whole-struct/array online reads (read members) and task
-cycle times. Placing an alarm table or a trend element on a screen, writing
-CFC, and SFC branches and step actions are not possible either.
+cycle times. Placing an alarm table or a trend element on a screen is not
+possible either.
 
 ## Security model
 
@@ -1071,9 +1151,15 @@ treat it accordingly:
   skips any dialog whose text looks destructive (delete/overwrite/erase/…) or
   that mentions a download, an online change, a login or the controller,
   surfacing those via `codesys.diagnose` instead.
-- Dashboard is read-only and localhost-bound. `mcptoolkit-for-codesys-dashboard`
-  defaults to `127.0.0.1` and exposes log/heartbeat/dialog state; it warns
-  loudly if bound to a routable interface (don't, without a firewall).
+- The workspace page listens on `127.0.0.1` by default. Its actions are
+  POST requests with a token header, a checked Host and Origin, and JSON
+  only. The token is printed in the terminal where the page was started. It
+  is kept in memory, in no file and in no tool result, so the assistant
+  never sees it. The page cannot change the PLC access level and never
+  handles the passphrase. Started without a terminal it shows status only.
+- Pause and review state are files in the workdir. No tool writes them, and
+  the file tools refuse those paths under any spelling. A program running
+  as the same Windows user can still write them, so protect the workdir.
 - Command ids are filename-validated before becoming result filenames, so
   a crafted command can't path-traverse out of `results/`.
 
@@ -1090,7 +1176,7 @@ reaching the watcher.
 - Do not import `clr` to schedule background work; the watcher must stay on
   the UI thread.
 - Each MCP tool call is serialized through the watcher. Concurrent tool calls
-  from Claude will be processed in order. This is intentional: the CODESYS
+  from the assistant will be processed in order. This is intentional: the CODESYS
   model is not thread-safe.
 
 ## Acknowledgements
@@ -1104,6 +1190,18 @@ reaching the watcher.
 - Prior CODESYS MCP projects that inspired this work (no code reused):
   [`johannesPettersson80/codesys-mcp-toolkit`](https://github.com/johannesPettersson80/codesys-mcp-toolkit)
   and [`phobicdotno/Codesys-MCP-SP21-plus`](https://github.com/phobicdotno/Codesys-MCP-SP21-plus).
+- [`johannesPettersson80/codesys-mcp-toolkit`](https://github.com/johannesPettersson80/codesys-mcp-toolkit)
+  (MIT licence) again, for working out the PLCopenXML that CODESYS accepts
+  for a continuous function chart, its pages and marks, and for SFC branches
+  and step actions. Collecting the import messages and measuring text
+  widths to place CFC elements are their ideas too. A
+  CFC keeps its wires only when each one runs through a connector of its
+  own, and I had given up on writing CFC before reading that there. The
+  code here is my own; the knowledge of the file layout is theirs.
+- The same project again for the idea of a live panel next to the chat, with
+  a review list, accept and revert per change, and a pause. The workspace
+  page here is built separately and works differently, but I saw it there
+  first.
 
 ## License
 

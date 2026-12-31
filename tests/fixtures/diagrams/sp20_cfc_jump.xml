@@ -1,0 +1,361 @@
+<?xml version="1.0" encoding="utf-8"?>
+<project xmlns="http://www.plcopen.org/xml/tc6_0200">
+  <fileHeader companyName="" productName="CODESYS" productVersion="CODESYS V3.5 SP20 Patch 1" creationDateTime="2026-12-28T22:18:53.5709683" />
+  <contentHeader name="integration.project" modificationDateTime="2026-12-28T22:18:49.3871287">
+    <coordinateInfo>
+      <fbd>
+        <scaling x="1" y="1" />
+      </fbd>
+      <ld>
+        <scaling x="1" y="1" />
+      </ld>
+      <sfc>
+        <scaling x="1" y="1" />
+      </sfc>
+    </coordinateInfo>
+    <addData>
+      <data name="http://www.3s-software.com/plcopenxml/projectinformation" handleUnknown="implementation">
+        <ProjectInformation />
+      </data>
+    </addData>
+  </contentHeader>
+  <types>
+    <dataTypes />
+    <pous>
+      <pou name="Steps" pouType="program">
+        <interface>
+          <localVars>
+            <variable name="xSkip">
+              <type>
+                <BOOL />
+              </type>
+            </variable>
+            <variable name="xRet">
+              <type>
+                <BOOL />
+              </type>
+            </variable>
+            <variable name="xNotSkip">
+              <type>
+                <BOOL />
+              </type>
+            </variable>
+            <variable name="xS">
+              <type>
+                <BOOL />
+              </type>
+            </variable>
+            <variable name="xR">
+              <type>
+                <BOOL />
+              </type>
+            </variable>
+            <variable name="xLatch">
+              <type>
+                <BOOL />
+              </type>
+            </variable>
+            <variable name="nA">
+              <type>
+                <INT />
+              </type>
+            </variable>
+            <variable name="nB">
+              <type>
+                <INT />
+              </type>
+            </variable>
+            <variable name="nC">
+              <type>
+                <INT />
+              </type>
+            </variable>
+          </localVars>
+        </interface>
+        <body>
+          <ST>
+            <xhtml xmlns="http://www.w3.org/1999/xhtml" />
+          </ST>
+          <addData>
+            <data name="http://www.3s-software.com/plcopenxml/cfc" handleUnknown="implementation">
+              <CFC>
+                <comment localId="0" height="0" width="0">
+                  <position x="2" y="50" />
+                  <content>
+                    <xhtml xmlns="http://www.w3.org/1999/xhtml">a1 is left out while xSkip is on.</xhtml>
+                  </content>
+                </comment>
+                <inVariable localId="2">
+                  <position x="23" y="46" />
+                  <connectionPointOut>
+                    <expression />
+                  </connectionPointOut>
+                  <expression>xRet</expression>
+                </inVariable>
+                <connector localId="1" name="">
+                  <position x="0" y="0" />
+                  <connectionPointIn>
+                    <connection refLocalId="2" formalParameter="xRet" />
+                  </connectionPointIn>
+                </connector>
+                <inVariable localId="4">
+                  <position x="2" y="55" />
+                  <connectionPointOut>
+                    <expression />
+                  </connectionPointOut>
+                  <expression>xSkip</expression>
+                </inVariable>
+                <connector localId="3" name="">
+                  <position x="0" y="0" />
+                  <connectionPointIn>
+                    <connection refLocalId="4" formalParameter="xSkip" />
+                  </connectionPointIn>
+                </connector>
+                <inVariable localId="6">
+                  <position x="23" y="42" />
+                  <connectionPointOut>
+                    <expression />
+                  </connectionPointOut>
+                  <expression>xR</expression>
+                </inVariable>
+                <connector localId="5" name="">
+                  <position x="0" y="0" />
+                  <connectionPointIn>
+                    <connection refLocalId="6" formalParameter="xR" />
+                  </connectionPointIn>
+                </connector>
+                <inVariable localId="8">
+                  <position x="24" y="40" />
+                  <connectionPointOut>
+                    <expression />
+                  </connectionPointOut>
+                  <expression>xS</expression>
+                </inVariable>
+                <connector localId="7" name="">
+                  <position x="0" y="0" />
+                  <connectionPointIn>
+                    <connection refLocalId="8" formalParameter="xS" />
+                  </connectionPointIn>
+                </connector>
+                <inVariable localId="10" negated="true">
+                  <position x="2" y="53" />
+                  <connectionPointOut>
+                    <expression />
+                  </connectionPointOut>
+                  <expression>xSkip</expression>
+                </inVariable>
+                <connector localId="9" name="">
+                  <position x="0" y="0" />
+                  <connectionPointIn>
+                    <connection refLocalId="10" formalParameter="xSkip" />
+                  </connectionPointIn>
+                </connector>
+                <inVariable localId="14">
+                  <position x="2" y="9" />
+                  <connectionPointOut>
+                    <expression />
+                  </connectionPointOut>
+                  <expression>9</expression>
+                </inVariable>
+                <connector localId="13" name="">
+                  <position x="0" y="0" />
+                  <connectionPointIn>
+                    <connection refLocalId="14" formalParameter="9" />
+                  </connectionPointIn>
+                </connector>
+                <block localId="12" executionOrderId="11" typeName="MOVE">
+                  <position x="8" y="8" />
+                  <inputVariables>
+                    <variable formalParameter="In1">
+                      <connectionPointIn>
+                        <relPosition x="0" y="0" />
+                        <connection refLocalId="13" />
+                      </connectionPointIn>
+                    </variable>
+                  </inputVariables>
+                  <inOutVariables />
+                  <outputVariables>
+                    <variable formalParameter="Out1">
+                      <connectionPointOut>
+                        <relPosition x="0" y="0" />
+                        <expression />
+                      </connectionPointOut>
+                    </variable>
+                  </outputVariables>
+                  <addData>
+                    <data name="http://www.3s-software.com/plcopenxml/cfccalltype" handleUnknown="implementation">
+                      <CallType xmlns="">operator</CallType>
+                    </data>
+                  </addData>
+                </block>
+                <connector localId="11" name="">
+                  <position x="0" y="0" />
+                  <connectionPointIn>
+                    <connection refLocalId="12" formalParameter="" />
+                  </connectionPointIn>
+                </connector>
+                <inVariable localId="18">
+                  <position x="2" y="6" />
+                  <connectionPointOut>
+                    <expression />
+                  </connectionPointOut>
+                  <expression>7</expression>
+                </inVariable>
+                <connector localId="17" name="">
+                  <position x="0" y="0" />
+                  <connectionPointIn>
+                    <connection refLocalId="18" formalParameter="7" />
+                  </connectionPointIn>
+                </connector>
+                <block localId="16" executionOrderId="5" typeName="MOVE">
+                  <position x="8" y="5" />
+                  <inputVariables>
+                    <variable formalParameter="In1">
+                      <connectionPointIn>
+                        <relPosition x="0" y="0" />
+                        <connection refLocalId="17" />
+                      </connectionPointIn>
+                    </variable>
+                  </inputVariables>
+                  <inOutVariables />
+                  <outputVariables>
+                    <variable formalParameter="Out1">
+                      <connectionPointOut>
+                        <relPosition x="0" y="0" />
+                        <expression />
+                      </connectionPointOut>
+                    </variable>
+                  </outputVariables>
+                  <addData>
+                    <data name="http://www.3s-software.com/plcopenxml/cfccalltype" handleUnknown="implementation">
+                      <CallType xmlns="">operator</CallType>
+                    </data>
+                  </addData>
+                </block>
+                <connector localId="15" name="">
+                  <position x="0" y="0" />
+                  <connectionPointIn>
+                    <connection refLocalId="16" formalParameter="" />
+                  </connectionPointIn>
+                </connector>
+                <inVariable localId="22">
+                  <position x="2" y="3" />
+                  <connectionPointOut>
+                    <expression />
+                  </connectionPointOut>
+                  <expression>5</expression>
+                </inVariable>
+                <connector localId="21" name="">
+                  <position x="0" y="0" />
+                  <connectionPointIn>
+                    <connection refLocalId="22" formalParameter="5" />
+                  </connectionPointIn>
+                </connector>
+                <block localId="20" executionOrderId="2" typeName="MOVE">
+                  <position x="8" y="2" />
+                  <inputVariables>
+                    <variable formalParameter="In1">
+                      <connectionPointIn>
+                        <relPosition x="0" y="0" />
+                        <connection refLocalId="21" />
+                      </connectionPointIn>
+                    </variable>
+                  </inputVariables>
+                  <inOutVariables />
+                  <outputVariables>
+                    <variable formalParameter="Out1">
+                      <connectionPointOut>
+                        <relPosition x="0" y="0" />
+                        <expression />
+                      </connectionPointOut>
+                    </variable>
+                  </outputVariables>
+                  <addData>
+                    <data name="http://www.3s-software.com/plcopenxml/cfccalltype" handleUnknown="implementation">
+                      <CallType xmlns="">operator</CallType>
+                    </data>
+                  </addData>
+                </block>
+                <connector localId="19" name="">
+                  <position x="0" y="0" />
+                  <connectionPointIn>
+                    <connection refLocalId="20" formalParameter="" />
+                  </connectionPointIn>
+                </connector>
+                <jump localId="23" executionOrderId="1" label="Past">
+                  <position x="9" y="55" />
+                  <connectionPointIn>
+                    <relPosition x="0" y="0" />
+                    <connection refLocalId="3" />
+                  </connectionPointIn>
+                </jump>
+                <outVariable localId="24" executionOrderId="3">
+                  <position x="15" y="3" />
+                  <connectionPointIn>
+                    <relPosition x="0" y="0" />
+                    <connection refLocalId="19" />
+                  </connectionPointIn>
+                  <expression>nA</expression>
+                </outVariable>
+                <label localId="25" executionOrderId="4" label="Past">
+                  <position x="2" y="57" />
+                </label>
+                <outVariable localId="26" executionOrderId="6">
+                  <position x="15" y="6" />
+                  <connectionPointIn>
+                    <relPosition x="0" y="0" />
+                    <connection refLocalId="15" />
+                  </connectionPointIn>
+                  <expression>nB</expression>
+                </outVariable>
+                <outVariable localId="27" executionOrderId="7">
+                  <position x="9" y="53" />
+                  <connectionPointIn>
+                    <relPosition x="0" y="0" />
+                    <connection refLocalId="9" />
+                  </connectionPointIn>
+                  <expression>xNotSkip</expression>
+                </outVariable>
+                <outVariable localId="28" executionOrderId="8" storage="set">
+                  <position x="30" y="40" />
+                  <connectionPointIn>
+                    <relPosition x="0" y="0" />
+                    <connection refLocalId="7" />
+                  </connectionPointIn>
+                  <expression>xLatch</expression>
+                </outVariable>
+                <outVariable localId="29" executionOrderId="9" storage="reset">
+                  <position x="30" y="42" />
+                  <connectionPointIn>
+                    <relPosition x="0" y="0" />
+                    <connection refLocalId="5" />
+                  </connectionPointIn>
+                  <expression>xLatch</expression>
+                </outVariable>
+                <return localId="30" executionOrderId="10">
+                  <position x="30" y="46" />
+                  <connectionPointIn>
+                    <relPosition x="0" y="0" />
+                    <connection refLocalId="1" />
+                  </connectionPointIn>
+                </return>
+                <outVariable localId="31" executionOrderId="12">
+                  <position x="15" y="9" />
+                  <connectionPointIn>
+                    <relPosition x="0" y="0" />
+                    <connection refLocalId="11" />
+                  </connectionPointIn>
+                  <expression>nC</expression>
+                </outVariable>
+              </CFC>
+            </data>
+          </addData>
+        </body>
+        <addData />
+      </pou>
+    </pous>
+  </types>
+  <instances>
+    <configurations />
+  </instances>
+</project>

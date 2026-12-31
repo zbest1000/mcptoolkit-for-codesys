@@ -12,6 +12,7 @@ Run with:  MCPTOOLKIT_LIVE=1 pytest tests/integration -v
 from __future__ import annotations
 
 import asyncio
+import re
 
 from pathlib import Path
 
@@ -1116,11 +1117,17 @@ async def test_ladder_fbd_and_sfc_programs(ipc: IpcClient, scratch_project: str,
                                  "outputs": {"ET": "et"}}},
         {"assign": "n", "expr": {"block": "ADD", "inputs": ["n", 1]}},
         {"assign": "w", "expr": {"not": "a"}},
+        # The main output named after another one, and no `assign`.
+        {"expr": {"block": "CTU", "instance": "c1", "inputs": {"CU": "c", "PV": 3},
+                  "outputs": {"CV": "cv", "Q": "q"}}},
     ])
-    await _ok(ipc, "pou.write_diagram", {
+    logic_made = await _ok(ipc, "pou.write_diagram", {
         "name": "Logic", "xml": fbd,
-        "declaration": ("PROGRAM Logic\nVAR\n\ta, b, c, y, z, w : BOOL;\n\tt1 : TON;\n"
-                        "\tet : TIME;\n\tn : INT;\nEND_VAR\n")})
+        "declaration": ("PROGRAM Logic\nVAR\n\ta, b, c, y, z, w, q : BOOL;\n\tt1 : TON;\n"
+                        "\tc1 : CTU;\n\tet : TIME;\n\tn : INT;\n\tcv : WORD;\nEND_VAR\n")})
+    # CODESYS has nothing to say about it, and kept every box and wire.
+    assert "warnings" not in logic_made, logic_made
+    assert logic_made["checked"]["elements"]["block"] == 5, logic_made
     sequence = [{"step": "Init"}, {"transition": "xGo"}, {"step": "Fill"},
                 {"transition": "rLevel > 90.0"}, {"step": "Done"}, {"transition": "NOT xGo"}]
     await _ok(ipc, "pou.write_diagram", {
@@ -1137,7 +1144,7 @@ async def test_ladder_fbd_and_sfc_programs(ipc: IpcClient, scratch_project: str,
     assert ("contact", "xStart") in first and ("coil", "xRun") in first
     assert [e for e in motor["networks"][1]["elements"] if e["kind"] == "block"][0]["type"] == "TON"
     logic = plcopen.parse((await _ok(ipc, "pou.read_diagram", {"target": "Logic"}))["xml"], "Logic")
-    assert logic["language"] == "FBD" and len(logic["networks"]) == 4
+    assert logic["language"] == "FBD" and len(logic["networks"]) == 5
     assert logic["networks"][0]["title"] == "Gate"
     filler = plcopen.parse((await _ok(ipc, "pou.read_diagram", {"target": "Filler"}))["xml"])
     assert filler["sequence"] == sequence + [{"jump": "Init"}]
@@ -1160,7 +1167,8 @@ async def test_ladder_fbd_and_sfc_programs(ipc: IpcClient, scratch_project: str,
             {"set": {"Logic.a": True, "Logic.b": False, "Logic.c": False}, "cycles": 5,
              "until": True, "expect": {"Logic.y": True, "Logic.w": False}},
             {"set": {"Logic.b": True}, "cycles": 5, "until": True, "expect": {"Logic.y": False}},
-            {"set": {"Logic.c": True}, "cycles": 5, "until": True, "expect": {"Logic.y": True}}]},
+            {"set": {"Logic.c": True}, "cycles": 5, "until": True,
+             "expect": {"Logic.y": True, "Logic.cv": 1}}]},
         {"name": "sfc sequence", "steps": [
             {"cycles": 2, "expect": {"Filler.Init.x": True}},
             {"set": {"Filler.xGo": True}, "cycles": 5, "until": True,
@@ -1594,4 +1602,2078 @@ async def test_unknown_state_is_not_taken_for_empty_and_applications_are_kept_ap
     finally:
         await ipc.call("online.logout", {}, timeout_s=60.0)
     await _ok(ipc, "device.set_communication", {"simulation": False})
+    await _ok(ipc, "project.close", {"discard_changes": True})
+
+
+@pytest.mark.asyncio
+async def test_cfc_and_sfc_with_branches_and_actions(
+    ipc: IpcClient, scratch_project: str, templates_dir: str
+):
+    """A continuous function chart keeps its wires, and a sequential chart
+    with a parallel branch, an alternative branch and step code runs."""
+    from mcptoolkit_for_codesys import plcopen
+    await _ok(ipc, "project.create_standard", {
+        "path": scratch_project, "overwrite": True, "templates_dir": templates_dir,
+        "discard_changes": True,
+    }, timeout=120.0)
+    await _ok(ipc, "device.update", {"type": 4096, "id": "0000 0004"}, timeout=180.0)
+
+    chart = {"blocks": [{"id": "and1", "type": "AND"}, {"id": "add1", "type": "ADD"},
+                        {"id": "ctu1", "type": "CTU", "instance": "ctuCount"}],
+             "wires": [{"from": "xA", "to": "and1.In1"}, {"from": "xB", "to": "and1.In2"},
+                       {"from": "and1", "to": "xOut"},
+                       {"from": "nIn", "to": "add1.In1"}, {"from": "5", "to": "add1.In2"},
+                       {"from": "add1", "to": "nOut"},
+                       {"from": "xA", "to": "ctu1.CU"}, {"from": "10", "to": "ctu1.PV"},
+                       {"from": "ctu1.CV", "to": "wCount"}, {"from": "ctu1.Q", "to": "xFull"}]}
+    await _ok(ipc, "pou.write_diagram", {
+        "name": "Chart", "xml": plcopen.cfc("Chart", chart),
+        "declaration": ("PROGRAM Chart\nVAR\n\txA, xB, xOut, xFull : BOOL;\n\tnIn, nOut : INT;\n"
+                        "\twCount : WORD;\n\tctuCount : CTU;\nEND_VAR\n")})
+    read = plcopen.parse((await _ok(ipc, "pou.read_diagram", {"target": "Chart"}))["xml"], "Chart")
+    assert read["language"] == "CFC"
+    assert read["editable"] is True, read
+    wires = sorted((w["from"], w["to"]) for w in read["chart"]["wires"])
+    assert ("and1", "out_xOut") in wires and len(wires) == 10, wires
+    assert ("ctuCount.CV", "out_wCount") in wires and ("in_5", "add1.In2") in wires
+
+    sequence = [
+        {"step": "Init", "entry": "nRuns := nRuns + 1;"},
+        {"transition": "xGo"},
+        {"parallel": [[{"step": "Fill", "actions": [{"qualifier": "N", "code": "xValve := TRUE;"}]}],
+                      [{"step": "Heat"}]]},
+        {"transition": "TRUE"},
+        {"step": "Check", "exit": "nChecks := nChecks + 1;"},
+        {"alternative": [[{"transition": "xOk"}, {"step": "Done"}, {"transition": "NOT xGo"}],
+                         [{"transition": "NOT xOk"}, {"jump": "Init"}]]},
+    ]
+    await _ok(ipc, "pou.write_diagram", {
+        "name": "Seq", "xml": plcopen.sfc("Seq", sequence),
+        "declaration": ("PROGRAM Seq\nVAR\n\txGo, xOk, xValve : BOOL;\n\tnRuns, nChecks : INT;\n"
+                        "END_VAR\n")})
+    seq = plcopen.parse((await _ok(ipc, "pou.read_diagram", {"target": "Seq"}))["xml"], "Seq")
+    # The branches come back in the form they were written in, with the
+    # step code under its action names.
+    assert seq["editable"] is True, seq
+    assert plcopen.sfc("Seq", seq["sequence"]) == plcopen.sfc("Seq", sequence)
+    assert seq["sequence"][5]["alternative"][1] == [{"transition": "NOT xOk"}, {"jump": "Init"}]
+    assert sorted((a["name"], a["code"]) for a in seq["actions"]) == [
+        ("Check_exit", "nChecks := nChecks + 1;"), ("Fill_N", "xValve := TRUE;"),
+        ("Init_entry", "nRuns := nRuns + 1;")], seq
+    closings = [e for n in seq["networks"] for e in n["elements"]
+                if e["kind"].endswith("Convergence")]
+    assert [len(e["from"]) for e in closings] == [2, 2], closings
+    kinds = [e["kind"] for n in seq["networks"] for e in n["elements"]]
+    for kind in ("simultaneousDivergence", "simultaneousConvergence", "selectionDivergence",
+                 "selectionConvergence", "actionBlock"):
+        assert kind in kinds, kinds
+    assert kinds.count("step") == 5
+
+    await _ok(ipc, "task.add_call", {"task": "MainTask", "pou": "Chart"})
+    await _ok(ipc, "task.add_call", {"task": "MainTask", "pou": "Seq"})
+    built = await _ok(ipc, "build.build", {}, timeout=240.0)
+    assert built["errors"] == 0, built["messages"]
+    await _ok(ipc, "device.set_communication", {"simulation": True})
+    await _ok(ipc, "online.login", {}, timeout=180.0)
+    try:
+        result = await _ok(ipc, "online.test", {"cases": [
+            {"name": "the chart computes through its wires",
+             "set": {"Chart.xA": True, "Chart.xB": True, "Chart.nIn": 7}, "cycles": 3,
+             "expect": {"Chart.xOut": True, "Chart.nOut": 12, "Chart.wCount": 1}},
+            {"name": "one input low", "set": {"Chart.xA": True, "Chart.xB": False},
+             "cycles": 3, "expect": {"Chart.xOut": False}},
+            {"name": "the entry code ran, both parallel steps become active", "steps": [
+                {"cycles": 2, "expect": {"Seq.nRuns": 1, "Seq.Init.x": True}},
+                {"set": {"Seq.xGo": True, "Seq.xOk": True}, "cycles": 10, "until": True,
+                 "expect": {"Seq.Done.x": True, "Seq.nChecks": 1, "Seq.xValve": True}},
+            ]},
+            {"name": "the other path jumps back to the first step", "steps": [
+                {"set": {"Seq.xGo": True, "Seq.xOk": False}, "cycles": 10, "until": True,
+                 "expect": {"Seq.nChecks": 1}},
+                {"set": {"Seq.xGo": False}, "cycles": 10, "until": True,
+                 "expect": {"Seq.Init.x": True, "Seq.nRuns": 2, "Seq.Done.x": False}},
+            ]},
+        ]}, timeout=300.0)
+        assert result["all_passed"], result["cases"]
+    finally:
+        await ipc.call("online.logout", {}, timeout_s=60.0)
+    await _ok(ipc, "device.set_communication", {"simulation": False})
+    await _ok(ipc, "project.close", {"discard_changes": True})
+
+
+@pytest.mark.asyncio
+async def test_diagram_writes_are_checked_and_keep_what_is_under_the_program(
+    ipc: IpcClient, scratch_project: str, templates_dir: str
+):
+    """What CODESYS reports and keeps is checked on every graphical write, a
+    failed write leaves the old program as it was, what is under a program
+    survives an overwrite, and one action name is one action at run time."""
+    import json
+    import re
+
+    from mcptoolkit_for_codesys import plcopen
+    await _ok(ipc, "project.create_standard", {
+        "path": scratch_project, "overwrite": True, "templates_dir": templates_dir,
+        "discard_changes": True,
+    }, timeout=120.0)
+    await _ok(ipc, "device.update", {"type": 4096, "id": "0000 0004"}, timeout=180.0)
+
+    # --- a function block in SFC with a method, a property and an action
+    #     that no step uses
+    first = [{"step": "Init", "entry": "nRuns := nRuns + 1;"}, {"transition": "xGo"},
+             {"step": "Run", "actions": [{"qualifier": "N", "code": "nWork := nWork + 2;"}]},
+             {"transition": "NOT xGo"}]
+    decl = ("FUNCTION_BLOCK Station\nVAR_INPUT\n\txGo : BOOL;\nEND_VAR\nVAR\n"
+            "\tnRuns, nWork, nHand : INT;\nEND_VAR\n")
+    xml = plcopen.sfc("Station", first, "function_block").replace(
+        "</actions>", '<action name="Hand"><body><ST><xhtml xmlns="http://www.w3.org/1999/xhtml">'
+                      "nHand := nHand + 100;</xhtml></ST></body></action></actions>")
+    made = await _ok(ipc, "pou.write_diagram", {"name": "Station", "xml": xml, "declaration": decl})
+    assert made["replaced"] is False and "warnings" not in made, made
+    assert made["checked"]["elements"]["step"] == 2 and made["checked"]["wires"] == 7, made
+    await _ok(ipc, "pou.create_method", {
+        "parent": "Station", "name": "Twice", "return_type": "INT",
+        "implementation": "Twice := nWork * 2 + 7;"})
+    await _ok(ipc, "pou.create_property", {"parent": "Station", "name": "Runs", "return_type": "INT"})
+    await _ok(ipc, "pou.set_text", {"target": "Station/Runs/Get", "implementation": "Runs := nRuns + 5;"})
+
+    # --- overwrite: no declaration given, so the old one stays; the method,
+    #     the property and the unused action move to the new program; the
+    #     step code of the old chart goes with it and is named
+    second = [{"step": "Init"}, {"transition": "xGo"},
+              {"step": "Work", "actions": [{"qualifier": "N", "code": "nWork := nWork + 3;"}]},
+              {"transition": "NOT xGo"}]
+    again = await _ok(ipc, "pou.write_diagram", {
+        "name": "Station", "xml": plcopen.sfc("Station", second, "function_block"),
+        "overwrite": True})
+    assert again["replaced"] is True and again["declaration_kept"] is True, again
+    assert "nHand" in again["declaration"] and again["declaration"].startswith("FUNCTION_BLOCK Station")
+    assert sorted(again["kept"]) == ["Hand", "Runs", "Twice"], again
+    assert sorted((r["name"], r["code"].strip()) for r in again["removed_with_old_chart"]) == [
+        ("Init_entry", "nRuns := nRuns + 1;"), ("Run_N", "nWork := nWork + 2;")], again
+
+    async def station():
+        read = await _ok(ipc, "pou.read_diagram", {"target": "Station"})
+        return plcopen.parse(read["xml"], "Station")
+    now = await station()
+    assert [i.get("step") for i in now["sequence"] if "step" in i] == ["Init", "Work"], now
+    assert sorted(a["name"] for a in now["actions"]) == ["Hand", "Work_N"], now
+
+    # --- a function block is not replaced by a program because the type was
+    #     left out: refused before anything is touched
+    r = await ipc.call("pou.write_diagram", {
+        "name": "Station", "xml": plcopen.sfc("Station", second), "overwrite": True},
+        timeout_s=120.0)
+    assert r.status == "error", r
+    for needle in ("Station is a FUNCTION_BLOCK and the diagram that was sent is a PROGRAM",
+                   "Pass type: function_block", "Nothing was changed."):
+        assert needle in r.error, r.error
+
+    # --- refused before anything is touched: the new chart would write over
+    #     the action the old chart does not use
+    clash = [{"step": "Init", "actions": [{"name": "Hand", "code": "nHand := 0;"}]},
+             {"transition": "xGo"}]
+    await _refused(ipc, "pou.write_diagram", {
+        "name": "Station", "xml": plcopen.sfc("Station", clash, "function_block"),
+        "overwrite": True}, "Nothing was changed")
+
+    # --- a chart CODESYS only takes in part is an error, and the old one is back
+    branched = plcopen.sfc("Station", [
+        {"step": "Init"},
+        {"alternative": [[{"transition": "xGo"}, {"step": "Other"}, {"transition": "TRUE"}],
+                         [{"transition": "NOT xGo"}, {"jump": "Init"}]]}], "function_block")
+    closing = re.search(r"<selectionConvergence.*?</selectionConvergence>", branched, re.S).group(0)
+    ends = re.findall(r"<connectionPointIn>.*?</connectionPointIn>", closing, re.S)
+    partial = branched.replace(closing, closing.replace(ends[1], ""))
+    r = await ipc.call("pou.write_diagram", {"name": "Station", "xml": partial, "overwrite": True},
+                       timeout_s=120.0)
+    assert r.status == "error", r
+    for needle in ("did not keep everything", "jumpStep", "CODESYS warned",
+                   "The old Station is in place, unchanged."):
+        assert needle in r.error, r.error
+    # --- so is XML that CODESYS refuses outright
+    r = await ipc.call("pou.write_diagram", {
+        "name": "Station", "xml": branched.replace("<jumpStep", "<jumpStop"), "overwrite": True},
+        timeout_s=120.0)
+    assert r.status == "error" and "The old Station is in place, unchanged." in r.error, r
+    r = await ipc.call("pou.write_diagram", {"name": "Fresh", "xml": partial.replace(
+        'name="Station"', 'name="Fresh"')}, timeout_s=120.0)
+    assert r.status == "error" and "Nothing was added to the project." in r.error, r
+    for gone in ("Fresh", "Station_mcp_old"):
+        assert (await ipc.call("pou.read_diagram", {"target": gone})).status == "error"
+    assert await station() == now
+    for under in ("Station/Twice", "Station/Runs/Get", "Station/Hand", "Station/Work_N"):
+        assert (await _ok(ipc, "pou.get_text", {"target": under})) is not None
+
+    # --- one name, one action: S on one step, R on a later one
+    latch = [{"step": "Idle"}, {"transition": "xOn"},
+             {"step": "Start", "actions": [{"qualifier": "S", "name": "Motor",
+                                            "code": "nMotor := nMotor + 1;"}]},
+             {"transition": "xOff"},
+             {"step": "Stop", "actions": [{"qualifier": "R", "name": "Motor"}]},
+             {"transition": "NOT xOn"}]
+    made = await _ok(ipc, "pou.write_diagram", {
+        "name": "Latch", "xml": plcopen.sfc("Latch", latch),
+        "declaration": "PROGRAM Latch\nVAR\n\txOn, xOff : BOOL;\n\tnMotor : INT;\nEND_VAR\n"})
+    assert "warnings" not in made, made
+    read = plcopen.parse((await _ok(ipc, "pou.read_diagram", {"target": "Latch"}))["xml"], "Latch")
+    assert [a["name"] for a in read["actions"]] == ["Motor"], read
+    used = [(i["step"], a["qualifier"], a["name"]) for i in read["sequence"] if "step" in i
+            for a in i.get("actions", [])]
+    assert used == [("Start", "S", "Motor"), ("Stop", "R", "Motor")], read
+    # What was read can be written again and gives the same chart. Through
+    # the tool: it reads the chart back and compares it with what was sent.
+    from mcptoolkit_for_codesys.tools import REGISTRY, ToolContext
+    out = json.loads(await REGISTRY.get("codesys.pou.write_sfc").handler(
+        ToolContext(ipc=ipc, install=None, manager=None),
+        {"name": "Latch", "sequence": read["sequence"], "overwrite": True}))
+    assert out["status"] == "ok" and out["data"]["same_as_sent"] is True, out
+    assert out["data"].get("declaration_kept") is True and "warnings" not in out["data"], out
+    assert plcopen.parse((await _ok(ipc, "pou.read_diagram", {"target": "Latch"}))["xml"],
+                         "Latch")["sequence"] == read["sequence"]
+
+    await _ok(ipc, "pou.set_text", {
+        "target": "PLC_PRG",
+        "declaration": "PROGRAM PLC_PRG\nVAR\n\tfbStation : Station;\n\tnTwice, nRuns : INT;\nEND_VAR",
+        "implementation": ("fbStation(); nTwice := fbStation.Twice(); fbStation.Hand();\n"
+                           "nRuns := fbStation.Runs;\nLatch();")})
+    built = await _ok(ipc, "build.build", {}, timeout=240.0)
+    assert built["errors"] == 0, [m["text"] for m in built["messages"] if m["severity"] != "status"]
+    await _ok(ipc, "device.set_communication", {"simulation": True})
+    await _ok(ipc, "online.login", {}, timeout=180.0)
+    try:
+        async def value(name: str) -> int:
+            text = (await _ok(ipc, "online.read", {"expression": name}))["values"][name]
+            return int(text.split("#")[-1])
+
+        async def cycles(n: int) -> None:
+            await _ok(ipc, "online.single_cycle", {"cycles": n})
+        await cycles(3)
+        # The method, the property and the unused action still work: each
+        # gives a value that is not the one a variable starts with.
+        assert await value("PLC_PRG.fbStation.nHand") == 300
+        assert await value("PLC_PRG.nTwice") == 7 and await value("PLC_PRG.nRuns") == 5
+        assert await value("Latch.nMotor") == 0
+        await _ok(ipc, "online.write", {"expression": "Latch.xOn", "value": True})
+        await cycles(4)
+        started = await value("Latch.nMotor")
+        assert started > 0
+        await cycles(3)
+        assert await value("Latch.nMotor") == started + 3      # set: runs on
+        await _ok(ipc, "online.write", {"expression": "Latch.xOff", "value": True})
+        await cycles(4)
+        assert (await _ok(ipc, "online.read", {"expression": "Latch.Stop.x"}))["values"][
+            "Latch.Stop.x"] == "TRUE"
+        stopped = await value("Latch.nMotor")
+        await cycles(5)
+        # The reset on the later step stopped the action the first step set.
+        assert await value("Latch.nMotor") == stopped
+    finally:
+        await ipc.call("online.logout", {}, timeout_s=60.0)
+    await _ok(ipc, "device.set_communication", {"simulation": False})
+    await _ok(ipc, "project.close", {"discard_changes": True})
+
+
+@pytest.mark.asyncio
+async def test_sfc_reads_back_and_runs_nested_branches_timed_actions_and_step_times(
+    ipc: IpcClient, scratch_project: str, templates_dir: str
+):
+    """A chart with branches inside branches, actions with a time, step
+    times, flags and a moved initial step: each is read back in the form it
+    was written in, written again as the same chart, and run in simulation.
+    Times are real seconds, with room on both sides."""
+    import os
+
+    from mcptoolkit_for_codesys import plcopen
+    await _ok(ipc, "project.create_standard", {
+        "path": scratch_project, "overwrite": True, "templates_dir": templates_dir,
+        "discard_changes": True,
+    }, timeout=120.0)
+    await _ok(ipc, "device.update", {"type": 4096, "id": "0000 0004"}, timeout=180.0)
+    save = os.environ.get("MCPTOOLKIT_SAVE_EXPORTS")
+
+    async def read_back(name: str, saved_as: str = "") -> dict:
+        xml = (await _ok(ipc, "pou.read_diagram", {"target": name}))["xml"]
+        if save and saved_as:
+            Path(save, "sp%s_sfc_%s.xml" % (os.environ.get("MCPTOOLKIT_SP", "22"), saved_as)
+                 ).write_text(xml, encoding="utf-8")
+        return plcopen.parse(xml, name)
+
+    async def round_trip(name: str, sequence: list, declaration: str, saved_as: str,
+                         flags: list | None = None) -> dict:
+        """Write, read, write what was read, read again: the same chart."""
+        sent = plcopen.sfc(name, sequence, flags=flags)
+        made = await _ok(ipc, "pou.write_diagram", {"name": name, "xml": sent,
+                                                    "declaration": declaration})
+        # SP19 has no MetaSteps flag and says so when flags are written.
+        assert not [w for w in made.get("warnings", []) if "MetaSteps" not in w], made
+        read = await read_back(name, saved_as)
+        assert read["editable"] is True and "not_represented" not in read, read
+        # CODESYS's export reads as this project's own XML does.
+        assert read["sequence"] == plcopen.parse(sent)["sequence"], read["sequence"]
+        assert read.get("flags", []) == (flags or [])
+        # What was read writes the very same file.
+        assert plcopen.sfc(name, read["sequence"], flags=read.get("flags")) == sent
+        again = await _ok(ipc, "pou.write_diagram", {
+            "name": name, "xml": plcopen.sfc(name, read["sequence"], flags=read.get("flags")),
+            "overwrite": True})
+        assert again["replaced"] is True, again
+        assert not [w for w in again.get("warnings", []) if "MetaSteps" not in w], again
+        second = await read_back(name)
+        assert second["sequence"] == read["sequence"] and second.get("flags") == read.get("flags")
+        return read
+
+    # --- a branch in a branch in a branch, three paths, a shared entry
+    #     action, and an alternative whose paths all jump
+    nest = [
+        {"step": "Init"}, {"transition": "xGo"},
+        {"parallel": [
+            [{"step": "A1"},
+             {"alternative": [
+                 [{"transition": "xLeft"},
+                  {"step": "L1", "actions": [{"qualifier": "N", "code": "xSeen := TRUE;"}]},
+                  {"transition": "xJoin"},
+                  {"parallel": [[{"step": "L2a"}], [{"step": "L2b"}]]},
+                  {"transition": "xInner"},
+                  {"step": "L3", "entry": {"name": "Count"}}, {"transition": "xDone"}],
+                 [{"transition": "NOT xLeft AND xMid"}, {"step": "M1"}, {"transition": "xDone"}],
+                 [{"transition": "NOT xLeft AND NOT xMid"}, {"step": "R1"}, {"transition": "xDone"}]]},
+             {"step": "A2"}],
+            [{"step": "B1"}, {"transition": "TRUE"}, {"step": "B2"}]]},
+        {"transition": "xDone"},
+        {"step": "Finish", "entry": {"name": "Count", "code": "nCount := nCount + 1;"}},
+        {"alternative": [[{"transition": "xAgain"}, {"jump": "Init"}],
+                         [{"transition": "xOther"}, {"jump": "Init"}]]}]
+    read = await round_trip("Nest", nest, (
+        "PROGRAM Nest\nVAR\n\txGo, xLeft, xMid, xJoin, xInner, xDone, xAgain, xOther : BOOL;\n"
+        "\txSeen : BOOL;\n\tnCount : INT;\nEND_VAR\n"), "nested")
+    inner = read["sequence"][2]["parallel"][0][1]["alternative"]
+    assert [len(p) for p in inner] == [7, 3, 3] and "parallel" in inner[0][3], inner
+    assert inner[0][5] == {"step": "L3", "entry": {"name": "Count", "code": "nCount := nCount + 1;"}}
+    assert [a["name"] for a in read["actions"]] == ["L1_N", "Count"], read["actions"]
+
+    # --- actions with a time; P1 and P0 become the entry and the exit action
+    timed = [
+        {"step": "Idle"}, {"transition": "xGo"},
+        {"step": "Run", "actions": [
+            {"qualifier": "L", "time": "T#5S", "name": "ActL", "code": "nL := nL + 1;"},
+            {"qualifier": "D", "time": "T#5S", "name": "ActD", "code": "nD := nD + 1;"},
+            {"qualifier": "N", "code": "nN := nN + 1;"}]},
+        {"transition": "xNext"},
+        {"step": "Hold", "actions": [
+            {"qualifier": "SD", "time": "T#10S", "name": "ActSD", "code": "nSD := nSD + 1;"},
+            {"qualifier": "DS", "time": "T#10S", "name": "ActDS", "code": "nDS := nDS + 1;"},
+            {"qualifier": "SL", "time": "T#10S", "name": "ActSL", "code": "nSL := nSL + 1;"}]},
+        {"transition": "xEnd"},
+        {"step": "Wait"}, {"transition": "xNext2"},
+        {"step": "Hold2", "actions": [
+            {"qualifier": "DS", "time": "T#6S", "name": "ActDS2", "code": "nDS2 := nDS2 + 1;"},
+            {"qualifier": "P1", "code": "nP1 := nP1 + 1;"},
+            {"qualifier": "P0", "code": "nP0 := nP0 + 1;"}]},
+        {"transition": "xNext3"},
+        {"step": "Wait2"}, {"transition": "xStop"},
+        {"step": "Stop", "actions": [{"qualifier": "R", "name": "ActSD"}, {"qualifier": "R", "name": "ActDS"},
+                                     {"qualifier": "R", "name": "ActSL"}, {"qualifier": "R", "name": "ActDS2"}]},
+        {"transition": "NOT xGo"}]
+    assert len(plcopen.sfc_notes(timed)) == 2
+    read = await round_trip("Timed", timed, (
+        "PROGRAM Timed\nVAR\n\txGo, xNext, xEnd, xNext2, xNext3, xStop : BOOL;\n"
+        "\tnL, nD, nN, nSD, nDS, nSL, nDS2, nP1, nP0 : INT;\nEND_VAR\n"), "timed")
+    assert read["sequence"][2]["actions"][0] == {
+        "qualifier": "L", "time": "T#5S", "name": "ActL", "code": "nL := nL + 1;"}
+    assert read["sequence"][8] == {
+        "step": "Hold2", "entry": "nP1 := nP1 + 1;", "exit": "nP0 := nP0 + 1;",
+        "actions": [{"qualifier": "DS", "time": "T#6S", "name": "ActDS2", "code": "nDS2 := nDS2 + 1;"}]}
+
+    # --- P runs its action once each time the step becomes active
+    pulse = [{"step": "Idle"}, {"transition": "xGo"},
+             {"step": "Run", "actions": [{"qualifier": "P", "code": "nP := nP + 1;"},
+                                         {"qualifier": "N", "code": "nN := nN + 1;"}]},
+             {"transition": "NOT xGo"}]
+    read = await round_trip("Pulse", pulse, (
+        "PROGRAM Pulse\nVAR\n\txGo : BOOL;\n\tnP, nN : INT;\nEND_VAR\n"), "pulse")
+    assert read["sequence"][2]["actions"][0] == {
+        "qualifier": "P", "name": "Run_P", "code": "nP := nP + 1;"}
+
+    # --- step times and flags; the same chart without flags
+    limits = [{"step": "Idle"}, {"transition": "xGo"}, {"step": "Held", "min": "T#6S"},
+              {"transition": "TRUE"}, {"step": "Run", "max": "T#3S"}, {"transition": "xBack"}]
+    flags = ["SFCEnableLimit", "SFCInit", "SFCQuitError", "SFCError", "SFCErrorStep"]
+    read = await round_trip("Limits", limits, "PROGRAM Limits\nVAR\n\txGo, xBack : BOOL;\nEND_VAR\n",
+                            "limits", flags)
+    assert read["sequence"][2] == {"step": "Held", "min": "T#6S"}
+    assert read["sequence"][4] == {"step": "Run", "max": "T#3S"}
+    await round_trip("Plain", limits, "PROGRAM Plain\nVAR\n\txGo, xBack : BOOL;\nEND_VAR\n", "")
+
+    # --- the initial step is not the first one
+    moved = [{"step": "First"}, {"transition": "xA"}, {"step": "Second", "initial": True},
+             {"transition": "xB"}]
+    read = await round_trip("Moved", moved, "PROGRAM Moved\nVAR\n\txA, xB : BOOL;\nEND_VAR\n",
+                            "initial_second")
+    assert read["sequence"][2] == {"step": "Second", "initial": True}
+
+    # --- a transition object stays under the program when it is overwritten
+    with_object = plcopen.sfc("Gate", [{"step": "Idle"}, {"transition": "T_Go"}, {"step": "Run"},
+                                       {"transition": "NOT xGo"}]).replace(
+        "<body><SFC>", '<transitions><transition name="T_Go"><body><ST><xhtml xmlns="%s">'
+                       "T_Go := xGo;</xhtml></ST></body></transition></transitions><body><SFC>"
+                       % plcopen.XHTML)
+    await _ok(ipc, "pou.write_diagram", {
+        "name": "Gate", "xml": with_object, "declaration": "PROGRAM Gate\nVAR\n\txGo : BOOL;\nEND_VAR\n"})
+    read = await read_back("Gate", "transition_object")
+    assert read["editable"] is True and read["sequence"][1] == {"transition": "T_Go"}, read
+    assert read["transition_objects"] == [{"name": "T_Go", "language": "ST", "code": "T_Go := xGo;"}]
+    again = await _ok(ipc, "pou.write_diagram", {
+        "name": "Gate", "xml": plcopen.sfc("Gate", read["sequence"]), "overwrite": True})
+    assert again["kept"] == ["T_Go"] and "removed_with_old_chart" not in again, again
+    assert (await read_back("Gate"))["transition_objects"] == read["transition_objects"]
+
+    # --- an action in ladder is not something the write form holds
+    ladder_action = plcopen.sfc("Lad", [
+        {"step": "Idle", "actions": [{"name": "ActLd", "code": "x := 1;"}]},
+        {"transition": "xGo"}])
+    code = re.search(r'<action name="ActLd">.*?</action>', ladder_action, re.S).group(0)
+    await _ok(ipc, "pou.write_diagram", {
+        "name": "Lad", "xml": ladder_action.replace(code, '<action name="ActLd"><body>%s</body></action>'
+                                                    % plcopen.ladder_body([{"logic": "xGo", "coils": ["xOut"]}])),
+        "declaration": "PROGRAM Lad\nVAR\n\txGo, xOut : BOOL;\nEND_VAR\n"})
+    read = await read_back("Lad", "ladder_action")
+    assert read["editable"] is False and "sequence" not in read, read
+    assert "the action ActLd, which is written in LD" in read["not_represented"][0]
+
+    await _ok(ipc, "pou.set_text", {
+        "target": "PLC_PRG", "declaration": "PROGRAM PLC_PRG\nVAR\nEND_VAR",
+        "implementation": ("Nest();\nTimed();\nLimits();\nPlain();\nMoved();\nGate();\nLad();\n"
+                           "Pulse();")})
+    built = await _ok(ipc, "build.build", {}, timeout=240.0)
+    assert built["errors"] == 0, [m["text"] for m in built["messages"] if m["severity"] != "status"]
+    await _ok(ipc, "device.set_communication", {"simulation": True})
+    await _ok(ipc, "online.login", {}, timeout=180.0)
+    try:
+        async def raw(name: str) -> str:
+            return (await _ok(ipc, "online.read", {"expression": name}))["values"][name]
+
+        async def number(name: str) -> int:
+            return int((await raw(name)).split("#")[-1])
+
+        async def on(name: str) -> bool:
+            return (await raw(name)) == "TRUE"
+
+        async def put(**values) -> None:
+            for name, value in values.items():
+                await _ok(ipc, "online.write", {"expression": name.replace("__", "."), "value": value})
+
+        async def cycles(n: int) -> None:
+            await _ok(ipc, "online.single_cycle", {"cycles": n})
+
+        await cycles(2)
+        assert await on("Moved.Second.x") and not await on("Moved.First.x")
+
+        # P: when the step becomes active, not in every cycle it stays so.
+        # CODESYS runs the action twice then: once as it starts and once
+        # more in the cycle after, as it does when any IEC action ends.
+        await put(Pulse__xGo=True)
+        await cycles(6)
+        seen = (await on("Pulse.Run.x"), await number("Pulse.nP"), await number("Pulse.nN") > 2)
+        assert seen == (True, 2, True), (seen, await number("Pulse.nN"))
+        await cycles(5)
+        assert await number("Pulse.nP") == 2
+        await put(Pulse__xGo=False)
+        await cycles(4)
+        seen = (await on("Pulse.Idle.x"), await number("Pulse.nP"))
+        assert seen == (True, 2), seen
+        await put(Pulse__xGo=True)
+        await cycles(4)
+        assert await number("Pulse.nP") == 4
+
+        # Branches inside branches.
+        result = await _ok(ipc, "online.test", {"cases": [
+            {"name": "the left path, with a parallel branch inside it", "steps": [
+                {"set": {"Nest.xGo": True, "Nest.xLeft": True}, "cycles": 10, "until": True,
+                 "expect": {"Nest.L1.x": True, "Nest.B2.x": True, "Nest.M1.x": False}},
+                {"cycles": 1, "expect": {"Nest.xSeen": True}},
+                {"set": {"Nest.xJoin": True}, "cycles": 10, "until": True,
+                 "expect": {"Nest.L2a.x": True, "Nest.L2b.x": True, "Nest.L1.x": False,
+                            "Nest.B2.x": True}},
+                {"set": {"Nest.xInner": True}, "cycles": 10, "until": True,
+                 "expect": {"Nest.L3.x": True, "Nest.nCount": 1, "Nest.L2a.x": False}},
+                {"set": {"Nest.xDone": True}, "cycles": 10, "until": True,
+                 "expect": {"Nest.Finish.x": True, "Nest.nCount": 2, "Nest.A2.x": False,
+                            "Nest.B2.x": False}},
+                {"set": {"Nest.xAgain": True, "Nest.xGo": False}, "cycles": 10, "until": True,
+                 "expect": {"Nest.Init.x": True, "Nest.Finish.x": False}},
+            ]},
+            {"name": "the middle path of three", "steps": [
+                {"set": {"Nest.xMid": True, "Nest.xGo": True}, "cycles": 10, "until": True,
+                 "expect": {"Nest.M1.x": True, "Nest.L1.x": False, "Nest.R1.x": False,
+                            "Nest.B2.x": True}},
+                {"set": {"Nest.xDone": True, "Nest.xGo": False}, "cycles": 10, "until": True,
+                 "expect": {"Nest.Finish.x": True, "Nest.nCount": 1}},
+                {"set": {"Nest.xOther": True}, "cycles": 10, "until": True,
+                 "expect": {"Nest.Init.x": True}},
+            ]},
+            {"name": "the right path of three", "steps": [
+                {"set": {"Nest.xGo": True}, "cycles": 10, "until": True,
+                 "expect": {"Nest.R1.x": True, "Nest.L1.x": False, "Nest.M1.x": False}},
+            ]},
+            {"name": "the transition object", "steps": [
+                {"cycles": 2, "expect": {"Gate.Idle.x": True}},
+                {"set": {"Gate.xGo": True}, "cycles": 10, "until": True, "expect": {"Gate.Run.x": True}},
+            ]},
+        ]}, timeout=300.0)
+        assert result["all_passed"], result["cases"]
+
+        # A step stays active for its shortest time, with and without flags.
+        await put(Limits__SFCEnableLimit=True, Limits__xGo=True, Plain__xGo=True)
+        # L runs at once and D does not; SL runs at once, SD and DS do not.
+        await put(Timed__xGo=True)
+        await cycles(3)
+        assert await on("Timed.Run.x")
+        assert await number("Timed.nD") == 0 and await number("Timed.nL") > 0
+        assert await on("Limits.Held.x") and await on("Plain.Held.x")
+        assert not await on("Limits.Run.x") and not await on("Plain.Run.x")
+        await asyncio.sleep(7)
+        await cycles(3)
+        # Past 5 s: L has stopped, D runs, N ran all along.
+        limited, delayed, plain = (await number("Timed.nL"), await number("Timed.nD"),
+                                   await number("Timed.nN"))
+        assert delayed > 0
+        # Past 6 s: the held step was left.
+        assert await on("Limits.Run.x") and await on("Plain.Run.x")
+        await cycles(3)
+        assert await number("Timed.nL") == limited
+        assert await number("Timed.nD") == delayed + 3 and await number("Timed.nN") == plain + 3
+        # Past its longest time the step is reported, by name.
+        await asyncio.sleep(2)
+        await cycles(2)
+        assert await on("Limits.SFCError") and await raw("Limits.SFCErrorStep") == "'Run'"
+        await put(Limits__SFCQuitError=True)
+        await cycles(2)
+        assert not await on("Limits.SFCError")
+        await put(Limits__SFCQuitError=False, Limits__xGo=False, Limits__SFCInit=True)
+        await cycles(2)
+        assert await on("Limits.Idle.x") and not await on("Limits.Run.x")
+
+        # Leave Hold long before its 10 s are over.
+        await put(Timed__xNext=True)
+        await cycles(3)
+        await put(Timed__xEnd=True)
+        await cycles(3)
+        assert await on("Timed.Wait.x")
+        ended = await number("Timed.nD")
+        assert await number("Timed.nSD") == 0 and await number("Timed.nDS") == 0
+        assert await number("Timed.nSL") > 0
+        await asyncio.sleep(12)
+        await cycles(3)
+        # SD is stored: it starts after its time though the step is gone.
+        # DS is not: the step was left before the time was over.
+        # SL stopped by itself.
+        stored, limited = await number("Timed.nSD"), await number("Timed.nSL")
+        assert stored > 0 and await number("Timed.nDS") == 0
+        assert await number("Timed.nD") == ended                # D ended with its step
+        await cycles(3)
+        assert await number("Timed.nSD") == stored + 3 and await number("Timed.nSL") == limited
+
+        # DS on a step that stays long enough; P1 once on entry, P0 once on exit.
+        await put(Timed__xNext2=True)
+        await cycles(3)
+        assert await on("Timed.Hold2.x") and await number("Timed.nP1") == 1
+        assert await number("Timed.nP0") == 0 and await number("Timed.nDS2") == 0
+        await asyncio.sleep(7)
+        await cycles(3)
+        assert await number("Timed.nDS2") > 0
+        await put(Timed__xNext3=True)
+        await cycles(3)
+        assert await on("Timed.Wait2.x")
+        assert await number("Timed.nP1") == 1 and await number("Timed.nP0") == 1
+        kept_on = await number("Timed.nDS2")
+        await cycles(3)
+        assert await number("Timed.nDS2") == kept_on + 3        # stored: runs on
+        # R stops every stored action.
+        await put(Timed__xStop=True)
+        await cycles(3)
+        assert await on("Timed.Stop.x")
+        stopped = (await number("Timed.nSD"), await number("Timed.nDS2"))
+        await cycles(4)
+        assert (await number("Timed.nSD"), await number("Timed.nDS2")) == stopped
+    finally:
+        await ipc.call("online.logout", {}, timeout_s=60.0)
+    await _ok(ipc, "device.set_communication", {"simulation": False})
+    await _ok(ipc, "project.close", {"discard_changes": True})
+
+
+CFC_LINE = {
+    "pages": [{"name": "Start"}, {"name": "Motor"},
+              {"name": "Totals", "width": 90, "height": 60, "margin": 14}],
+    "blocks": [
+        {"id": "or1", "type": "OR", "page": 1},
+        {"id": "latch", "type": "RS", "instance": "rsRun", "page": 1},
+        {"id": "and1", "type": "AND", "page": 2},
+        {"id": "count", "type": "CTU", "instance": "ctuStarts", "page": 2},
+        {"id": "total", "type": "FbCount", "instance": "fbTotal", "page": 3},
+        {"id": "scale", "type": "Scale", "page": 3},
+        {"id": "add1", "type": "ADD", "en": True, "page": 3},
+        {"id": "gt1", "type": "GT", "page": 3},
+    ],
+    "inputs": [
+        {"id": "start", "expression": "xStart", "page": 1},
+        {"id": "stop", "expression": "xStop", "page": 1},
+        {"id": "blocked", "expression": "xBlocked", "page": 2},
+        {"id": "sum", "expression": "nTotal", "page": 3},
+    ],
+    "outputs": [
+        {"id": "run", "expression": "xRun", "page": 1},
+        {"id": "seen", "expression": "xSeen", "store": "set", "page": 3},
+    ],
+    "marks": [
+        {"id": "run_out", "name": "Run", "page": 1},
+        {"id": "run_2", "name": "Run", "page": 2},
+        {"id": "run_3", "name": "Run", "page": 3},
+        {"id": "fault_out", "name": "Fault", "page": 3},
+        {"id": "fault_in", "name": "Fault", "page": 1},
+    ],
+    "comments": [{"text": "The line runs from start to stop.\nA fault on page 3 stops it.",
+                  "page": 1}],
+    "wires": [
+        {"from": "stop", "to": "or1.In1"}, {"from": "fault_in", "to": "or1.In2"},
+        {"from": "start", "to": "latch.SET"}, {"from": "or1", "to": "latch.RESET1"},
+        {"from": "latch", "to": "run"}, {"from": "latch.Q1", "to": "run_out"},
+        {"from": "run_2", "to": "and1.In1"}, {"from": "blocked", "to": "and1.In2", "negate": True},
+        {"from": "and1", "to": "xMotor"},
+        {"from": "run_2", "to": "count.CU"}, {"from": "count.CV", "to": "wStarts"},
+        {"from": "run_3", "to": "total.xUp"}, {"from": "sum", "to": "total.nTotal"},
+        {"from": "rSpeed", "to": "scale.rIn"}, {"from": "2.0", "to": "scale.rFactor"},
+        {"from": "scale", "to": "rScaled"},
+        {"from": "run_3", "to": "add1.EN"}, {"from": "nBase", "to": "add1.In1"},
+        {"from": "10", "to": "add1.In2"}, {"from": "add1", "to": "nSum"},
+        {"from": "add1.ENO", "to": "xAdded"},
+        {"from": "run_3", "to": "seen"},
+        {"from": "sum", "to": "gt1.In1"}, {"from": "5", "to": "gt1.In2"},
+        {"from": "gt1", "to": "fault_out"},
+    ],
+}
+CFC_LINE_TYPES = {
+    "FbCount": {"kind": "function_block", "inputs": ["xUp"], "outputs": ["xDone"],
+                "in_outs": ["nTotal"]},
+    "Scale": {"kind": "function", "inputs": ["rIn", "rFactor"], "outputs": [], "in_outs": []},
+}
+CFC_STEPS = {
+    "blocks": [{"id": "a1", "type": "MOVE", "order": 2}, {"id": "a2", "type": "MOVE", "order": 5},
+               {"id": "a3", "type": "MOVE", "order": 11}],
+    "inputs": [{"id": "skip", "expression": "xSkip", "negate": True}],
+    "outputs": [{"id": "o1", "expression": "nA", "order": 3},
+                {"id": "o2", "expression": "nB", "order": 6},
+                {"id": "o3", "expression": "nC", "order": 12},
+                {"id": "inv", "expression": "xNotSkip", "order": 7},
+                {"id": "on", "expression": "xLatch", "store": "set", "order": 8, "x": 30, "y": 40},
+                {"id": "off", "expression": "xLatch", "store": "reset", "order": 9, "x": 30, "y": 42}],
+    "jumps": [{"id": "j", "label": "Past", "order": 1}],
+    "labels": [{"id": "l", "label": "Past", "order": 4}],
+    "returns": [{"id": "r", "order": 10, "x": 30, "y": 46}],
+    "comments": [{"id": "c", "text": "a1 is left out while xSkip is on.", "x": 2, "y": 50}],
+    "wires": [
+        {"from": "xSkip", "to": "j"},
+        {"from": "5", "to": "a1.In1"}, {"from": "a1", "to": "o1"},
+        {"from": "7", "to": "a2.In1"}, {"from": "a2", "to": "o2"},
+        {"from": "skip", "to": "inv"},
+        {"from": "xS", "to": "on"}, {"from": "xR", "to": "off"},
+        {"from": "9", "to": "a3.In1"}, {"from": "a3", "to": "o3"},
+        {"from": "xRet", "to": "r"},
+    ],
+}
+
+
+@pytest.mark.asyncio
+async def test_cfc_pages_marks_pins_and_exact_read_back(
+    ipc: IpcClient, scratch_project: str, templates_dir: str
+):
+    """A chart on three pages, joined by marks in both directions, with a
+    function block and a function of the project, an in-out pin, EN and
+    ENO, a negated pin and a set output; and a chart with a jump, a label
+    and a return. Each goes through the tools as a caller uses them: the
+    pins come from the project, CODESYS keeps the chart exactly as sent, it
+    is read back in the form it was written in, written again as the same
+    chart, built, and run in simulation."""
+    import json
+    import os
+
+    from mcptoolkit_for_codesys import plcopen
+    from mcptoolkit_for_codesys.tools import REGISTRY, ToolContext
+    ctx = ToolContext(ipc=ipc, install=None, manager=None)
+    save = os.environ.get("MCPTOOLKIT_SAVE_EXPORTS")
+
+    async def tool(name: str, args: dict) -> dict:
+        return json.loads(await REGISTRY.get("codesys.pou." + name).handler(ctx, args))
+
+    async def written(args: dict) -> dict:
+        out = await tool("write_cfc", args)
+        assert out["status"] == "ok", out
+        return out["data"]
+
+    async def refused(chart: dict, *needles: str) -> None:
+        out = await tool("write_cfc", {"name": "Never", "chart": chart})
+        assert out["status"] == "error", out
+        for needle in needles:
+            assert needle in json.dumps(out), (needle, out)
+
+    async def read(name: str, saved_as: str = "") -> dict:
+        out = await tool("read_diagram", {"target": name, "include_xml": True})
+        assert out["status"] == "ok", out
+        if save and saved_as:
+            Path(save, "sp%s_cfc_%s.xml" % (os.environ.get("MCPTOOLKIT_SP", "22"), saved_as)
+                 ).write_text(out["data"]["xml"], encoding="utf-8")
+        return out["data"]
+
+    await _ok(ipc, "project.create_standard", {
+        "path": scratch_project, "overwrite": True, "templates_dir": templates_dir,
+        "discard_changes": True,
+    }, timeout=120.0)
+    await _ok(ipc, "device.update", {"type": 4096, "id": "0000 0004"}, timeout=180.0)
+    await _ok(ipc, "pou.create", {
+        "name": "FbCount", "pou_type": "function_block",
+        "declaration": ("FUNCTION_BLOCK FbCount\nVAR_INPUT\n\txUp : BOOL; // counts while on\n"
+                        "END_VAR\nVAR_IN_OUT\n\tnTotal : INT;\nEND_VAR\nVAR_OUTPUT\n"
+                        "\txDone : BOOL;\nEND_VAR"),
+        "implementation": "IF xUp THEN\n\tnTotal := nTotal + 1;\nEND_IF\nxDone := nTotal > 3;"})
+    await _ok(ipc, "pou.create", {
+        "name": "Scale", "pou_type": "function", "return_type": "REAL",
+        "declaration": ("FUNCTION Scale : REAL\nVAR_INPUT\n\trIn : REAL;\n\trFactor : REAL;\n"
+                        "END_VAR"),
+        "implementation": "Scale := rIn * rFactor;"})
+    # A function block that extends another: a box shows the pins of the
+    # base in front of its own.
+    await _ok(ipc, "pou.create", {
+        "name": "FbBase", "pou_type": "function_block",
+        "declaration": ("FUNCTION_BLOCK FbBase\nVAR_INPUT\n\txBaseIn : BOOL;\nEND_VAR\n"
+                        "VAR_OUTPUT\n\tqBase : BOOL;\nEND_VAR"),
+        "implementation": "qBase := xBaseIn;"})
+    await _ok(ipc, "pou.create", {
+        "name": "FbChild", "pou_type": "function_block",
+        "declaration": ("FUNCTION_BLOCK FbChild EXTENDS FbBase\nVAR_INPUT\n\txOwn : BOOL;\n"
+                        "END_VAR\nVAR_OUTPUT\n\tq : BOOL;\nEND_VAR"),
+        "implementation": "SUPER^();\nq := xOwn AND qBase;"})
+    faces = await _ok(ipc, "pou.interface", {"types": ["FbChild"]})
+    assert [b["name"] for b in faces["types"]["FbChild"]["bases"]] == ["FbBase"], faces
+    assert "base_not_found" not in faces["types"]["FbChild"], faces
+    # The watcher gives the pins of the project's own types.
+    faces = await _ok(ipc, "pou.interface", {"types": ["FbCount", "Scale", "NoSuchFb"]})
+    assert faces["unknown"] == ["NoSuchFb"], faces
+    assert plcopen.interface_of(faces["types"]["FbCount"]["declaration"]) == dict(
+        CFC_LINE_TYPES["FbCount"], name="FbCount")
+    assert plcopen.interface_of(faces["types"]["Scale"]["declaration"])["inputs"] == ["rIn", "rFactor"]
+
+    # --- three pages, marks both ways
+    line_declaration = (
+        "PROGRAM Line\nVAR\n\txStart, xStop, xBlocked, xRun, xMotor, xSeen, xAdded : BOOL;\n"
+        "\tnTotal, nBase, nSum : INT;\n\twStarts : WORD;\n\trSpeed, rScaled : REAL;\n"
+        "\trsRun : RS;\n\tctuStarts : CTU;\n\tfbTotal : FbCount;\nEND_VAR\n")
+    made = await written({"name": "Line", "chart": CFC_LINE, "declaration": line_declaration})
+    assert made["same_as_sent"] is True and "warnings" not in made and "notes" not in made, made
+    assert made["checked"]["elements"]["vendorElement"] == 8, made      # 3 pages, 5 marks
+    await _ok(ipc, "task.add_call", {"task": "MainTask", "pou": "Line"})
+    got = await read("Line", "pages")
+    assert got["language"] == "CFC" and got["editable"] is True and "not_represented" not in got, got
+    line = got["chart"]
+    sent = plcopen.cfc("Line", CFC_LINE, interfaces=CFC_LINE_TYPES)
+    # CODESYS's export reads as this project's own file does, and holds the same.
+    assert line == plcopen.parse(sent)["chart"]
+    assert plcopen.cfc_same(sent, got["xml"]) == []
+    assert line["pages"] == [{"name": "Start", "width": 72, "height": 96, "margin": 12},
+                             {"name": "Motor", "width": 72, "height": 96, "margin": 12},
+                             {"name": "Totals", "width": 90, "height": 60, "margin": 14}]
+    assert sorted((m["name"], m["kind"], m["page"], m["area"]) for m in line["marks"]) == [
+        ("Fault", "sink", 1, "left"), ("Fault", "source", 3, "right"), ("Run", "sink", 2, "left"),
+        ("Run", "sink", 3, "left"), ("Run", "source", 1, "right")]
+    boxes = dict((b["id"], b) for b in line["blocks"])
+    assert boxes["fbTotal"]["inputs"] == ["xUp"] and boxes["fbTotal"]["in_outs"] == ["nTotal"]
+    assert boxes["fbTotal"]["outputs"] == ["xDone"] and boxes["scale1"]["inputs"] == ["rIn", "rFactor"]
+    assert boxes["add1"]["en"] is True and "inputs" not in boxes["rsRun"]
+    assert {"from": "in_xBlocked", "to": "and1.In2", "negate": True} in line["wires"]
+    assert {"from": "add1.ENO", "to": "out_xAdded"} in line["wires"]
+    assert {"from": "in_nTotal", "to": "fbTotal.nTotal"} in line["wires"]
+    assert [o["store"] for o in line["outputs"] if o["expression"] == "xSeen"] == ["set"]
+    assert line["comments"][0]["text"] == "The line runs from start to stop.\nA fault on page 3 stops it."
+    # Every box and output runs after what feeds it, counted from 1.
+    order = dict((e["id"], e["order"]) for e in line["blocks"] + line["outputs"])
+    assert sorted(order.values()) == list(range(1, len(order) + 1))
+    assert order["gt1"] < order["or1"] < order["rsRun"] < order["and1"] < order["out_xMotor"]
+    assert order["rsRun"] < order["fbTotal"] and order["rsRun"] < order["add1"]
+    # All pins of a standard block are there, in the order they are declared.
+    ctu = [e for n in got["networks"] for e in n["elements"] if e.get("type") == "CTU"][0]
+    assert list(ctu["inputs"]) == ["CU", "RESET", "PV"] and ctu["outputs"] == ["Q", "CV"]
+    kinds = [e["kind"] for n in got["networks"] for e in n["elements"]]
+    assert kinds.count("page") == 3 and kinds.count("sinkConnectionMark") == 3
+
+    # What was read writes the same chart, and the task still calls it.
+    again = await written({"name": "Line", "chart": line, "overwrite": True})
+    assert again["replaced"] is True and again["same_as_sent"] is True, again
+    assert again.get("declaration_kept") is True and "warnings" not in again, again
+    assert (await read("Line"))["chart"] == line
+    called = await _ok(ipc, "task.add_call", {"task": "MainTask", "pou": "Line"})
+    assert called["added"] is False and called["existed"] is True, called
+
+    # --- a jump over a box, a return, set and reset, a negated input
+    steps_declaration = ("PROGRAM Steps\nVAR\n\txSkip, xRet, xNotSkip, xS, xR, xLatch : BOOL;\n"
+                         "\tnA, nB, nC : INT;\nEND_VAR\n")
+    made = await written({"name": "Steps", "chart": CFC_STEPS, "declaration": steps_declaration})
+    assert made["same_as_sent"] is True and "warnings" not in made, made
+    got = await read("Steps", "jump")
+    assert got["editable"] is True, got
+    steps = got["chart"]
+    assert steps == plcopen.parse(plcopen.cfc("Steps", CFC_STEPS))["chart"]
+    assert [(j["label"], j["order"]) for j in steps["jumps"]] == [("Past", 1)]
+    assert [(j["label"], j["order"]) for j in steps["labels"]] == [("Past", 4)]
+    assert [(r["order"], r["x"], r["y"]) for r in steps["returns"]] == [(10, 30, 46)]
+    assert [i for i in steps["inputs"] if i.get("negate")][0]["expression"] == "xSkip"
+    assert (await written({"name": "Steps", "chart": steps, "overwrite": True}))["same_as_sent"]
+    assert (await read("Steps"))["chart"] == steps
+
+    # --- a type nobody knows: written with the pins the chart gives, and said
+    ghost = await written({"name": "Ghost", "chart": {
+        "blocks": [{"id": "g", "type": "NoSuchFb", "instance": "fbGhost"}],
+        "wires": [{"from": "xA", "to": "g.xIn"}, {"from": "g.xOut", "to": "xB"}]},
+        "declaration": "PROGRAM Ghost\nVAR\n\txA, xB : BOOL;\nEND_VAR\n"})
+    assert len(ghost["notes"]) == 1 and "NoSuchFb was not found in the project" in ghost["notes"][0]
+    assert "xIn, xOut" in ghost["notes"][0] and ghost["same_as_sent"] is True, ghost
+    await _ok(ipc, "pou.delete", {"target": "Ghost"})
+
+    # --- inherited pins, and EN and ENO on a function block
+    kin_chart = {
+        "blocks": [{"id": "kid", "type": "FbChild", "instance": "fbKid"},
+                   {"id": "gate", "type": "CTU", "instance": "ctuGate", "en": True}],
+        "wires": [{"from": "xA", "to": "kid.xBaseIn"}, {"from": "xB", "to": "kid.xOwn"},
+                  {"from": "kid.qBase", "to": "xQ1"}, {"from": "kid.q", "to": "xQ2"},
+                  {"from": "xEn", "to": "gate.EN"}, {"from": "xCount", "to": "gate.CU"},
+                  {"from": "gate.CV", "to": "wGate"}, {"from": "gate.ENO", "to": "xEno"}]}
+    kin = await written({"name": "Kin", "chart": kin_chart, "declaration": (
+        "PROGRAM Kin\nVAR\n\txA, xB, xQ1, xQ2, xEn, xCount, xEno : BOOL;\n\twGate : WORD;\n"
+        "\tfbKid : FbChild;\n\tctuGate : CTU;\nEND_VAR\n")})
+    assert kin["same_as_sent"] is True and "warnings" not in kin and "notes" not in kin, kin
+    got = await read("Kin", "kin")
+    assert got["editable"] is True, got
+    boxes = dict((b["id"], b) for b in got["chart"]["blocks"])
+    assert boxes["fbKid"]["inputs"] == ["xBaseIn", "xOwn"], boxes
+    assert boxes["fbKid"]["outputs"] == ["qBase", "q"] and boxes["ctuGate"]["en"] is True, boxes
+    assert (await written({"name": "Kin", "chart": got["chart"], "overwrite": True}))["same_as_sent"]
+    await refused({"blocks": [{"id": "kid", "type": "FbChild", "instance": "fbKid"}],
+                   "wires": [{"from": "x", "to": "kid.xNone"}]},
+                  "has no input 'xNone'. Its inputs are: xBaseIn, xOwn")
+
+    # --- what a wire can write to: an indexed variable, a dereference, an address
+    targets = await written({"name": "Targets", "chart": {
+        "outputs": [{"id": "o", "expression": "aOut[nIdx + 2]"}],
+        "wires": [{"from": "xA", "to": "aOut[nIdx + 1]"}, {"from": "xA", "to": "pOut^"},
+                  {"from": "xA", "to": "%QX0.0"}, {"from": "%QX0.0", "to": "xBack"},
+                  {"from": "xA", "to": "o"}]},
+        "declaration": ("PROGRAM Targets\nVAR\n\txA, xBack, xPointed : BOOL;\n"
+                        "\taOut : ARRAY[0..4] OF BOOL;\n\tnIdx : INT;\n"
+                        "\tpOut : POINTER TO BOOL := ADR(xPointed);\nEND_VAR\n")})
+    assert targets["same_as_sent"] is True and "warnings" not in targets, targets
+    got = await read("Targets", "targets")
+    assert got["editable"] is True, got
+    assert sorted(o["expression"] for o in got["chart"]["outputs"]) == [
+        "%QX0.0", "aOut[nIdx + 1]", "aOut[nIdx + 2]", "pOut^", "xBack"], got["chart"]
+
+    # --- refused before anything is sent, every problem at once
+    await refused({"blocks": [{"id": "t", "type": "FbCount", "instance": "fb1"}],
+                   "wires": [{"from": "x", "to": "t.xDown"}, {"from": "t.xReady", "to": "y"}]},
+                  "has no input 'xDown'. Its inputs are: xUp, nTotal",
+                  "has no output 'xReady'. Its outputs are: xDone")
+    await refused({"blocks": [{"id": "s", "type": "Scale", "instance": "fb1"}],
+                   "wires": [{"from": "x", "to": "s.rIn"}]}, "Scale is a function and has no instance")
+    await refused({"pages": [{}, {}], "blocks": [{"id": "a", "type": "NOT", "page": 1}],
+                   "outputs": [{"id": "o", "expression": "y", "page": 2}],
+                   "wires": [{"from": "x", "to": "a.In1"}, {"from": "a", "to": "o"}]},
+                  "wires[1] runs from page 1 to page 2")
+
+    # --- CODESYS takes a wire across pages; the write form does not, and says so
+    crossing = plcopen.cfc("Crossing", {
+        "pages": [{}, {}], "blocks": [{"id": "a", "type": "NOT", "page": 1}],
+        "outputs": [{"id": "o", "expression": "y", "page": 1}],
+        "wires": [{"from": "x", "to": "a.In1"}, {"from": "a", "to": "o"}]})
+    one, two = crossing.count('pageId="0" pageArea="rightMargin"'), crossing.count('pageId="1"')
+    assert (one, two) == (1, 0)
+    await _ok(ipc, "pou.write_diagram", {
+        "name": "Crossing", "xml": crossing.replace('pageId="0" pageArea="rightMargin"',
+                                                    'pageId="1" pageArea="rightMargin"'),
+        "declaration": "PROGRAM Crossing\nVAR\n\tx, y : BOOL;\nEND_VAR\n"})
+    got = await read("Crossing", "cross_page")
+    assert got["editable"] is False and "chart" not in got, got
+    assert "runs from page 1 to page 2" in got["not_represented"][0], got
+    assert [e["kind"] for n in got["networks"] for e in n["elements"]].count("page") == 2
+
+    await _ok(ipc, "pou.set_text", {
+        "target": "PLC_PRG", "declaration": "PROGRAM PLC_PRG\nVAR\nEND_VAR",
+        "implementation": "Steps();\nCrossing();\nKin();\nTargets();"})
+    built = await _ok(ipc, "build.build", {}, timeout=240.0)
+    assert built["errors"] == 0, [m["text"] for m in built["messages"] if m["severity"] != "status"]
+
+    # --- a library type that is not in the table: its pins come from the
+    #     compiler once the project has been built
+    faces = await _ok(ipc, "pou.interface", {"types": ["LEN", "TOF"]})
+    assert faces["unknown"] == [] and faces["types"]["LEN"]["kind"] == "function", faces
+    assert faces["types"]["LEN"]["inputs"] == ["STR"], faces
+    assert faces["types"]["TOF"]["inputs"] == ["IN", "PT"] and faces["types"]["TOF"]["outputs"] == ["Q", "ET"]
+    await refused({"blocks": [{"id": "n", "type": "LEN"}],
+                   "wires": [{"from": "sText", "to": "n.TEXT"}, {"from": "n", "to": "nLen"}]},
+                  "has no input 'TEXT'. Its inputs are: STR")
+    lib = await written({"name": "Lib", "chart": {
+        "blocks": [{"id": "n", "type": "LEN"}],
+        "wires": [{"from": "sText", "to": "n.STR"}, {"from": "n", "to": "nLen"}]},
+        "declaration": "PROGRAM Lib\nVAR\n\tsText : STRING := 'hello';\n\tnLen : INT;\nEND_VAR\n"})
+    assert "notes" not in lib and lib["same_as_sent"] is True, lib
+    await _ok(ipc, "pou.set_text", {"target": "PLC_PRG", "implementation": "Steps();\nCrossing();\nKin();\nTargets();\nLib();"})
+    built = await _ok(ipc, "build.build", {}, timeout=240.0)
+    assert built["errors"] == 0, [m["text"] for m in built["messages"] if m["severity"] != "status"]
+
+    await _ok(ipc, "device.set_communication", {"simulation": True})
+    await _ok(ipc, "online.login", {}, timeout=180.0)
+    try:
+        result = await _ok(ipc, "online.test", {"cases": [
+            {"name": "nothing runs before the start, and EN keeps the sum back",
+             "set": {"Line.nBase": 5}, "cycles": 3,
+             "expect": {"Line.xRun": False, "Line.nSum": 0, "Line.xAdded": False,
+                        "Line.xSeen": False, "Line.wStarts": 0}},
+            {"name": "the signal crosses to pages 2 and 3, and the fault comes back to page 1",
+             "steps": [
+                 {"set": {"Line.xStart": True, "Line.nBase": 5, "Line.rSpeed": 2.5}, "cycles": 3,
+                  "expect": {"Line.xRun": True, "Line.xMotor": True, "Line.wStarts": 1,
+                             "Line.nSum": 15, "Line.xAdded": True, "Line.xSeen": True,
+                             "Line.rScaled": 5.0}},
+                 # The in-out pin counts nTotal up; past 5 the fault on page 3
+                 # resets the latch on page 1. The set output stays on.
+                 {"cycles": 12, "expect": {"Line.xRun": False, "Line.xMotor": False,
+                                           "Line.nTotal": 6, "Line.xSeen": True,
+                                           "Line.wStarts": 1}}]},
+            {"name": "the negated pin", "set": {"Line.xStart": True, "Line.xBlocked": True},
+             "cycles": 3, "expect": {"Line.xRun": True, "Line.xMotor": False}},
+            {"name": "the stop wins over the start",
+             "set": {"Line.xStart": True, "Line.xStop": True}, "cycles": 3,
+             "expect": {"Line.xRun": False, "Line.nTotal": 0}},
+            {"name": "no jump, no return", "cycles": 3,
+             "expect": {"Steps.nA": 5, "Steps.nB": 7, "Steps.nC": 9, "Steps.xNotSkip": True}},
+            {"name": "the jump leaves out what runs before its label",
+             "set": {"Steps.xSkip": True}, "cycles": 3,
+             "expect": {"Steps.nA": 0, "Steps.nB": 7, "Steps.nC": 9, "Steps.xNotSkip": False}},
+            {"name": "the return leaves out what runs after it",
+             "set": {"Steps.xRet": True}, "cycles": 3,
+             "expect": {"Steps.nA": 5, "Steps.nB": 7, "Steps.nC": 0}},
+            {"name": "set and reset outputs", "steps": [
+                {"set": {"Steps.xS": True}, "cycles": 2, "expect": {"Steps.xLatch": True}},
+                {"set": {"Steps.xS": False}, "cycles": 2, "expect": {"Steps.xLatch": True}},
+                {"set": {"Steps.xR": True}, "cycles": 2, "expect": {"Steps.xLatch": False}}]},
+            {"name": "a function of a library", "cycles": 2, "expect": {"Lib.nLen": 5}},
+            {"name": "inherited pins carry their signals",
+             "set": {"Kin.xA": True, "Kin.xB": True}, "cycles": 3,
+             "expect": {"Kin.xQ1": True, "Kin.xQ2": True}},
+            {"name": "the own pin alone is not enough", "set": {"Kin.xB": True}, "cycles": 3,
+             "expect": {"Kin.xQ1": False, "Kin.xQ2": False}},
+            {"name": "EN on a function block holds the call back", "steps": [
+                {"set": {"Kin.xCount": True}, "cycles": 3,
+                 "expect": {"Kin.wGate": 0, "Kin.xEno": False}},
+                {"set": {"Kin.xEn": True}, "cycles": 3,
+                 "expect": {"Kin.wGate": 1, "Kin.xEno": True}}]},
+            {"name": "an indexed variable, a dereference and an address are written",
+             "set": {"Targets.xA": True, "Targets.nIdx": 1}, "cycles": 3,
+             "expect": {"Targets.aOut[2]": True, "Targets.aOut[3]": True,
+                        "Targets.aOut[1]": False, "Targets.xPointed": True,
+                        "Targets.xBack": True}},
+        ]}, timeout=300.0)
+        assert result["all_passed"], result["cases"]
+    finally:
+        await ipc.call("online.logout", {}, timeout_s=60.0)
+
+    # --- edit what was read: another value, a box moved, and run again
+    edited = json.loads(json.dumps(line))
+    [i for i in edited["inputs"] if i["expression"] == "10"][0]["expression"] = "20"
+    moved = [b for b in edited["blocks"] if b["id"] == "add1"][0]
+    moved["x"], moved["y"] = moved["x"] + 20, moved["y"] + 1
+    again = await written({"name": "Line", "chart": edited, "overwrite": True})
+    assert again["same_as_sent"] is True and "warnings" not in again, again
+    got = await read("Line")
+    assert got["editable"] is True
+    after = dict((b["id"], (b["x"], b["y"])) for b in got["chart"]["blocks"])
+    before = dict((b["id"], (b["x"], b["y"])) for b in line["blocks"])
+    assert after["add1"] == (before["add1"][0] + 20, before["add1"][1] + 1)
+    assert dict(after, add1=None) == dict(before, add1=None)
+    built = await _ok(ipc, "build.build", {}, timeout=240.0)
+    assert built["errors"] == 0, [m["text"] for m in built["messages"] if m["severity"] != "status"]
+    await _ok(ipc, "online.login", {}, timeout=180.0)
+    try:
+        result = await _ok(ipc, "online.test", {"cases": [
+            {"name": "the edited value", "set": {"Line.xStart": True, "Line.nBase": 5},
+             "cycles": 3, "expect": {"Line.nSum": 25, "Line.xRun": True}}]}, timeout=120.0)
+        assert result["all_passed"], result["cases"]
+    finally:
+        await ipc.call("online.logout", {}, timeout_s=60.0)
+    await _ok(ipc, "device.set_communication", {"simulation": False})
+    await _ok(ipc, "project.close", {"discard_changes": True})
+
+
+# A ladder program in the form pou.write_ladder takes and pou.read_diagram
+# returns: what is written here is what has to come back.
+LAD_RUNGS = [
+    {"title": "Latch", "comment": "Start with A or B latches, stop releases",
+     "logic": {"and": [{"or": [{"and": ["xStart", {"or": ["xA", "xB"]}]}, "xRun"]}, "NOT xStop"]},
+     "coils": ["xRun"]},
+    {"logic": {"and": ["xRun", {"block": "TON", "instance": "tDelay", "inputs": {"PT": "T#50MS"},
+                                "outputs": {"ET": "tEt"}}]},
+     "coils": [{"coil": "xDone", "kind": "set"}, "xLamp"]},
+    {"logic": {"contact": "xStop", "edge": "rising"}, "coils": [{"coil": "xDone", "kind": "reset"}]},
+    {"logic": {"contact": "xStop", "edge": "falling"}, "coils": [{"coil": "xFell", "kind": "set"}]},
+    {"logic": "xA", "coils": [{"coil": "xNotA", "kind": "negated"}]},
+    {"title": "An operator with EN and ENO",
+     "logic": {"and": ["xAdd", {"block": "ADD", "inputs": {"In1": "nBase", "In2": "5"},
+                                "outputs": {"Out1": "nSum"}}]},
+     "coils": ["xAdded"]},
+    {"logic": {"and": [{"or": ["xA", "xB"]}, {"or": ["xStart", "xAdd"]},
+                       {"block": "CTU", "instance": "ctu", "inputs": {"RESET": "NOT xRun", "PV": "3"},
+                        "outputs": {"CV": "wCount"}}]},
+     "coils": ["xCounted"]},
+    {"logic": {"and": ["xA", {"block": "TP", "instance": "tp", "inputs": {"PT": "T#1S"}}]},
+     "coils": ["xPulse"]},
+    {"logic": "xSkip", "jump": "Past"},
+    {"logic": "xA", "coils": ["xBetween"]},
+    {"label": "Past", "coils": ["xAlways"]},
+    {"logic": "xRet", "return": True},
+    {"logic": "xA", "coils": ["xAfter"]},
+]
+LAD_DECLARATION = (
+    "PROGRAM Lad\nVAR\n\txStart, xA, xB, xRun, xStop, xDone, xLamp, xFell, xNotA, xAdd, xAdded : BOOL;\n"
+    "\txCounted, xPulse, xSkip, xBetween, xAlways, xRet, xAfter : BOOL;\n"
+    "\ttDelay : TON;\n\ttEt : TIME;\n\ttp : TP;\n\tctu : CTU;\n\twCount : WORD;\n"
+    "\tnBase, nSum : INT;\nEND_VAR\n")
+FBD_NETWORKS = [
+    {"title": "Gate", "comment": "a and not b, or c",
+     "expr": {"block": "OR", "inputs": [{"block": "AND", "inputs": ["a", "NOT b"]}, "c"]},
+     "assign": "y"},
+    {"expr": {"block": "TON", "instance": "t1", "inputs": {"IN": "c", "PT": "T#50MS"},
+              "outputs": {"ET": "et"}}, "assign": "z"},
+    {"comment": "one result, two variables", "expr": "NOT a", "assign": ["w", "w2"]},
+    {"expr": {"block": "CTU", "instance": "c1", "inputs": {"CU": "c", "PV": "3"},
+              "outputs": {"Q": "q", "CV": "cv"}}},
+    {"expr": {"block": "CTU", "instance": "c2", "inputs": {"CU": "a", "PV": "2"},
+              "pins": ["Q", "CV"]}},
+    {"expr": "xS", "assign": "xLatch", "store": "set"},
+    {"expr": "xR", "assign": "xLatch", "store": "reset"},
+    {"expr": {"block": "SEL", "inputs": [{"edge": "rising", "of": "xE"}, "nEdges",
+                                         {"block": "ADD", "inputs": ["nEdges", "1"]}]},
+     "assign": "nEdges"},
+    {"title": "An in-out pin",
+     "expr": {"block": "FbCount", "instance": "fb1", "inputs": {"xUp": "xUp", "nTotal": "nTotal"},
+              "output": "xDone"}, "assign": "xFull"},
+    {"expr": {"block": "Twice", "inputs": {"nIn": "nIn", "nBy": "2"}, "output": "Twice"},
+     "assign": "nTwice"},
+    {"expr": {"not": {"block": "AND", "inputs": [{"not": {"block": "OR", "inputs": ["a", "b"]}}, "c"]}},
+     "assign": "v"},
+    {"expr": "xSkip", "jump": "Past"},
+    {"expr": "a", "assign": "xBetween"},
+    {"label": "Past", "expr": "TRUE", "assign": "xAlways"},
+    {"expr": "xRet", "return": True},
+    {"expr": "a", "assign": "xAfter"},
+]
+FBD_DECLARATION = (
+    "PROGRAM Fb\nVAR\n\ta, b, c, y, z, w, w2, q, v, xS, xR, xLatch, xE, xUp, xFull : BOOL;\n"
+    "\txSkip, xBetween, xAlways, xRet, xAfter : BOOL;\n"
+    "\tt1 : TON;\n\tet : TIME;\n\tc1, c2 : CTU;\n\tcv : WORD;\n\tfb1 : FbCount;\n"
+    "\tnEdges, nTotal, nIn, nTwice : INT;\nEND_VAR\n")
+# A coil in the middle of a rung: CODESYS takes it, the write form does not.
+LAD_COIL_MID_RUNG = (
+    '<LD><leftPowerRail localId="0"><position x="0" y="0"/><connectionPointOut formalParameter="none"/>'
+    '</leftPowerRail>'
+    '<contact localId="4"><position x="0" y="0"/><connectionPointIn><connection refLocalId="0"/>'
+    '</connectionPointIn><connectionPointOut/><variable>a</variable></contact>'
+    '<coil localId="5"><position x="0" y="0"/><connectionPointIn><connection refLocalId="4"/>'
+    '</connectionPointIn><connectionPointOut/><variable>x</variable></coil>'
+    '<contact localId="6"><position x="0" y="0"/><connectionPointIn><connection refLocalId="4"/>'
+    '</connectionPointIn><connectionPointOut/><variable>b</variable></contact>'
+    '<coil localId="7"><position x="0" y="0"/><connectionPointIn><connection refLocalId="6"/>'
+    '</connectionPointIn><connectionPointOut/><variable>y</variable></coil>'
+    '<rightPowerRail localId="2147483647"><position x="0" y="0"/><connectionPointIn/></rightPowerRail></LD>')
+
+
+def _numbered_in_order(xml: str) -> str:
+    """The body of an export with the ids replaced by the order they come in."""
+    body = xml[xml.index("<body>"):xml.index("</body>")]
+    seen: dict[str, str] = {}
+    return re.sub(r'((?:localId|refLocalId)=")(\d+)"',
+                  lambda m: m.group(1) + seen.setdefault(m.group(2), str(len(seen))) + '"', body)
+
+
+@pytest.mark.asyncio
+async def test_ladder_and_fbd_read_back_in_the_form_they_are_written_in(
+    ipc: IpcClient, scratch_project: str, templates_dir: str
+):
+    """A ladder program and a function block diagram go through the tools
+    as a caller uses them: CODESYS keeps each as sent, it is read back in
+    the form it was written in, written again as the same diagram (CODESYS
+    exports the same file both times), built and run in simulation, edited
+    in the form it was read in, and run again. Nested branches, edge and
+    negated contacts, the kinds of coil, boxes in a rung with EN and ENO,
+    jumps, labels and returns, set and reset, an edge at a box, an in-out
+    pin, a function of the project, pins without a wire."""
+    import json
+    import os
+
+    from mcptoolkit_for_codesys import plcopen
+    from mcptoolkit_for_codesys.tools import REGISTRY, ToolContext
+    ctx = ToolContext(ipc=ipc, install=None, manager=None)
+    save = os.environ.get("MCPTOOLKIT_SAVE_EXPORTS")
+
+    async def tool(name: str, args: dict) -> dict:
+        return json.loads(await REGISTRY.get("codesys.pou." + name).handler(ctx, args))
+
+    async def written(which: str, args: dict) -> dict:
+        out = await tool(which, args)
+        assert out["status"] == "ok", out
+        return out["data"]
+
+    async def read(name: str, saved_as: str = "") -> dict:
+        out = await tool("read_diagram", {"target": name, "include_xml": True})
+        assert out["status"] == "ok", out
+        if save and saved_as:
+            Path(save, "sp%s_%s.xml" % (os.environ.get("MCPTOOLKIT_SP", "22"), saved_as)
+                 ).write_text(out["data"]["xml"], encoding="utf-8")
+        return out["data"]
+
+    await _ok(ipc, "project.create_standard", {
+        "path": scratch_project, "overwrite": True, "templates_dir": templates_dir,
+        "discard_changes": True,
+    }, timeout=120.0)
+    await _ok(ipc, "device.update", {"type": 4096, "id": "0000 0004"}, timeout=180.0)
+    await _ok(ipc, "pou.create", {
+        "name": "FbCount", "pou_type": "function_block",
+        "declaration": ("FUNCTION_BLOCK FbCount\nVAR_INPUT\n\txUp : BOOL;\nEND_VAR\nVAR_IN_OUT\n"
+                        "\tnTotal : INT;\nEND_VAR\nVAR_OUTPUT\n\txDone : BOOL;\nEND_VAR"),
+        "implementation": "IF xUp THEN\n\tnTotal := nTotal + 1;\nEND_IF\nxDone := nTotal > 3;"})
+    await _ok(ipc, "pou.create", {
+        "name": "Twice", "pou_type": "function", "return_type": "INT",
+        "declaration": "FUNCTION Twice : INT\nVAR_INPUT\n\tnIn : INT;\n\tnBy : INT;\nEND_VAR",
+        "implementation": "Twice := nIn * nBy;"})
+
+    # --- ladder: kept as sent, read in the form it was written in
+    made = await written("write_ladder", {"name": "Lad", "rungs": LAD_RUNGS,
+                                          "declaration": LAD_DECLARATION})
+    got = await read("Lad", "ladder_full")
+    assert made["same_as_sent"] is True and "warnings" not in made, made.get("warnings")
+    assert made["checked"]["elements"]["jump"] == 1 and made["checked"]["elements"]["label"] == 1
+    assert made["checked"]["elements"]["return"] == 1, made
+    assert got["language"] == "LD" and got["editable"] is True and "not_represented" not in got, got
+    assert got["rungs"] == LAD_RUNGS
+    # CODESYS's export reads as this project's own file does.
+    assert plcopen.parse(plcopen.ladder("Lad", LAD_RUNGS))["rungs"] == LAD_RUNGS
+    # Written again from what was read: CODESYS exports the same file.
+    again = await written("write_ladder", {"name": "Lad", "rungs": got["rungs"], "overwrite": True})
+    assert again["replaced"] is True and again["same_as_sent"] is True, again
+    assert again.get("declaration_kept") is True and "warnings" not in again, again
+    second = await read("Lad")
+    assert second["rungs"] == LAD_RUNGS
+    assert _numbered_in_order(second["xml"]) == _numbered_in_order(got["xml"])
+
+    # --- function block diagram, the same way
+    made = await written("write_fbd", {"name": "Fb", "networks": FBD_NETWORKS,
+                                       "declaration": FBD_DECLARATION})
+    got_fbd = await read("Fb", "fbd_full")
+    assert made["same_as_sent"] is True, made.get("warnings")
+    # The one thing CODESYS has to say: Twice is a function, and the file
+    # does not state the kind of call for a type it cannot know.
+    assert len(made.get("warnings") or []) == 1 and "call type" in made["warnings"][0], made
+    assert got_fbd["language"] == "FBD" and got_fbd["editable"] is True, got_fbd
+    assert got_fbd["fbd_networks"] == FBD_NETWORKS
+    assert plcopen.parse(plcopen.fbd("Fb", FBD_NETWORKS))["fbd_networks"] == FBD_NETWORKS
+    again = await written("write_fbd", {"name": "Fb", "networks": got_fbd["fbd_networks"],
+                                        "overwrite": True})
+    assert again["replaced"] is True and again["same_as_sent"] is True, again
+    second = await read("Fb")
+    assert second["fbd_networks"] == FBD_NETWORKS
+    assert _numbered_in_order(second["xml"]) == _numbered_in_order(got_fbd["xml"])
+
+    # --- under a folder, with negated contacts and inputs on an indexed
+    #     variable, a dereference and an address
+    await _ok(ipc, "pou.create_folder", {"name": "Diagrams"})
+    wide_declaration = (
+        "PROGRAM %s\nVAR\n\taIn : ARRAY[0..3] OF BOOL;\n\tnIdx : INT;\n\txPointed : BOOL;\n"
+        "\tpIn : POINTER TO BOOL := ADR(xPointed);\n\txW1, xW2, xW3, xW4 : BOOL;\nEND_VAR\n")
+    wide_rungs = [{"logic": "NOT aIn[nIdx + 1]", "coils": ["xW1"]},
+                  {"logic": "NOT pIn^", "coils": ["xW2"]},
+                  {"logic": "NOT %IX0.0", "coils": ["xW3"]}]
+    wide = await written("write_ladder", {"name": "Wide", "rungs": wide_rungs,
+                                          "parent": "Diagrams",
+                                          "declaration": wide_declaration % "Wide"})
+    assert wide["same_as_sent"] is True and "warnings" not in wide, wide
+    assert wide["written"].replace("\\", "/").endswith("Diagrams/Wide"), wide
+    got_wide = await read(wide["written"], "ladder_wide")
+    assert got_wide["editable"] is True and got_wide["rungs"] == wide_rungs, got_wide
+    wide_networks = [{"expr": {"block": "AND", "inputs": ["NOT aIn[nIdx + 1]", "NOT pIn^"]},
+                      "assign": "xW4"}]
+    wide = await written("write_fbd", {"name": "WideFb", "networks": wide_networks,
+                                       "parent": "Diagrams",
+                                       "declaration": wide_declaration % "WideFb"})
+    assert wide["same_as_sent"] is True and "warnings" not in wide, wide
+    assert (await read(wide["written"]))["fbd_networks"] == wide_networks
+    # Overwritten where it is: still under the folder, and only there.
+    wide = await written("write_fbd", {"name": "WideFb", "networks": wide_networks,
+                                       "parent": "Diagrams", "overwrite": True})
+    assert wide["replaced"] is True and wide["same_as_sent"] is True, wide
+    assert wide["written"].replace("\\", "/").endswith("Diagrams/WideFb"), wide
+
+    # --- what the form cannot hold is said, and the form is left out
+    await _ok(ipc, "pou.write_diagram", {
+        "name": "Mid", "xml": plcopen.document("Mid", "program", LAD_COIL_MID_RUNG),
+        "declaration": "PROGRAM Mid\nVAR\n\ta, b, x, y : BOOL;\nEND_VAR\n"})
+    mid = await read("Mid", "ladder_coil_mid_rung")
+    assert mid["editable"] is False and "rungs" not in mid, mid
+    assert mid["not_represented"] == [
+        "rungs[0] has coils at different places of the rung. The write form puts all coils "
+        "at its end."], mid
+    assert len(mid["networks"][0]["elements"]) == 4
+
+    await _ok(ipc, "pou.set_text", {
+        "target": "PLC_PRG", "declaration": "PROGRAM PLC_PRG\nVAR\nEND_VAR",
+        "implementation": "Lad();\nFb();\nMid();\nWide();\nWideFb();"})
+    built = await _ok(ipc, "build.build", {}, timeout=240.0)
+    assert built["errors"] == 0, [m for m in built["messages"] if m["severity"] != "status"]
+
+    await _ok(ipc, "device.set_communication", {"simulation": True})
+    await _ok(ipc, "online.login", {}, timeout=180.0)
+    try:
+        result = await _ok(ipc, "online.test", {"cases": [
+            {"name": "ladder: start alone does not latch, the inner branch is in series with it",
+             "set": {"Lad.xStart": True}, "cycles": 3, "expect": {"Lad.xRun": False}},
+            {"name": "ladder: latch, timer in the rung, set and reset coils, edges", "steps": [
+                {"set": {"Lad.xStart": True, "Lad.xB": True}, "cycles": 5, "until": True,
+                 "expect": {"Lad.xRun": True}},
+                {"set": {"Lad.xStart": False, "Lad.xB": False}, "cycles": 40, "until": True,
+                 "expect": {"Lad.xRun": True, "Lad.xDone": True, "Lad.xLamp": True,
+                            "Lad.xFell": False, "Lad.tEt": "TIME#50ms"}},
+                {"set": {"Lad.xStop": True}, "cycles": 5, "until": True,
+                 "expect": {"Lad.xRun": False, "Lad.xDone": False, "Lad.xLamp": False,
+                            "Lad.xFell": False}},
+                {"set": {"Lad.xStop": False}, "cycles": 5, "until": True,
+                 "expect": {"Lad.xFell": True, "Lad.xDone": False}}]},
+            {"name": "ladder: the operator adds only while the rung is on", "steps": [
+                {"set": {"Lad.nBase": 5}, "cycles": 3,
+                 "expect": {"Lad.nSum": 0, "Lad.xAdded": False, "Lad.xNotA": True}},
+                {"set": {"Lad.xAdd": True, "Lad.xA": True}, "cycles": 3,
+                 "expect": {"Lad.nSum": 10, "Lad.xAdded": True, "Lad.xNotA": False,
+                            "Lad.xBetween": True, "Lad.xAlways": True, "Lad.xAfter": True}}]},
+            {"name": "ladder: the counter in the rung counts, reaches its value and is reset",
+             "steps": [
+                 {"set": {"Lad.xStart": True, "Lad.xB": True}, "cycles": 3,
+                  "expect": {"Lad.xRun": True, "Lad.wCount": 1, "Lad.xCounted": False}},
+                 {"set": {"Lad.xB": False}, "cycles": 2, "expect": {"Lad.wCount": 1}},
+                 {"set": {"Lad.xB": True}, "cycles": 2, "expect": {"Lad.wCount": 2}},
+                 {"set": {"Lad.xB": False}, "cycles": 2, "expect": {"Lad.wCount": 2}},
+                 {"set": {"Lad.xB": True}, "cycles": 2,
+                  "expect": {"Lad.wCount": 3, "Lad.xCounted": True}},
+                 {"set": {"Lad.xStop": True}, "cycles": 2,
+                  "expect": {"Lad.wCount": 0, "Lad.xCounted": False}}]},
+            {"name": "ladder: the pulse timer in the rung",
+             "set": {"Lad.xA": True}, "cycles": 2, "expect": {"Lad.xPulse": True}},
+            {"name": "negated contacts and inputs on an indexed variable, a dereference "
+                     "and an address", "steps": [
+                {"set": {"Wide.nIdx": 1}, "cycles": 2,
+                 "expect": {"Wide.xW1": True, "Wide.xW2": True, "Wide.xW3": True,
+                            "WideFb.xW4": True}},
+                {"set": {"Wide.aIn[2]": True, "Wide.xPointed": True, "WideFb.aIn[1]": True},
+                 "cycles": 2,
+                 "expect": {"Wide.xW1": False, "Wide.xW2": False, "WideFb.xW4": False}}]},
+            {"name": "ladder: the jump leaves out the rungs before its label",
+             "set": {"Lad.xA": True, "Lad.xSkip": True}, "cycles": 3,
+             "expect": {"Lad.xBetween": False, "Lad.xAlways": True, "Lad.xAfter": True}},
+            {"name": "ladder: the return leaves out the rungs after it",
+             "set": {"Lad.xA": True, "Lad.xRet": True}, "cycles": 3,
+             "expect": {"Lad.xBetween": True, "Lad.xAlways": True, "Lad.xAfter": False}},
+            {"name": "fbd: gate, negations, one result to two variables", "steps": [
+                {"set": {"Fb.a": True}, "cycles": 3,
+                 "expect": {"Fb.y": True, "Fb.w": False, "Fb.w2": False, "Fb.v": True,
+                            "Fb.xBetween": True, "Fb.xAlways": True, "Fb.xAfter": True}},
+                {"set": {"Fb.a": False, "Fb.c": True}, "cycles": 20, "until": True,
+                 "expect": {"Fb.y": True, "Fb.w": True, "Fb.w2": True, "Fb.v": False,
+                            "Fb.z": True, "Fb.cv": 1, "Fb.q": False, "Fb.et": "TIME#50ms"}}]},
+            {"name": "fbd: set and reset", "steps": [
+                {"set": {"Fb.xS": True}, "cycles": 2, "expect": {"Fb.xLatch": True}},
+                {"set": {"Fb.xS": False}, "cycles": 2, "expect": {"Fb.xLatch": True}},
+                {"set": {"Fb.xR": True}, "cycles": 2, "expect": {"Fb.xLatch": False}}]},
+            {"name": "fbd: a rising edge counts once", "steps": [
+                {"cycles": 3, "expect": {"Fb.nEdges": 0}},
+                {"set": {"Fb.xE": True}, "cycles": 6, "expect": {"Fb.nEdges": 1}}]},
+            {"name": "fbd: the in-out pin counts in the caller's variable, and a function",
+             "set": {"Fb.xUp": True, "Fb.nIn": 4}, "cycles": 20, "until": True,
+             "expect": {"Fb.xFull": True, "Fb.nTwice": 8}},
+            {"name": "fbd: the jump leaves out the networks before its label",
+             "set": {"Fb.a": True, "Fb.xSkip": True}, "cycles": 3,
+             "expect": {"Fb.xBetween": False, "Fb.xAlways": True, "Fb.xAfter": True}},
+            {"name": "fbd: the return leaves out the networks after it",
+             "set": {"Fb.a": True, "Fb.xRet": True}, "cycles": 3,
+             "expect": {"Fb.xBetween": True, "Fb.xAlways": True, "Fb.xAfter": False}},
+        ]}, timeout=300.0)
+        assert result["all_passed"], result["cases"]
+    finally:
+        await ipc.call("online.logout", {}, timeout_s=60.0)
+
+    # --- edit what was read: another value, a rung more, and run again
+    rungs = json.loads(json.dumps(got["rungs"]))
+    rungs[5]["logic"]["and"][1]["inputs"]["In2"] = "7"
+    rungs.insert(1, {"title": "Added", "logic": {"or": ["xRun", "NOT xA"]}, "coils": ["xLamp2"]})
+    edited = await written("write_ladder", {
+        "name": "Lad", "rungs": rungs, "overwrite": True,
+        "declaration": LAD_DECLARATION.replace("END_VAR", "\txLamp2 : BOOL;\nEND_VAR")})
+    assert edited["same_as_sent"] is True and "warnings" not in edited, edited
+    assert (await read("Lad"))["rungs"] == rungs
+    networks = json.loads(json.dumps(got_fbd["fbd_networks"]))
+    networks[9]["expr"]["inputs"]["nBy"] = "3"
+    del networks[11:]
+    edited = await written("write_fbd", {"name": "Fb", "networks": networks, "overwrite": True})
+    assert edited["same_as_sent"] is True and edited.get("declaration_kept") is True, edited
+    assert (await read("Fb"))["fbd_networks"] == networks
+    built = await _ok(ipc, "build.build", {}, timeout=240.0)
+    assert built["errors"] == 0, [m for m in built["messages"] if m["severity"] != "status"]
+    await _ok(ipc, "online.login", {}, timeout=180.0)
+    try:
+        result = await _ok(ipc, "online.test", {"cases": [
+            {"name": "the edited ladder", "set": {"Lad.xAdd": True, "Lad.nBase": 5}, "cycles": 3,
+             "expect": {"Lad.nSum": 12, "Lad.xLamp2": True}},
+            {"name": "the edited fbd", "set": {"Fb.nIn": 4}, "cycles": 3,
+             "expect": {"Fb.nTwice": 12}}]}, timeout=120.0)
+        assert result["all_passed"], result["cases"]
+    finally:
+        await ipc.call("online.logout", {}, timeout_s=60.0)
+    await _ok(ipc, "device.set_communication", {"simulation": False})
+    await _ok(ipc, "project.close", {"discard_changes": True})
+
+
+class _KeptOtherwise:
+    """The real connection to CODESYS, with one change on the way back: in
+    what CODESYS reports to have kept of a held write, one variable has
+    another name. The host then sees a diagram that is not the one it sent,
+    as it would when CODESYS changed something on import. Everything else,
+    the hold in CODESYS and the take-back included, is the real thing."""
+
+    def __init__(self, ipc: IpcClient):
+        self.ipc = ipc
+        self.changed = 0
+
+    def together(self):
+        return self.ipc.together()
+
+    async def call(self, op, args=None, timeout_s=120.0):
+        result = await self.ipc.call(op, args, timeout_s=timeout_s)
+        if op == "pou.write_diagram" and result.status == "ok" and result.data.get("xml"):
+            kept = result.data["xml"]
+            assert "xOut" in kept or "nOut" in kept, kept
+            result.data["xml"] = kept.replace("xOut", "xOth").replace("nOut", "nOth")
+            self.changed += 1
+        return result
+
+
+@pytest.mark.asyncio
+async def test_a_diagram_codesys_kept_otherwise_is_not_written_and_the_old_one_runs(
+    ipc: IpcClient, scratch_project: str, templates_dir: str
+):
+    """The exact comparison decides the write, in all four languages, for a
+    new program and for an overwrite. A difference takes the write back and
+    the program that was there stays, with what is under it; so does a
+    write whose host never finishes it. Afterwards the old programs build
+    and run in simulation as they did."""
+    import json
+    import os
+
+    from mcptoolkit_for_codesys import plcopen
+    from mcptoolkit_for_codesys.tools import REGISTRY, ToolContext
+    await _ok(ipc, "project.create_standard", {
+        "path": scratch_project, "overwrite": True, "templates_dir": templates_dir,
+        "discard_changes": True,
+    }, timeout=120.0)
+    await _ok(ipc, "device.update", {"type": 4096, "id": "0000 0004"}, timeout=180.0)
+
+    async def tool(name: str, args: dict, through=None) -> dict:
+        ctx = ToolContext(ipc=through or ipc, install=None, manager=None)
+        return json.loads(await REGISTRY.get("codesys.pou." + name).handler(ctx, args))
+
+    async def stands(name: str) -> tuple:
+        read = await _ok(ipc, "pou.read_diagram", {"target": name})
+        assert "unfinished_writes" not in read, read
+        return plcopen.parse(read["xml"], name), read["declaration"]
+
+    async def gone(*names: str) -> None:
+        for name in names:
+            r = await ipc.call("pou.read_diagram", {"target": name}, timeout_s=60.0)
+            assert r.status == "error", (name, r)
+
+    # name, tool, the program as it is (old), what is sent over it (new),
+    # variables, and how a file is made of the arguments.
+    cases = [
+        ("HeldLad", "write_ladder", {"rungs": [{"logic": "xIn", "coils": ["xOut"]}]},
+         {"rungs": [{"logic": "NOT xIn", "coils": ["xOut"]}]}, "xIn, xOut : BOOL;",
+         lambda n, a: plcopen.ladder(n, a["rungs"])),
+        ("HeldFbd", "write_fbd",
+         {"networks": [{"assign": "nOut", "expr": {"block": "ADD", "inputs": ["nOut", 1]}}]},
+         {"networks": [{"assign": "nOut", "expr": {"block": "ADD", "inputs": ["nOut", 100]}}]},
+         "nOut : INT;", lambda n, a: plcopen.fbd(n, a["networks"])),
+        ("HeldSfc", "write_sfc",
+         {"sequence": [{"step": "Init", "actions": [{"qualifier": "N", "code": "nOut := nOut + 1;"}]},
+                       {"transition": "xGo"}, {"step": "Run"}, {"transition": "NOT xGo"}]},
+         {"sequence": [{"step": "Init", "actions": [{"qualifier": "N", "code": "nOut := nOut + 100;"}]},
+                       {"transition": "xGo"}, {"step": "Run"}, {"transition": "NOT xGo"}]},
+         "nOut : INT;\n\txGo : BOOL;", lambda n, a: plcopen.sfc(n, a["sequence"])),
+        ("HeldCfc", "write_cfc",
+         {"chart": {"blocks": [{"id": "a", "type": "AND"}],
+                    "wires": [{"from": "xIn", "to": "a.In1"}, {"from": "xGo", "to": "a.In2"},
+                              {"from": "a", "to": "xOut"}]}},
+         {"chart": {"blocks": [{"id": "a", "type": "OR"}],
+                    "wires": [{"from": "xIn", "to": "a.In1"}, {"from": "xGo", "to": "a.In2"},
+                              {"from": "a", "to": "xOut"}]}},
+         "xIn, xGo, xOut : BOOL;", lambda n, a: plcopen.cfc(n, a["chart"])),
+    ]
+
+    def declared(name: str, variables: str) -> str:
+        return "PROGRAM %s\nVAR\n\t%s\nEND_VAR\n" % (name, variables)
+
+    for name, write, old, _new, variables, _file in cases:
+        made = await tool(write, dict(old, name=name, declaration=declared(name, variables)))
+        assert made["status"] == "ok" and made["data"]["same_as_sent"] is True, made
+        assert "held" not in made["data"] and "xml" not in made["data"], made
+    # Something under a program: it has to be there afterwards.
+    await _ok(ipc, "pou.create_method", {
+        "parent": "HeldSfc", "name": "Twice", "return_type": "INT",
+        "implementation": "Twice := nOut * 2 + 7;"})
+
+    for name, write, old, new, variables, file in cases:
+        before = await stands(name)
+
+        # --- an overwrite that CODESYS kept otherwise: refused, the old one stays
+        changing = _KeptOtherwise(ipc)
+        out = await tool(write, dict(new, name=name, overwrite=True), through=changing)
+        assert changing.changed == 1, out
+        assert out["status"] == "error" and out["error_kind"] == "DiagramNotKept", out
+        assert out["taken_back"] is True and out["differences"], out
+        for needle in ("so it was not written", out["differences"][0],
+                       "The old %s is in place, unchanged." % name, "keep_if_different: true"):
+            assert needle in out["error"], out["error"]
+        assert await stands(name) == before
+        await gone(name + "_mcp_old")
+
+        # --- a new program that CODESYS kept otherwise: nothing is added
+        out = await tool(write, dict(new, name=name + "New",
+                                     declaration=declared(name + "New", variables)),
+                         through=_KeptOtherwise(ipc))
+        assert out["status"] == "error" and out["error_kind"] == "DiagramNotKept", out
+        assert "Nothing was added to the project." in out["error"], out["error"]
+        await gone(name + "New", name + "New_mcp_old")
+
+        # --- the host is gone after the first of the two commands: the next
+        #     command, whatever it is, finds the old program and is told
+        token = "live-" + name
+        held = await _ok(ipc, "pou.write_diagram", {
+            "name": name, "xml": file(name, new), "overwrite": True, "hold": token}, timeout=120.0)
+        assert held["held"] == token and held["replaced"] is True and "written" not in held, held
+        assert plcopen.parse(held["xml"], name)["language"] == before[0]["language"]
+        read = await _ok(ipc, "pou.read_diagram", {"target": name})
+        assert read["unfinished_writes"] == [
+            "A write of %s was held to be compared with what was sent and was not finished "
+            "before the next command came (pou.read_diagram). It was taken back. The old %s is "
+            "in place, unchanged." % (name, name)], read
+        assert (plcopen.parse(read["xml"], name), read["declaration"]) == before
+        r = await ipc.call("pou.finish_diagram", {"token": token, "commit": True}, timeout_s=60.0)
+        assert r.status == "error" and "It was taken back." in r.error, r
+        assert "Write it again." in r.error, r.error
+        assert await stands(name) == before
+        await gone(name + "_mcp_old")
+
+        # --- the caller keeps what CODESYS made of it: written, and said
+        kept = await tool(write, dict(old, name=name + "Kept", keep_if_different=True,
+                                      declaration=declared(name + "Kept", variables)),
+                          through=_KeptOtherwise(ipc))
+        assert kept["status"] == "ok" and kept["data"]["same_as_sent"] is False, kept
+        assert "It was kept because keep_if_different was passed." in kept["data"]["warnings"][-1]
+        assert (await stands(name + "Kept"))[0]["language"] == before[0]["language"]
+
+    # --- a held write that nobody finishes and no command follows: taken
+    #     back when its time is up
+    name, _write, _old, new, _variables, file = cases[0]
+    before = await stands(name)
+    held = await _ok(ipc, "pou.write_diagram", {
+        "name": name, "xml": file(name, new), "overwrite": True, "hold": "live-late",
+        "hold_s": 2}, timeout=120.0)
+    assert held["hold_s"] == 2.0, held
+    await asyncio.sleep(6.0)
+    r = await ipc.call("pou.finish_diagram", {"token": "live-late", "commit": True}, timeout_s=60.0)
+    assert r.status == "error" and "was not finished in time. It was taken back." in r.error, r
+    assert "The old %s is in place, unchanged." % name in r.error, r.error
+    assert await stands(name) == before
+    await gone(name + "_mcp_old")
+
+    # --- held and finished by hand, both ways
+    held = await _ok(ipc, "pou.write_diagram", {
+        "name": name, "xml": file(name, new), "overwrite": True, "hold": "live-back"}, timeout=120.0)
+    # While it is held it is noted on disk, for a watcher that is started
+    # again in the same CODESYS; the note goes when the write is finished.
+    import glob
+    import tempfile
+    notes = os.path.join(tempfile.gettempdir(), "mcptoolkit-for-codesys", "diagrams", "held_*.json")
+
+    def noted() -> list:
+        rows = []
+        for path in glob.glob(notes):
+            with open(path, encoding="utf-8") as f:
+                rows += [r for r in json.load(f)["held"] if r["token"] == "live-back"]
+        return rows
+    assert [(r["name"], r["parked"], r["parent"].rsplit("/", 1)[-1]) for r in noted()] == [
+        (name, name + "_mcp_old", "Application")], noted()
+    assert os.path.normcase(noted()[0]["project"]) == os.path.normcase(scratch_project)
+    back = await _ok(ipc, "pou.finish_diagram", {"token": "live-back", "commit": False})
+    assert noted() == []
+    assert back == {"taken_back": True, "clean": True, "name": name,
+                    "state": "The old %s is in place, unchanged." % name}, back
+    assert await stands(name) == before
+    # --- and a write CODESYS kept as sent still replaces the program
+    for name, write, old, _new, _variables, _file in cases:
+        again = await tool(write, dict(old, name=name, overwrite=True))
+        assert again["status"] == "ok" and again["data"]["same_as_sent"] is True, again
+        assert again["data"]["replaced"] is True and again["data"]["declaration_kept"] is True
+        await gone(name + "_mcp_old")
+    assert (await _ok(ipc, "pou.get_text", {"target": "HeldSfc/Twice"})) is not None
+
+    # --- the old programs build and run
+    await _ok(ipc, "pou.set_text", {
+        "target": "PLC_PRG",
+        "declaration": "PROGRAM PLC_PRG\nVAR\n\tnTwice : INT;\nEND_VAR",
+        "implementation": "HeldLad(); HeldFbd(); HeldSfc(); HeldCfc();\nnTwice := HeldSfc.Twice();"})
+    built = await _ok(ipc, "build.build", {}, timeout=240.0)
+    assert built["errors"] == 0, [m["text"] for m in built["messages"] if m["severity"] != "status"]
+    await _ok(ipc, "device.set_communication", {"simulation": True})
+    await _ok(ipc, "online.login", {}, timeout=180.0)
+    try:
+        async def text(expression: str) -> str:
+            return (await _ok(ipc, "online.read", {"expression": expression}))["values"][expression]
+
+        async def number(expression: str) -> int:
+            return int((await text(expression)).split("#")[-1])
+
+        async def cycles(n: int) -> None:
+            await _ok(ipc, "online.single_cycle", {"cycles": n})
+        await cycles(3)
+        # One a cycle, as the old programs count. What was sent over them
+        # and taken back counts in hundreds.
+        assert 0 < await number("HeldFbd.nOut") <= 10
+        counted = await number("HeldSfc.nOut")
+        assert 0 < counted <= 10
+        assert await number("PLC_PRG.nTwice") in (counted * 2 + 7, (counted - 1) * 2 + 7)
+        # The old ladder passes xIn on; what was taken back negates it.
+        assert await text("HeldLad.xOut") == "FALSE"
+        await _ok(ipc, "online.write", {"expression": "HeldLad.xIn", "value": True})
+        # The old chart is an AND; what was taken back is an OR.
+        await _ok(ipc, "online.write", {"expression": "HeldCfc.xIn", "value": True})
+        await cycles(2)
+        assert await text("HeldLad.xOut") == "TRUE"
+        assert await text("HeldCfc.xOut") == "FALSE"
+        await _ok(ipc, "online.write", {"expression": "HeldCfc.xGo", "value": True})
+        await cycles(2)
+        assert await text("HeldCfc.xOut") == "TRUE"
+    finally:
+        await ipc.call("online.logout", {}, timeout_s=60.0)
+    await _ok(ipc, "device.set_communication", {"simulation": False})
+    await _ok(ipc, "project.close", {"discard_changes": True})
+
+
+@pytest.mark.asyncio
+async def test_review_lists_what_changed_reverts_one_object_and_accepts_the_other(
+    ipc: IpcClient, scratch_project: str, templates_dir: str
+):
+    """The review core against CODESYS: a baseline when the project is
+    opened, a Structured Text object and a ladder program changed through
+    the tools, both in the list with what differs, a revert that is refused
+    when the object is not as shown, a revert and its undo for text and for
+    a diagram, an accept, and a clean build at the end."""
+    import json
+    import os
+
+    from mcptoolkit_for_codesys import pause, plcopen
+    from mcptoolkit_for_codesys.review import Review, ReviewError
+    from mcptoolkit_for_codesys.tools import REGISTRY, ToolContext
+
+    dump = os.environ.get("MCPTOOLKIT_REVIEW_DUMP")
+    await _ok(ipc, "project.create_standard", {
+        "path": scratch_project, "overwrite": True, "templates_dir": templates_dir,
+        "discard_changes": True,
+    }, timeout=120.0)
+    await _ok(ipc, "device.update", {"type": 4096, "id": "0000 0004"}, timeout=180.0)
+
+    async def tool(name: str, args: dict) -> dict:
+        ctx = ToolContext(ipc=ipc, install=None, manager=None)
+        return json.loads(await REGISTRY.get(name).handler(ctx, args))
+
+    def declared(name: str) -> str:
+        return "PROGRAM %s\nVAR\n\txIn, xOut : BOOL;\n\tnCount : INT;\nEND_VAR\n" % name
+
+    old_rungs = [{"title": "Pass", "logic": "xIn", "coils": ["xOut"]}]
+    new_rungs = [{"title": "Pass", "logic": "NOT xIn", "coils": ["xOut"]},
+                 {"logic": "xOut", "coils": [{"coil": "xIn", "kind": "reset"}]}]
+    old_code = "nOut := nIn + 1;"
+    new_code = "nOut := nIn + 2;\n// changed by the assistant"
+    await _ok(ipc, "pou.create", {
+        "name": "FB_Rev", "pou_type": "function_block",
+        "declaration": ("FUNCTION_BLOCK FB_Rev\nVAR_INPUT\n\tnIn : INT;\nEND_VAR\n"
+                        "VAR_OUTPUT\n\tnOut : INT;\nEND_VAR"),
+        "implementation": old_code})
+    made = await tool("codesys.pou.write_ladder",
+                      {"name": "RevLad", "rungs": old_rungs, "declaration": declared("RevLad")})
+    assert made["status"] == "ok" and made["data"]["same_as_sent"] is True, made
+    # Something under the ladder program: a revert must not lose it.
+    await _ok(ipc, "pou.create_method", {
+        "parent": "RevLad", "name": "Twice", "return_type": "INT",
+        "implementation": "Twice := nCount * 2;"})
+    await _ok(ipc, "pou.set_text", {
+        "target": "PLC_PRG",
+        "declaration": "PROGRAM PLC_PRG\nVAR\n\tfb : FB_Rev;\n\tn : INT;\nEND_VAR",
+        "implementation": "RevLad();\nfb(nIn := n);\nn := RevLad.Twice();"})
+
+    review = Review(ipc)
+    # What the server does after a tool call that opened a project.
+    from mcptoolkit_for_codesys import server
+    after = json.loads(await server.after_change(
+        ipc.workdir, review, "codesys.project.open", {"path": scratch_project},
+        json.dumps({"status": "ok", "data": {}})))
+    opened = after["review"]
+    assert opened["baseline"] == "taken now" and opened["to_review"] == 0, opened
+    first = await review.changes()
+    assert first["count"] == 0 and "note" not in first, first
+    # A second open keeps the baseline.
+    assert (await review.opened())["baseline"] == "kept"
+
+    # The assistant changes a text object and a ladder program.
+    await _ok(ipc, "pou.set_text", {"target": "FB_Rev", "implementation": new_code})
+    wrote = await tool("codesys.pou.write_ladder",
+                       {"name": "RevLad", "rungs": new_rungs, "overwrite": True})
+    assert wrote["status"] == "ok" and wrote["data"]["same_as_sent"] is True, wrote
+
+    async def rows(full: bool = False) -> dict:
+        listing = await review.changes(full=full)
+        return {r["path"].split("/")[-1]: r for r in listing["changes"]}
+
+    listed = await rows(full=True)
+    if dump:
+        Path(dump).mkdir(parents=True, exist_ok=True)
+        for key, row in listed.items():
+            for side in ("before", "after"):
+                if (row.get(side) or {}).get("xml"):
+                    (Path(dump) / ("%s_%s.xml" % (key, side))).write_text(
+                        row[side]["xml"], encoding="utf-8")
+        (Path(dump) / "rows.json").write_text(json.dumps(listed, indent=1), encoding="utf-8")
+    assert sorted(listed) == ["FB_Rev", "RevLad"], sorted(listed)
+    st, lad = listed["FB_Rev"], listed["RevLad"]
+    assert st["change"] == "changed" and st["parts"] == ["implementation"], st
+    assert "-nOut := nIn + 1;" in st["diff"]["implementation"]
+    assert "+nOut := nIn + 2;" in st["diff"]["implementation"]
+    assert st["before"]["implementation"] == old_code and st["after"]["implementation"] == new_code
+    assert st["can_revert"] is True and st["when"] == "since it was opened"
+    assert lad["change"] == "changed" and lad["parts"] == ["diagram"], lad
+    assert lad["language"] == "LD" and lad["replaced_object"] is True
+    assert lad["diagram_differences"], lad
+    assert lad["can_revert"] is True
+    assert plcopen.parse(lad["before"]["xml"], "RevLad")["rungs"] == old_rungs
+    assert plcopen.parse(lad["after"]["xml"], "RevLad")["rungs"] == new_rungs
+    # Reading twice gives the same marks: an object nobody touched is as shown.
+    again = await rows()
+    assert again["FB_Rev"]["hash"] == st["hash"] and again["RevLad"]["hash"] == lad["hash"]
+    # The assistant's tool shows the same list, and decides nothing.
+    seen = await tool("codesys.review.changes", {"include_content": True})
+    assert seen["status"] == "ok" and seen["data"]["count"] == 2, seen
+    by_name = {r["name"]: r for r in seen["data"]["changes"]}
+    assert by_name["RevLad"]["before"]["diagram"]["rungs"] == old_rungs
+    assert "xml" not in by_name["RevLad"]["before"]
+
+    # Not as shown: refused, and nothing is changed.
+    with pytest.raises(ReviewError) as err:
+        await review.revert(st["id"], "0" * 64, by="live test")
+    assert err.value.kind == "ReviewChanged"
+    await _ok(ipc, "pou.set_text", {"target": "FB_Rev", "implementation": new_code + "\n// more"})
+    with pytest.raises(ReviewError) as err:
+        await review.revert(st["id"], st["hash"], by="live test")
+    assert err.value.kind == "ReviewChanged" and "Nothing was done" in str(err.value)
+    with pytest.raises(ReviewError) as err:
+        await review.accept([{"id": st["id"], "hash": st["hash"]}], by="live test")
+    assert err.value.kind == "ReviewChanged"
+    now = await _ok(ipc, "pou.get_text", {"target": "FB_Rev"})
+    assert now["implementation"].replace("\r\n", "\n") == new_code + "\n// more"
+    await _ok(ipc, "pou.set_text", {"target": "FB_Rev", "implementation": new_code})
+    assert (await rows())["FB_Rev"]["hash"] == st["hash"]
+
+    # Text: revert, and undo the revert.
+    back = await review.revert(st["id"], st["hash"], by="live test")
+    assert back["verified"] is True and back["journal_id"], back
+    now = await _ok(ipc, "pou.get_text", {"target": "FB_Rev"})
+    assert now["implementation"].replace("\r\n", "\n") == old_code
+    assert sorted(await rows()) == ["RevLad"]
+    undone = await review.undo(back["journal_id"], by="live test")
+    assert undone["verified"] is True, undone
+    now = await _ok(ipc, "pou.get_text", {"target": "FB_Rev"})
+    assert now["implementation"].replace("\r\n", "\n") == new_code
+    with pytest.raises(ReviewError) as err:
+        await review.undo(back["journal_id"], by="live test")
+    assert "undone already" in str(err.value)
+    assert (await rows())["FB_Rev"]["hash"] == st["hash"]
+
+    # The diagram: revert through the checked import, undo, and revert again.
+    async def ladder_is(rungs: list) -> None:
+        read = await _ok(ipc, "pou.read_diagram", {"target": "RevLad"})
+        assert plcopen.parse(read["xml"], "RevLad")["rungs"] == rungs
+        assert read["declaration"].replace("\r\n", "\n").strip() == declared("RevLad").strip()
+        under = await _ok(ipc, "pou.get_text", {"target": "RevLad/Twice"})
+        assert "nCount * 2" in under["implementation"]
+
+    back = await review.revert(lad["id"], lad["hash"], by="live test")
+    assert back["verified"] is True, back
+    await ladder_is(old_rungs)
+    assert sorted(await rows()) == ["FB_Rev"]
+    undone = await review.undo(back["journal_id"], by="live test")
+    assert undone["verified"] is True, undone
+    await ladder_is(new_rungs)
+    listed = await rows()
+    assert sorted(listed) == ["FB_Rev", "RevLad"]
+    back = await review.revert(listed["RevLad"]["id"], listed["RevLad"]["hash"], by="live test")
+    assert back["verified"] is True, back
+    await ladder_is(old_rungs)
+
+    # Accept the other one. The baseline moves and is still there for a new server.
+    listed = await rows()
+    assert sorted(listed) == ["FB_Rev"]
+    taken = await review.accept(
+        [{"id": listed["FB_Rev"]["id"], "hash": listed["FB_Rev"]["hash"]}], by="live test")
+    assert taken["left_to_review"] == 0 and taken["accepted"][0]["change"] == "changed"
+    later = await Review(ipc).changes()
+    assert later["count"] == 0 and later["baseline_from"] == first["baseline_from"]
+
+    # Who did what.
+    actions = [(e.get("action"), e.get("state")) for e in review.journal(100)]
+    for wanted in (("baseline", None), ("revert", "started"), ("revert", "done"),
+                   ("undo", "done"), ("accept", None)):
+        assert wanted in actions, (wanted, actions)
+    assert not [e for e in review.journal(100) if "unreadable" in e]
+
+    # A pause is one file in the workdir, and the gate reads it.
+    try:
+        pause.set_pause(ipc.workdir, True, note="looking at it", by="live test")
+        assert "PausedByUser" in pause.check(ipc.workdir, "codesys.pou.set_text", {})
+        assert pause.check(ipc.workdir, "codesys.review.changes", {}) is None
+        assert (await tool("codesys.review.status", {}))["data"]["pause"]["paused"] is True
+    finally:
+        pause.set_pause(ipc.workdir, False, by="live test")
+
+    built = await _ok(ipc, "build.build", {}, timeout=180.0)
+    assert built["errors"] == 0, built
+
+    # Saved under another path, the review state goes with the project: a
+    # read of the new path must not start from nothing.
+    from mcptoolkit_for_codesys.tools import format_result
+    await _ok(ipc, "pou.set_text", {"target": "FB_Rev", "implementation": old_code})
+    pending = await review.changes()
+    assert [r["name"] for r in pending["changes"]] == ["FB_Rev"], pending
+    new_path = scratch_project[:-len(".project")] + "_saved_as.project"
+    before = await server.before_change(review, "codesys.project.save_as", {"new_path": new_path})
+    assert os.path.normcase(before["project_was"]) == os.path.normcase(scratch_project), before
+    assert "review" not in before and "problem" not in before, before
+    saved = await ipc.call("project.save_as", {"new_path": new_path}, timeout_s=120.0)
+    assert saved.status == "ok", saved
+    after = json.loads(await server.after_change(
+        ipc.workdir, review, "codesys.project.save_as", {"new_path": new_path},
+        format_result(saved), before=before))
+    assert after["review"]["baseline"] == "carried over", after
+    carried = await review.changes()
+    assert "no_baseline" not in carried, carried
+    assert os.path.normcase(carried["project"]) == os.path.normcase(new_path), carried
+    assert [(r["name"], r["hash"]) for r in carried["changes"]] == [
+        ("FB_Rev", pending["changes"][0]["hash"])], carried
+    await _ok(ipc, "project.close", {"discard_changes": True})
+
+    # With no project open, the question the server asks before every
+    # changing tool is answered, not failed, and nothing is taken.
+    none = await ipc.call("review.snapshot", {"only": [], "_yield": True}, timeout_s=30.0)
+    assert none.status == "ok" and none.data.get("no_project") is True, none
+    assert await server.before_change(review, "codesys.pou.set_text", {}) == {}
+
+
+@pytest.mark.asyncio
+async def test_the_workspace_page_drives_accept_revert_undo_and_pause_over_http(
+    ipc: IpcClient, scratch_project: str, templates_dir: str
+):
+    """The workspace page against CODESYS, spoken to as a browser speaks to
+    it: the project tree, an object with its text before and after, a
+    ladder program drawn, the build messages, then revert, undo, accept,
+    accept all, pause and resume, each a POST with the token. The page has
+    its own connection to the watcher, as when a person starts it."""
+    import contextlib
+    import json
+    import urllib.error
+    import urllib.request
+    import uuid
+    import xml.etree.ElementTree as ET
+
+    from mcptoolkit_for_codesys import pause, plcopen
+    from mcptoolkit_for_codesys.dashboard import TOKEN_HEADER, Workspace, WorkspaceServer
+    from mcptoolkit_for_codesys.review import Review
+    from mcptoolkit_for_codesys.tools import REGISTRY, ToolContext
+
+    await _ok(ipc, "project.create_standard", {
+        "path": scratch_project, "overwrite": True, "templates_dir": templates_dir,
+        "discard_changes": True,
+    }, timeout=120.0)
+    await _ok(ipc, "device.update", {"type": 4096, "id": "0000 0004"}, timeout=180.0)
+
+    async def tool(name: str, args: dict) -> dict:
+        ctx = ToolContext(ipc=ipc, install=None, manager=None)
+        return json.loads(await REGISTRY.get(name).handler(ctx, args))
+
+    declared = "PROGRAM PageLad\nVAR\n\txIn, xOut : BOOL;\nEND_VAR\n"
+    old_rungs = [{"title": "Pass", "logic": "xIn", "coils": ["xOut"]}]
+    new_rungs = [{"title": "Pass", "logic": "NOT xIn", "coils": ["xOut"]},
+                 {"logic": "xOut", "coils": [{"coil": "xIn", "kind": "reset"}]}]
+    old_code = "nOut := nIn + 1;"
+    new_code = "nOut := nIn + 2;\n// changed by the assistant"
+    await _ok(ipc, "pou.create", {
+        "name": "FB_Page", "pou_type": "function_block",
+        "declaration": ("FUNCTION_BLOCK FB_Page\nVAR_INPUT\n\tnIn : INT;\nEND_VAR\n"
+                        "VAR_OUTPUT\n\tnOut : INT;\nEND_VAR"),
+        "implementation": old_code})
+    made = await tool("codesys.pou.write_ladder",
+                      {"name": "PageLad", "rungs": old_rungs, "declaration": declared})
+    assert made["status"] == "ok", made
+    await _ok(ipc, "pou.set_text", {
+        "target": "PLC_PRG",
+        "declaration": "PROGRAM PLC_PRG\nVAR\n\tfb : FB_Page;\n\tn : INT;\nEND_VAR",
+        "implementation": "PageLad();\nfb(nIn := n);"})
+    # No tool opened this project for the review: the baseline is taken
+    # before the assistant's first change, and a read alone takes none.
+    from mcptoolkit_for_codesys import server as mcp_server
+    unread = await Review(ipc).changes()
+    assert unread["no_baseline"] is True and unread["count"] == 0, unread
+    before = await mcp_server.before_change(Review(ipc), "codesys.pou.set_text", {})
+    assert before["review"]["baseline"] == "taken now", before
+    assert await mcp_server.before_change(Review(ipc), "codesys.pou.set_text", {}) == {}
+    # The assistant changes a text object, a ladder program and one more.
+    await _ok(ipc, "pou.set_text", {"target": "FB_Page", "implementation": new_code})
+    wrote = await tool("codesys.pou.write_ladder",
+                       {"name": "PageLad", "rungs": new_rungs, "overwrite": True})
+    assert wrote["status"] == "ok" and wrote["data"]["same_as_sent"] is True, wrote
+    await _ok(ipc, "pou.set_text", {"target": "PLC_PRG",
+                                    "implementation": "PageLad();\nfb(nIn := n);\nn := n + 1;"})
+
+    workspace = Workspace(ipc.workdir)
+    server = WorkspaceServer(workspace).start()
+    assert server.server_address[0] == "127.0.0.1"
+    host = "127.0.0.1:%d" % server.port
+
+    def ask_now(method: str, path: str, body=None, token=True, origin=None):
+        headers = {}
+        if token:
+            headers[TOKEN_HEADER] = workspace.token if token is True else token
+        data = None
+        if method == "POST":
+            data = json.dumps({} if body is None else body).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+            headers["Origin"] = origin or "http://" + host
+        elif origin:
+            headers["Origin"] = origin
+        request = urllib.request.Request("http://%s%s" % (host, path), data=data,
+                                         headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(request, timeout=300) as res:
+                status, kind, raw = res.status, res.headers.get("Content-Type", ""), res.read()
+        except urllib.error.HTTPError as exc:
+            status, kind, raw = exc.code, exc.headers.get("Content-Type", ""), exc.read()
+        return status, (json.loads(raw.decode("utf-8")) if "json" in kind else raw)
+
+    async def ask(method: str, path: str, body=None, **kw):
+        return await asyncio.to_thread(ask_now, method, path, body, **kw)
+
+    async def good(method: str, path: str, body=None):
+        status, answer = await ask(method, path, body)
+        assert status == 200, (method, path, status, answer)
+        return answer
+
+    async def rows() -> dict:
+        return {r["name"]: r for r in (await good("GET", "/api/review"))["changes"]}
+
+    async def text_of(target: str) -> str:
+        return (await _ok(ipc, "pou.get_text", {"target": target}))["implementation"].replace("\r\n", "\n")
+
+    async def ladder() -> list:
+        read = await _ok(ipc, "pou.read_diagram", {"target": "PageLad"})
+        return plcopen.parse(read["xml"], "PageLad")["rungs"]
+
+    try:
+        # Reading. The status needs no token, the project does.
+        status, body = await ask("GET", "/api/status", token=False)
+        assert status == 200 and body["liveness"] == "healthy", body
+        status, body = await ask("GET", "/api/state", token=False)
+        assert status == 401 and body["error_kind"] == "NoToken", body
+        status, body = await ask("GET", "/api/state", origin="http://evil.example")
+        assert status == 403 and body["error_kind"] == "WrongOrigin", body
+        status, body = await ask("POST", "/api/pause", {"on": True}, origin="http://evil.example")
+        assert status == 403 and pause.read(ipc.workdir).held is False, body
+        status, body = await ask("POST", "/api/pause", {"on": True}, token="wrong")
+        assert status == 401 and pause.read(ipc.workdir).held is False, body
+
+        refreshed = await good("POST", "/api/refresh")
+        assert refreshed["ok"] is True, refreshed
+        state = await good("GET", "/api/state")
+        assert state["project"]["name"] == Path(scratch_project).name, state
+        assert state["review_count"] == 3 and state["actions"] is True, state
+        assert state["mirror"]["problem"] == "", state
+
+        tree = await good("GET", "/api/tree")
+        assert tree["problem"] == "", tree["problem"]
+        flat: dict = {}
+
+        def walk(nodes: list) -> None:
+            for node in nodes:
+                flat[node["name"]] = node
+                walk(node["children"])
+        walk(tree["nodes"])
+        for name in ("Application", "PLC_PRG", "FB_Page", "PageLad", "MainTask"):
+            assert name in flat, (name, sorted(flat))
+        assert flat["FB_Page"]["change"] == "changed" and flat["PageLad"]["change"] == "changed"
+        assert flat["MainTask"]["has_text"] is False and flat["FB_Page"]["has_text"] is True
+
+        listed = await rows()
+        assert sorted(listed) == ["FB_Page", "PLC_PRG", "PageLad"], sorted(listed)
+        st, lad = listed["FB_Page"], listed["PageLad"]
+        assert st["parts"] == ["implementation"] and st["lines"] == {"added": 2, "removed": 1}, st
+        assert lad["parts"] == ["diagram"] and lad["language"] == "LD" and lad["can_revert"] is True
+
+        obj = await good("GET", "/api/object?id=" + st["id"])
+        impl = next(t for t in obj["texts"] if t["part"] == "implementation")
+        assert "".join(p[1] for p in impl["now"][0]) == "nOut := nIn + 2;"
+        assert "".join(p[1] for p in impl["before"][0]) == old_code
+        assert [op[0] for op in impl["diff"]] == ["-", "+", "+"], impl["diff"]
+        assert obj["hash"] == st["hash"] and obj["can_revert"] is True
+
+        obj = await good("GET", "/api/object?id=" + lad["id"])
+        assert obj["diagram"]["now"]["language"] == "LD" and obj["diagram_differences"], obj
+        assert not obj["diagram"]["now"].get("error") and not obj["diagram"]["before"].get("error")
+        for side, count in (("now", 2), ("before", 1)):
+            svg = await good("GET", "/api/diagram.svg?id=%s&side=%s" % (lad["id"], side))
+            shown = [t.text for t in ET.fromstring(svg).iter("{http://www.w3.org/2000/svg}text")]
+            assert ("Rung 2" in shown) is (count == 2), (side, shown)
+            assert "xIn" in shown and "xOut" in shown and "Pass" in shown, (side, shown)
+
+        # Build problems with the object to jump to.
+        await _ok(ipc, "pou.set_text", {"target": "PLC_PRG",
+                                        "implementation": "PageLad();\nfb(nIn := n);\nn := nNoSuch + 1;"})
+        built = await ipc.call("build.build", {}, timeout_s=180.0)
+        assert built.status == "ok" and built.data["errors"] >= 1, built
+        await good("POST", "/api/refresh")
+        problems = await good("GET", "/api/problems")
+        assert problems["problem"] == "" and problems["errors"] >= 1, problems
+        at = [m for m in problems["messages"] if m.get("object_id") == listed["PLC_PRG"]["id"]]
+        assert at and any("nNoSuch" in m["text"] for m in at), problems["messages"]
+        await _ok(ipc, "pou.set_text", {"target": "PLC_PRG",
+                                        "implementation": "PageLad();\nfb(nIn := n);\nn := n + 1;"})
+        await good("POST", "/api/refresh")
+        assert (await rows())["PLC_PRG"]["hash"] == listed["PLC_PRG"]["hash"]
+
+        # Not as shown: refused, nothing changed.
+        status, body = await ask("POST", "/api/review/revert", {"id": st["id"], "hash": "0" * 64})
+        assert status == 409 and body["error_kind"] == "ReviewChanged", body
+        assert await text_of("FB_Page") == new_code
+
+        # Text: revert, and undo.
+        done = await good("POST", "/api/review/revert", {"id": st["id"], "hash": st["hash"]})
+        assert done["result"]["verified"] is True, done
+        assert await text_of("FB_Page") == old_code
+        review_now = await good("GET", "/api/review")
+        assert sorted(r["name"] for r in review_now["changes"]) == ["PLC_PRG", "PageLad"]
+        undo = review_now["reverted"][0]["journal_id"]
+        assert undo == done["result"]["journal_id"]
+        await good("POST", "/api/review/undo", {"journal_id": undo})
+        assert await text_of("FB_Page") == new_code
+        status, body = await ask("POST", "/api/review/undo", {"journal_id": undo})
+        assert status == 422 and "undone already" in body["message"], body
+        assert (await rows())["FB_Page"]["hash"] == st["hash"]
+
+        # The ladder program: revert through the checked import, and undo.
+        done = await good("POST", "/api/review/revert", {"id": lad["id"], "hash": lad["hash"]})
+        assert done["result"]["verified"] is True, done
+        assert await ladder() == old_rungs
+        assert sorted(await rows()) == ["FB_Page", "PLC_PRG"]
+        await good("POST", "/api/review/undo", {"journal_id": done["result"]["journal_id"]})
+        assert await ladder() == new_rungs
+        listed = await rows()
+        assert sorted(listed) == ["FB_Page", "PLC_PRG", "PageLad"]
+
+        # A diagram is written back only over the object that was looked
+        # at: with another mark than the object has, CODESYS writes nothing.
+        guarded = await ipc.call("pou.write_diagram", {
+            "name": "PageLad", "xml": plcopen.ladder("PageLad", old_rungs), "overwrite": True,
+            "expect_digest": "0" * 32}, timeout_s=120.0)
+        assert guarded.status == "error" and "changed after it was read" in guarded.error, guarded
+        assert await ladder() == new_rungs
+        assert sorted(await rows()) == ["FB_Page", "PLC_PRG", "PageLad"]
+
+        # While the server holds a diagram write to compare it, the page
+        # waits: it does not take the write back by reading.
+        hold = uuid.uuid4().hex
+        held = await ipc.call("pou.write_diagram", {
+            "name": "PageLad", "xml": plcopen.ladder("PageLad", old_rungs), "overwrite": True,
+            "hold": hold}, timeout_s=120.0)
+        assert held.status == "ok", held
+        try:
+            status, body = await ask("POST", "/api/refresh")
+            assert status == 503 and "held in CODESYS" in body["message"], body
+            status, body = await ask("POST", "/api/review/accept",
+                                     {"id": st["id"], "hash": st["hash"]})
+            assert status == 503 and body["error_kind"] == "ReviewBusy", body
+        finally:
+            kept = await ipc.call("pou.finish_diagram", {"token": hold, "commit": False},
+                                  timeout_s=120.0)
+        assert kept.status == "ok", kept          # it was still there to take back
+        assert await ladder() == new_rungs
+        await good("POST", "/api/refresh")
+
+        # Accept one, then the rest with the number shown.
+        taken = await good("POST", "/api/review/accept", {"id": st["id"], "hash": st["hash"]})
+        assert "2 left to review" in taken["message"], taken
+        # What is sent is what the list showed. One row short, or a row
+        # that changed since, and nothing is accepted.
+        seen = [{"id": r["id"], "hash": r["hash"]}
+                for r in (await good("GET", "/api/review"))["changes"]]
+        assert len(seen) == 2, seen
+        status, body = await ask("POST", "/api/review/accept-all", {"items": seen[:1]})
+        assert status == 409, body
+        status, body = await ask("POST", "/api/review/accept-all",
+                                 {"items": [dict(seen[0], hash="0" * 64), seen[1]]})
+        assert status == 409 and "changed after the list was shown" in body["message"], body
+        taken = await good("POST", "/api/review/accept-all", {"items": seen})
+        assert "Accepted 2 changes" in taken["message"], taken
+        assert (await good("GET", "/api/review"))["count"] == 0
+        assert (await Review(ipc).changes())["count"] == 0     # the server sees the same baseline
+
+        # Pause and resume. The gate the server asks reads the same file.
+        paused = await good("POST", "/api/pause", {"on": True, "note": "let me look"})
+        assert paused["paused"] is True
+        refused = pause.check(ipc.workdir, "codesys.pou.set_text", {})
+        assert refused and "PausedByUser" in refused and "let me look" in refused
+        assert pause.check(ipc.workdir, "codesys.review.changes", {}) is None
+        assert (await good("GET", "/api/state"))["pause"]["paused"] is True
+        resumed = await good("POST", "/api/pause", {"on": False})
+        assert resumed["paused"] is False
+        assert pause.check(ipc.workdir, "codesys.pou.set_text", {}) is None
+
+        said = [(e.get("action"), e.get("via")) for e in (await good("GET", "/api/journal"))["entries"]]
+        for wanted in (("revert", "page"), ("undo", "page"), ("accept", "page"),
+                       ("pause", "page"), ("resume", "page")):
+            assert wanted in said, (wanted, said)
+        # The token is in no file of the workdir.
+        token = workspace.token.encode("utf-8")
+        for path in Path(ipc.workdir).rglob("*"):
+            if path.is_file() and path.stat().st_size < 5_000_000:
+                with contextlib.suppress(OSError):
+                    assert token not in path.read_bytes(), path
+    finally:
+        pause.set_pause(ipc.workdir, False, by="live test")
+        server.stop()
+
+    built = await _ok(ipc, "build.build", {}, timeout=180.0)
+    assert built["errors"] == 0, built
     await _ok(ipc, "project.close", {"discard_changes": True})

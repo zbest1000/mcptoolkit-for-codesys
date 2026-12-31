@@ -4,7 +4,7 @@ A step-by-step walkthrough to get the CODESYS MCP server running with Claude
 Desktop. You need no programming experience. Follow the steps in order. It
 takes about 15 minutes.
 
-When you're done, you'll be able to ask Claude things like *"open my CODESYS
+When you're done, you'll be able to ask the assistant things like *"open my CODESYS
 project and build it"* and watch it happen in CODESYS.
 
 ---
@@ -96,7 +96,7 @@ entry into that client's MCP settings.
 3. The first request opens CODESYS and can take a minute or two. That is
    normal and happens once per session. After that it's quick.
 
-If Claude replies with a successful "pong" and a CODESYS version, everything
+If the assistant replies with a successful "pong" and a CODESYS version, everything
 works. You can now ask it to open projects, create program blocks, build, and
 (carefully) control a live PLC.
 
@@ -107,13 +107,13 @@ works. You can now ask it to open projects, create program blocks, build, and
 | Problem | Fix |
 |---|---|
 | `py` or `python` "not recognized" | Python isn't on PATH. Re-run the Python installer, choose **Modify**, and enable *"Add Python to PATH"*. |
-| Claude doesn't show a codesys tool | Fully quit and reopen Claude Desktop. If it is still missing, run the `setup` command from Step 2 again and read what it prints. |
+| The assistant doesn't show a codesys tool | Fully quit and reopen Claude Desktop. If it is still missing, run the `setup` command from Step 2 again and read what it prints. |
 | First request seems stuck | CODESYS is starting. Give it up to two minutes. If a pop-up window appeared in CODESYS, the server usually answers it automatically. If not, click it. |
 | `py -3` says no Python was found | Python is not installed, or only for another user. Install it from python.org, then open a new PowerShell window. |
 | "running scripts is disabled on this system" | You started a downloaded `.ps1` file. Use the line from Step 1 as it is written. It does not need that setting changed. |
 | The server says the Scripting package is missing | That CODESYS install has no script engine. Open the CODESYS Installer, choose **Change** on that install and add **CODESYS Scripting**, or pick another install with `--sp`. |
-| A tool answers "ConfirmationRequired" | That is on purpose. Starting, resetting, writing, forcing and a login that can download ask for `confirm: true`. Tell Claude you confirm, after checking which controller it named. |
-| "The project has unsaved changes" | Closing would throw them away. Ask Claude to save first, or to discard them if that is what you want. |
+| A tool answers "ConfirmationRequired" | That is on purpose. Starting, resetting, writing, forcing and a login that can download ask for `confirm: true`. Tell the assistant you confirm, after checking which controller it named. |
+| "The project has unsaved changes" | Closing would throw them away. Ask the assistant to save first, or to discard them if that is what you want. |
 | "No CODESYS installations found" | CODESYS SP22 isn't installed where the server can find it. Install it via the CODESYS Installer, or see `CODESYS_EXE`/`CODESYS_PROFILE` in the [README](README.md#environment-variables). |
 
 For the full list of tools, settings, and the security model, see the

@@ -28,3 +28,67 @@ def names():
     keys = list(HANDLERS.keys())
     keys.sort()
     return keys
+
+
+# ---------------------------------------------------------------------------
+# Hooks. A handler module that keeps something open between two commands
+# registers here, so that it is settled when the second command never comes.
+#
+#   before(fn)    fn(op, args, gave_way) runs before every command. It may
+#                 return a list of sentences: they go into the result of
+#                 that command as data["unfinished_writes"]. gave_way is
+#                 True for a command that came with `_yield` (a read of
+#                 the review or the page): such a command is not handed
+#                 sentences, they wait for the next one that is not.
+#   idle(fn)      fn() runs while the watcher waits for commands.
+#   stopping(fn)  fn() runs when the watcher ends.
+#   holding(fn)   fn() runs for a command that gives way (it carries
+#                 `_yield`). It may return a list with one sentence: the
+#                 command is then not run and gets that sentence as its
+#                 error, with error_kind WriteHeld.
+#
+# A hook that raises is reported by the watcher and does not stop a command.
+# ---------------------------------------------------------------------------
+BEFORE = []
+IDLE = []
+STOPPING = []
+HOLDING = []
+
+
+def before(fn):
+    BEFORE.append(fn)
+    return fn
+
+
+def idle(fn):
+    IDLE.append(fn)
+    return fn
+
+
+def stopping(fn):
+    STOPPING.append(fn)
+    return fn
+
+
+def holding(fn):
+    HOLDING.append(fn)
+    return fn
+
+
+def run_hooks(hooks, args=(), failed=None):
+    """Run each hook; returns the sentences they gave. `failed(text)` is
+    told of a hook that raised."""
+    said = []
+    for fn in list(hooks):
+        try:
+            got = fn(*args)
+        except Exception as exc:
+            if failed is not None:
+                try:
+                    failed("hook %s raised: %r" % (getattr(fn, "__name__", "?"), exc))
+                except Exception:
+                    pass
+            continue
+        if got:
+            said.extend(got)
+    return said
