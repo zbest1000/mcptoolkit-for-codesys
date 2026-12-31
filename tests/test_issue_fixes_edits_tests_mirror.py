@@ -175,6 +175,9 @@ def online(monkeypatch):
 def _one_case(expect, **more):
     case = {"reset": False, "cycles": 0, "expect": expect}
     case.update(more)
+    if "steps" in more:
+        # 'cycles' beside 'steps' is refused: it belongs in a step.
+        del case["cycles"]
     return {"cases": [case]}
 
 
