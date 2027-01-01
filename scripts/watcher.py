@@ -503,6 +503,7 @@ def _load_handler_modules():
         "handlers.hmi_h",
         "handlers.graph_h",
         "handlers.review_h",
+        "handlers.hmi_page_h",
     ]
     for m in modules:
         try:

@@ -447,6 +447,73 @@ def _clients(manager):
             "target": (_kids(manager, T_TARGET) or [None])[0]}
 
 
+def user_groups(manager):
+    """The user groups of the visualization user management: [{name, id}].
+    Empty when the application has none."""
+    try:
+        management = _read_obj(manager).VisuUserMgmt
+    except Exception:
+        return []
+    if management is None:
+        return []
+    out = []
+    for group in management.GetGroups():
+        out.append({"name": h.safe_text(group.Name), "id": int(group.Id)})
+    return out
+
+
+def _add_user_groups(manager, names):
+    """Add the groups that are missing. No user is made and no password is
+    set: who belongs to a group is the engineer's to decide in CODESYS.
+    Method: johannesPettersson80/codesys-mcp-toolkit (MIT)."""
+    have = set(g["name"] for g in user_groups(manager))
+    missing = [n for n in names if n not in have]
+    if not missing:
+        return []
+    import System
+    meta = _om().GetObjectToModify(ih._project_handle(), manager.guid)
+    keep = False
+    try:
+        owner = meta.Object
+        management = owner.VisuUserMgmt
+        if management is None:
+            management = owner.CreateVisuUserManagement()
+            owner.InsertVisuUserManagement(management)
+        groups = management.GetGroups()
+        for name in missing:
+            group = groups.Create(name)
+            groups.AddGroupToObject(group, -1, management)
+            group.GroupNameIndex = groups.AddGroupNameToGlobalTextList(manager.guid, name)
+        keep = True
+    finally:
+        _om().SetObject(meta, keep, None)
+    try:
+        inserter = ih._find_type("_3S.CoDeSys.VisualObject.VisuUserMgmtLibraryInserter")
+        System.Activator.CreateInstance(inserter).TryToInsertVisuUserMgmtLibrary(
+            ih._project_handle(), manager.guid)
+    except Exception:
+        pass                    # the compiler names the library when it is missing
+    return missing
+
+
+def user_group_problems(names):
+    if not isinstance(names, list) or not names:
+        return ["'user_groups' is a list of group names to add, e.g. [\"Operator\"]"]
+    problems = []
+    for name in names:
+        text = name if isinstance(name, type(u"")) or isinstance(name, str) else ""
+        if not text or not (text[0].isalpha() or text[0] == "_") \
+                or not all(c.isalnum() or c == "_" for c in text) or len(text) > 40:
+            problems.append("a user group name is letters, digits and _ and starts "
+                            "with a letter, got %r" % (name,))
+        elif text == h.VISU_NO_USER_GROUP:
+            problems.append("'None' is CODESYS's own group for a client where nobody "
+                            "is logged in; it is always there")
+    if len(set(names)) != len(names) and not problems:
+        problems.append("a user group is named twice")
+    return problems
+
+
 @_registry.handler("visu.settings")
 def op_visu_settings(args):
     proj = h.resolve_project(args)
@@ -463,6 +530,7 @@ def op_visu_settings(args):
     if clients["target"] is not None:
         out["target"] = _settings(_read_obj(clients["target"]).ViewSettings, TARGET_KEYS)
     out["path"] = h.tree_path(manager)
+    out["user_groups"] = user_groups(manager)
     return out
 
 
@@ -478,9 +546,15 @@ def op_visu_set_settings(args):
         visu_h._find_visu(proj, start)                  # raises when there is none
         for part in wanted:
             wanted[part].setdefault("start_visu", start)
-    if not any(wanted.values()):
+    groups = args.get("user_groups")
+    if groups is not None:
+        problems = user_group_problems(groups)
+        if problems:
+            raise RuntimeError("visu.set_settings: nothing was changed. "
+                               + "; ".join(problems) + ".")
+    if not any(wanted.values()) and groups is None:
         raise RuntimeError("visu.set_settings: nothing to change. Pass start_visu, "
-                           "manager, web or target.")
+                           "manager, web, target or user_groups.")
     clients = _clients(manager)
     for part in ("web", "target"):
         if wanted[part] and clients[part] is None:
@@ -497,12 +571,30 @@ def op_visu_set_settings(args):
         if wanted[part]:
             with _Modify(clients[part]) as o:
                 changed[part] = _apply_settings(o.ViewSettings, keys, wanted[part], part)
+    added = None
+    if groups is not None:
+        try:
+            added = _add_user_groups(manager, groups)
+        except Exception as exc:  # noqa: BLE001
+            raise RuntimeError(
+                "visu.set_settings: the user groups were not added. This CODESYS does "
+                "not let a script add them (%s)." % str(exc)[:160])
     now = op_visu_settings(args)
     for part, values in changed.items():
         for key, value in values.items():
             if now.get(part, {}).get(key) != value:
                 raise RuntimeError("CODESYS did not keep %s.%s." % (part, key))
-    return {"changed": changed, "settings": now}
+    out = {"changed": changed, "settings": now}
+    if groups is not None:
+        have = set(g["name"] for g in now["user_groups"])
+        lost = [n for n in groups if n not in have]
+        if lost:
+            raise RuntimeError("CODESYS did not keep the user group(s) %s." % ", ".join(lost))
+        out["user_groups_added"] = added
+        if added:
+            out["note"] = ("The groups have no users. Add users and their passwords in "
+                           "CODESYS, in the Visualization Manager under User Management.")
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -619,6 +711,12 @@ def _alarm_row(alarm, texts):
         kind = str(obs.Type)
         row["type"] = dict((v, k) for k, v in OBSERVATIONS.items()).get(kind, kind)
         row["condition"] = h.safe_text(obs.Details)
+    except Exception:
+        pass
+    try:
+        hysteresis = h.safe_text(obs.Hysteresis)
+        if hysteresis:
+            row["hysteresis"] = hysteresis
     except Exception:
         pass
     for key, prop in (("min_pending_time", "MinPendingTime"), ("deactivation", "Deactivation")):

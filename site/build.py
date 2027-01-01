@@ -276,6 +276,7 @@ the tools have not been tested. If you try one, an
 <div class="card"><h3><a href="{REPO}/blob/main/docs/configuration.md">Configuration</a></h3><p>Every flag and environment variable.</p></div>
 <div class="card"><h3><a href="{REPO}/blob/main/docs/security.md">Security</a></h3><p>What the server can do on your machine and how it is limited.</p></div>
 <div class="card"><h3><a href="{REPO}/blob/main/docs/reliability.md">Reliability</a></h3><p>Dialogs, hangs, timeouts and recovery.</p></div>
+<div class="card"><h3><a href="{REPO}/blob/main/docs/hmi.md">HMI screens</a></h3><p>Operator screens from a description, with a design check.</p></div>
 <div class="card"><h3><a href="{REPO}/blob/main/REMOTE.md">Remote use</a></h3><p>Drive CODESYS on another PC over SSH.</p></div>
 <div class="card"><h3><a href="{REPO}/blob/main/CHANGES.md">Changes</a></h3><p>What changed in each version, and who helped.</p></div>
 </div>

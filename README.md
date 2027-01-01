@@ -22,8 +22,8 @@ Cursor, or your own) can work in a real project:
   branches and step actions, and continuous function chart (CFC).
 - Open and create projects, POUs, DUTs and GVLs with methods and properties,
   build, add and version devices, map I/O and manage libraries.
-- Build HMI screens: visualizations, alarms, trends, text lists and image
-  pools.
+- Build HMI screens: operator pages from a description, checked against
+  ISA-101 practice, with alarms, trends, text lists and image pools.
 - Log into a live PLC or the simulation to read, write and force variables,
   and run test cases against the program.
 - Keep checkpoints of a project and put single objects back.
@@ -40,12 +40,13 @@ turns it on. See [Security model](#security-model).
 > **How it works:** the [`docs/`](https://github.com/zbest1000/mcptoolkit-for-codesys/tree/main/docs/) folder explains
 > each part in plain language: [concepts](https://github.com/zbest1000/mcptoolkit-for-codesys/blob/main/docs/concepts.md), the
 > [watch page](https://github.com/zbest1000/mcptoolkit-for-codesys/blob/main/docs/dashboard.md), [reliability](https://github.com/zbest1000/mcptoolkit-for-codesys/blob/main/docs/reliability.md),
-> [configuration](https://github.com/zbest1000/mcptoolkit-for-codesys/blob/main/docs/configuration.md), and [security](https://github.com/zbest1000/mcptoolkit-for-codesys/blob/main/docs/security.md).
+> [configuration](https://github.com/zbest1000/mcptoolkit-for-codesys/blob/main/docs/configuration.md), [security](https://github.com/zbest1000/mcptoolkit-for-codesys/blob/main/docs/security.md),
+> and [HMI screens](https://github.com/zbest1000/mcptoolkit-for-codesys/blob/main/docs/hmi.md).
 
 **Status:** v0.3.0, verified end-to-end on a real CODESYS V3.5 SP22 Patch 1
 instance. Everything from creating a project through the full online cycle
 (login → run → read live values → write → stop → logout) works against a running
-soft PLC, driven through the server's 154 tools. It is covered by a host
+soft PLC, driven through the server's 162 tools. It is covered by a host
 unit test suite and a live integration suite. You can run the live one yourself
 (see [Install](#install)). SP19 Patch 7 and SP20 Patch 1 have been run through
 the same live suite and pass it, the online cycle included (in simulation
@@ -99,6 +100,13 @@ mode). The full history is in [`CHANGES.md`](https://github.com/zbest1000/mcptoo
   and after diff, drawings of ladder, FBD, SFC and CFC, build problems, and a
   review list where you accept or revert what the assistant changed. You can
   pause the assistant from there.
+- Operator screens from a description. `codesys.hmi.scaffold` proposes
+  pages from your program's variables, `codesys.hmi.template` gives ten page
+  templates for your panel, `codesys.hmi.check` checks a screen against
+  ISA-101 practice, and `codesys.hmi.build` builds the pages as ordinary
+  CODESYS elements, compiles, and compares what was built with the plan. A
+  build that fails is taken back. Building again keeps what you drew by
+  hand. Needs CODESYS V3.5 SP22. See [docs/hmi.md](docs/hmi.md).
 
 ## Why another CODESYS MCP
 
@@ -115,9 +123,9 @@ These design choices keep it stable on current service packs:
 - Pydantic-validated wire contracts on the host side, so a malformed call
   fails before it reaches CODESYS.
 - Self-registering handler modules. Each tool group is one small Python file
-  that registers itself, which keeps the 154-tool surface easy to extend.
+  that registers itself, which keeps the 162-tool surface easy to extend.
 
-The tool list (154 tools across 10 areas), unattended operation (see
+The tool list (162 tools), unattended operation (see
 [Reliability](#reliability--modal-dialog-defense)) and the safety model
 (see [Security model](#security-model)) each have their own section below.
 
@@ -349,7 +357,7 @@ window. More things you can ask for:
 - *"Export the project as a git-friendly source tree under `.\src`."* →
   `project.mirror_export`.
 
-The full list of 154 tools is in [Tools](#tools) below.
+The full list of 162 tools is in [Tools](#tools) below.
 
 ## Remote access over SSH
 
@@ -404,6 +412,7 @@ overrides its env-var equivalent (see the precedence note above).
 | `MCPTOOLKIT_STARTUP_TIMEOUT` | Seconds to wait for the watcher to come up. Raise it if the first CODESYS start after a reboot times out. |
 | `MCPTOOLKIT_TIMEOUT_SCALE` | Multiply every per-tool timeout, for slow machines (e.g. `2.5` in a VM). Default: `1.0`. |
 | `MCPTOOLKIT_LOG` | `DEBUG` / `INFO` / `WARNING` / `ERROR`. |
+| `MCPTOOLKIT_BROWSER` | Path of Edge, Chrome or Chromium, for the PNG of the symbol sheet (`codesys.hmi.symbols`). Only needed when the browser is not found by itself. |
 | `MCPTOOLKIT_DEV` | Set to `1` to register the `_introspect` and `_eval` diagnostic ops in the watcher. These are NOT exposed as MCP tools. They are callable via direct file IPC into `<workdir>/commands/`, but `_eval` evaluates arbitrary IronPython in the watcher's namespace, so it's off by default. Useful for development/debugging API drift. Alternative: drop a sentinel file at `<workdir>/dev.flag` (same effect, no env-var needed). |
 
 ## Reliability & modal-dialog defense
@@ -470,12 +479,12 @@ Pair with `codesys.health` / `codesys.diagnose` for fast liveness probes:
 
 ## Tools
 
-154 tools across 10 areas. Each is namespaced `codesys.<area>.<verb>`. Tool
+162 tools, grouped by area below. Each is namespaced `codesys.<area>.<verb>`. Tool
 descriptions (returned by `list_tools`) carry the per-argument detail. This
 section is the map.
 
 <details>
-<summary><b>Browse all 154 tools by area</b></summary>
+<summary><b>Browse all 162 tools by area</b></summary>
 <br>
 
 ### Meta
@@ -712,15 +721,44 @@ SP19 do not, and the tools then say so.
   images and frames. Position, text, colours and font. Bind variables for
   shown values, alarm colours, visibility, toggle and tap. Input actions:
   write a variable, run ST, change the shown visualization, open or close a
-  dialog, switch a frame.
+  dialog, switch a frame, open a dialog of the user management.
+  - 16 more element types come from the editor's own toolbox: AlarmTable,
+    AlarmBanner, Trend, Meter, Meter180, Meter90, BarDisplay, Label,
+    TextField, Slider, Scrollbar, Checkbox, ProgressBar, SpinBox,
+    InvisibleInput and GroupBox.
+  - `radius`: corner radius of a RoundedRectangle in pixels.
+  - `wrap`: `true` breaks text that does not fit into lines, `"ellipsis"`
+    cuts it with three dots.
+  - `access`: user group to `operable`, `visible` or `invisible`, such as
+    `{"None": "visible", "Operator": "operable"}`. `None` is the group of
+    CODESYS for nobody logged in.
+  - `parameters`: on a Frame, and on an `open_dialog` action, which
+    instance the shown page gets, such as `{"inst": "PLC_PRG.fbM1"}`. One
+    dialog page can then serve every instance of a function block.
+  - A new Polygon or Polyline takes any number of `points`, a new
+    BezierCurve 4, 7, 10 and so on. The number of points of an existing
+    element cannot be changed.
+- `codesys.visu.page`: the page settings of a visualization (`visu`): its
+  size and whether it is fixed or taken from the elements, what it is used
+  as, its background colour and its interface declaration.
+- `codesys.visu.set_page`: change them. `width` and `height` give a fixed
+  size, `size: "auto"` goes back to the size of the elements. `usage` is
+  `visualization`, `dialog`, `numpad` or `login`. `background` is a colour
+  or `none`. `interface` replaces the interface declaration. All of it is
+  applied in one step and read back. If CODESYS does not take one part,
+  nothing is changed.
 - `codesys.visu.list` / `elements` / `element_properties`: what exists, what
   is on a screen, and every property of an element with its path.
 - `codesys.visu.preview`: a sketch of the screen as SVG to check the
   layout, with a list of overlapping elements and design notes (small touch
   targets, weak contrast, colour without an alarm, edges that almost line
   up). Not CODESYS's own rendering.
-- `codesys.visu.screenshot`: the screen as CODESYS itself draws it, as a
-  PNG. Needs CODESYS running with its window.
+- `codesys.visu.screenshot`: the page as CODESYS itself draws it, saved as
+  a PNG at `path`. CODESYS paints the whole page at its own size without
+  its window, so this works headless and nothing is cut off. `scale` (0.1
+  to 4) enlarges or reduces the picture. It shows the design, not live
+  values. On a CODESYS that cannot draw without its editor the picture
+  comes from the editor window, and the result says `drawn_by: editor`.
 - The resource `codesys://guide/hmi-design` is a design guide for operator
   screens after high-performance HMI practice (ISA-101). The same text is in
   `skills/hmi-scada-design/SKILL.md` for clients that load skills. Two more
@@ -730,7 +768,11 @@ SP19 do not, and the tools then say so.
   names and colour names.
 - `codesys.visu.settings` / `set_settings`: the Visualization Manager and
   its WebVisu and TargetVisu objects: start visualization, client size and
-  scaling, update rate, touch handling.
+  scaling, update rate, touch handling. `settings` also lists the user
+  groups of the visualization user management. `set_settings` with
+  `user_groups` adds groups. A group that exists is left as it is and none
+  is removed. No user is created and no password is handled: users and
+  passwords are set in CODESYS.
 - `codesys.textlist.list` / `read` / `write`: text lists with translations,
   for dynamic texts and language switching.
 - `codesys.imagepool.read` / `set_image` / `remove_image`: image pools. An
@@ -744,9 +786,81 @@ SP19 do not, and the tools then say so.
   application compiles with one only once it has a visualization.
 
   Text lists and image pools use CODESYS's scripting interface. The manager
-  settings, alarms and trends use the objects behind the CODESYS editors,
-  which CODESYS does not document for scripting. The scripting interface has
-  no alarm table or trend element: place those on a screen in CODESYS.
+  settings, page settings, alarms and trends use the objects behind the
+  CODESYS editors, which CODESYS does not document for scripting. The
+  scripting interface has no alarm table, alarm banner, trend, meter or bar
+  display. Those are placed through the editor's own toolbox, which is not
+  documented for scripting either.
+
+### HMI screens
+Whole operator pages from a description, with a design check. The pages are
+ordinary CODESYS visualizations with named elements. Building and reading a
+visualization needs CODESYS V3.5 SP22. The check of a description, the
+symbols, the templates and a dry run need no CODESYS. The full guide is
+[docs/hmi.md](docs/hmi.md).
+- `codesys.hmi.scaffold`: propose the pages of an HMI from the variables
+  the project declares. Reads programs and global variable lists (`objects`,
+  default all), guesses what each variable is and lays the templates
+  (`templates`, default all) out for the `panel`. Also takes `palette`,
+  `title` and `helper`. Returns the description, the model and every guess
+  with its reason. It reads the first 40 programs and variable lists: name
+  the ones that matter with `objects`. Changes nothing.
+- `codesys.hmi.template`: a page template as a screen description for a
+  `panel` (a name such as `800x480`, or `{width, height}`). `template` is
+  one of overview, unit, detail, alarms, alarm_history, trends, parameters,
+  service, diagnostics, user, a list of them, `"all"`, or `"process"` for a
+  worked example of a process diagram with a faceplate. `palette` picks the
+  colours, `model` says what the plant has, `program` names the demo
+  program, `list: true` lists templates and panels. What has no room on
+  the panel is named in `left_out`. Without `model` the pages read a demo
+  program that the answer carries in `demo_program` (for `process`: `code`).
+  Create it and call it from a task before you build. Changes nothing.
+- `codesys.hmi.check`: check a screen against ISA-101 practice. Give
+  `screen` (a description that is not built yet) or `visu` (a visualization
+  of the project, also one drawn by hand). Returns a `score` out of 100 and
+  `findings`, each with a `rule` id, a `severity`, a `message` and a `fix`.
+  `waive: [{rule, reason}]` sets a rule aside with a reason. `not_run`
+  names the rules that could not look at this input. `list` returns the
+  table of `rules`, `panels` or `palettes`. For `visu` there are also
+  `level`, `grid_step`, `palette`, `variables`, `resolve`, `alarms`,
+  `greyscale` and `max_findings`. For `visu` the variables of at most 40
+  objects are looked up, and a note says when more are named. Changes
+  nothing.
+- `codesys.hmi.build`: build the pages of a `screen` description and verify
+  the result. It validates the description, runs the design check, looks
+  every variable up in the project, writes the pictures, a helper program
+  and its task call, makes the dialogs and pages, writes alarms and trend
+  recordings, sets the start page, compiles, reads every element back and
+  compares it with the plan. An error of the design check stops the build
+  before anything is sent to CODESYS. Warnings are listed, and a waiver
+  with a reason sets a rule aside. A failed step takes the build back.
+  `dry_run` returns the plan and changes nothing (`elements` adds every
+  planned element). A dry run does not ask CODESYS: variables and types are
+  not looked up and conflicts with what is in the project are not found.
+  The real build does both before it changes anything.
+  `on_conflict` is `fail` (default), `keep` or
+  `overwrite` and says what happens to something that was changed by hand.
+  `task` names the task for the helper program, `helper` names the program
+  (default `PRG_HMI`), `render_dir` gets a PNG of every page. Needs a
+  project that is logged out. Save the project after the build.
+- `codesys.hmi.adopt`: read a visualization (`visu`) that was drawn by hand
+  into a screen description that `codesys.hmi.build` can build back after a
+  waiver for N4 and with `on_conflict: "overwrite"`. `title` and `level`
+  set the page title and display level. `not_represented` says what could
+  not be read and has to be put back by hand, `suggestions` name elements
+  that have the form of a widget, `check` and `notes` say what stands in
+  the way of a build. Changes nothing.
+- `codesys.hmi.symbols`: 56 process symbols drawn for this project, with
+  ports. `action` is `list` (with `group`), `ports` and `elements` (with
+  `symbol`, `x`, `y`, `size`, `rotation`; `elements` also `state_variable`
+  and `name`), `svg` (with `state`, `tag`, `show_state`, `manual`, `alarm`),
+  `sheet` (all symbols, or `symbols`) or `check_svg` (with `svg`, `ports`,
+  `kind`, `name`: is an SVG of your own safe to use). `palette` picks the
+  colours. `path` writes the picture to a file that ends in `.svg` or
+  `.png`. One symbol is written as `.svg` only. An SVG that passes
+  `check_svg` is not added to the symbol set: put it into an image pool and
+  show it with an Image element. During a pause the whole tool is held,
+  because it can write a file.
 
 ### Library Manager
 - `codesys.library.list_installed`: enumerate libraries in the system repos.
@@ -1001,6 +1115,37 @@ install (`C:\Program Files\CODESYS 3.5.22.10`), not mocked.
 - Dialog guard: the storage-format-upgrade modal that `device.update` raises
   is auto-confirmed, so the operation completes unattended.
 
+**HMI screens, tested on a sandbox system:**
+
+| What | SP22 Patch 1 | SP20 Patch 1 and SP19 Patch 7 |
+|---|---|---|
+| Build of the ten templates on 1280x800, 800x480 and 480x800: compiles, reads back equal to the plan | ran | refusal only |
+| Process diagram and one faceplate for two pumps | ran | refusal only |
+| Build again after a hand edit: fail, keep, overwrite | ran | refusal only |
+| A build that does not compile is taken back | ran | refusal only |
+| `codesys.hmi.adopt`, then built back with a waiver for N4 and `on_conflict: "overwrite"` | ran | refusal only |
+| Page settings with `codesys.visu.page` and `set_page` | ran | refusal only |
+| Picture drawn by CODESYS without its window, also headless | ran | refusal only |
+| Editor element types placed and compiled: alarm banner, alarm table, trend, meter, bar display, label, slider | ran | refusal only |
+| Simulation: a value, a state and an alarm raised and cleared | ran | not run |
+| `codesys.hmi.template`, `codesys.hmi.scaffold` and a dry run | ran | answered, nothing is built |
+
+- The other nine editor element types (Meter180, Meter90, TextField,
+  Scrollbar, Checkbox, ProgressBar, SpinBox, InvisibleInput, GroupBox) were
+  created and read back once in a probe on SP22 Patch 1. They are not in
+  the live tests. Host tests cover them.
+- "Refusal only" means: SP20 Patch 1 and SP19 Patch 7 answer that they have
+  no scripting interface for visualizations, and I checked that they answer
+  so.
+- The check of a description and the symbols need no CODESYS at all.
+- Headless was run for the picture and the visualization tools only. The
+  other rows ran with the CODESYS window.
+- The pictures CODESYS draws show the design. The test pictures with live
+  values are the host's model of the page drawn by a browser, not CODESYS.
+- Not run: acknowledging an alarm inside the alarm manager, trend recording
+  in simulation, SP21, a real controller, TargetVisu and WebVisu.
+- Please verify on your own setup before you rely on it.
+
 </details>
 
 ## Known limitations
@@ -1064,6 +1209,61 @@ install (`C:\Program Files\CODESYS 3.5.22.10`), not mocked.
   goes on the wire as `codesys_project_open`. This document spells the dotted
   form throughout because that is the internal name; the server accepts either
   when a call comes in, so both work.
+- The HMI tools need CODESYS V3.5 SP22. SP20 Patch 1 and SP19 Patch 7
+  answer that they have no scripting interface for visualizations. SP21 was
+  not tried. The check of a description, the symbols, the templates and a
+  dry run work without CODESYS.
+- A dry run of `codesys.hmi.build` does not ask CODESYS. Variables and
+  types are not looked up, and conflicts with what is in the project are
+  not found. The real build does both before it changes anything.
+- After a build, three things are not compared with the plan, because
+  CODESYS does not give them to a script: what an input action does, the
+  settings of a trend, an alarm table, an alarm banner, a meter and a
+  slider and which page a Frame shows with its parameters, and the access
+  of user groups. When such an element is made again on a page that was
+  there before, a change made to it by hand is gone. The result lists these
+  elements.
+- `codesys.hmi.adopt` cannot read what an input action does, nor the
+  configuration of alarm tables, trends and frames. It names each one. Put
+  them back by hand. The description it returns builds only after a waiver
+  for N4 (the page has no alarm banner) and with `on_conflict:
+  "overwrite"`. A dialog is not built back as it is, and the page
+  background becomes the background of the palette.
+- An SVG of your own is checked and drawn by `codesys.hmi.symbols`, not
+  stored. A `line` or `process` widget takes only the 56 symbols.
+- Trend axes keep the CODESYS defaults. `seconds` of a trend widget is not
+  applied. `access` of a widget is not applied either. A note says so in
+  both cases.
+- The alarm marks in the banner and on the navigation follow the alarm
+  conditions, not the alarm manager. They go when the condition goes,
+  acknowledged or not. They also come at once, without the pending time and
+  the hysteresis of the alarm. The alarm list shows the alarm manager's
+  state.
+- A script cannot set the drawing order. A widget that is made again lies on
+  top of what was added by hand at that place. The result names what is now
+  under it.
+- The record of a build must stay beside the project. For `Plant.project`
+  it is `Plant.hmi.json`. A project that was never saved gets none. A copy
+  made with save as does not take it along. A new project saved over an old
+  one of the same name finds the old record, and the build is refused until
+  you move it away. A record that cannot be read, or a project folder the
+  server may not write to, stops the build as well. Save the project after
+  a build, so project and record agree.
+- After a build is taken back, alarm classes, the alarm configuration, new
+  trend recordings and the objects CODESYS adds with the first page stay in
+  the project. The result says so in `left_in_place`.
+- A simulated application with trend recordings stopped at start in several
+  of my runs, inside the CODESYS trend storage, with a dialog that nobody
+  answers. I did not find the cause.
+- The design check takes the common greens and reds for state colours. A
+  light red such as `#E57373` is not taken for red. A command without
+  confirmation is a warning, not an error. No rule compares the limit marks
+  of an analog indicator with the alarm limits.
+- A navigation word must fit beside the alarm mark of its button and, on a
+  rail, beside the bar that marks the current page. A word that does not is
+  refused with the number of characters that fit.
+- The process example of `codesys.hmi.template` has no room on 480x272 and
+  272x480.
 - `_eval` / `_introspect` are off by default. These development-only watcher
   ops run arbitrary IronPython inside the IDE process, so they are never exposed as
   MCP tools and register only when `MCPTOOLKIT_DEV=1` or a `<workdir>/dev.flag`
@@ -1090,8 +1290,8 @@ Git/SVN add-on interfaces.
 
 Not available in the script API, as far as probing and the API stubs show:
 online method calls, whole-struct/array online reads (read members) and task
-cycle times. Placing an alarm table or a trend element on a screen is not
-possible either.
+cycle times. Alarm tables and trend elements are not in the script API
+either. They are placed through the editor's toolbox on SP22.
 
 ## Security model
 
@@ -1202,6 +1402,18 @@ reaching the watcher.
   a review list, accept and revert per change, and a pause. The workspace
   page here is built separately and works differently, but I saw it there
   first.
+- And once more for the HMI work. I followed these ideas and methods from
+  [`johannesPettersson80/codesys-mcp-toolkit`](https://github.com/johannesPettersson80/codesys-mcp-toolkit)
+  (MIT licence), and copied no code: painting a visualization to a bitmap,
+  the `VisualProperty` size, usage and background members, the radius
+  members, access right objects, user group creation, the user management
+  action factory, describing a page as a grid of cards, scaling a page from
+  one reference size to the panel, a generated helper program, card
+  components and a line of stations, right-angle pipe routing, plausibility
+  checks for process diagrams, and an allow-list check for a custom SVG.
+  Every symbol in
+  `codesys.hmi.symbols` is drawn by this project. None is taken from a
+  symbol library.
 
 ## License
 

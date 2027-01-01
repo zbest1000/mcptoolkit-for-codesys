@@ -51,6 +51,7 @@ debug switch, and credential *references* keep secrets out of the logged `args`.
 | `MCPTOOLKIT_ALLOWED_PLCS` | Same as `--allow-plc`. Several names are separated with `,`. |
 | `MCPTOOLKIT_UNLOCK_MINUTES` | Same as `--unlock-minutes`. |
 | `MCPTOOLKIT_LOG` | Default log level (`DEBUG`/`INFO`/`WARNING`/`ERROR`). |
+| `MCPTOOLKIT_BROWSER` | Path of Edge, Chrome or Chromium. `codesys.hmi.symbols` uses a browser to write the symbol sheet as PNG. Set this only when the browser is not found by itself. Without a browser the sheet is written as SVG. |
 | `MCPTOOLKIT_DEV` | Set to `1` to turn on developer-only diagnostics inside CODESYS. Leave this off in normal use, because it enables running arbitrary code inside the IDE. See [security.md](security.md). |
 
 ## Telling the server where CODESYS is

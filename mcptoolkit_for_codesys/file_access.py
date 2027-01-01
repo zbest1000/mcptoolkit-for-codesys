@@ -27,6 +27,8 @@ FILE_ARGS: dict[str, tuple[str, ...]] = {
     "codesys.project.diff": ("base_dir", "compare_dir"),
     "codesys.visu.preview": ("path",),
     "codesys.visu.screenshot": ("path",),
+    "codesys.hmi.symbols": ("path",),
+    "codesys.hmi.build": ("render_dir",),
     "codesys.imagepool.set_image": ("file",),
     "codesys.library.find_on_disk": ("search_paths",),
     "codesys.library.install_missing": ("search_paths",),
@@ -47,6 +49,7 @@ WRITES: frozenset[str] = frozenset({
     "codesys.project.export_xml", "codesys.project.mirror_export",
     "codesys.library.create_repository", "codesys.device.io_export_csv",
     "codesys.visu.preview", "codesys.visu.screenshot",
+    "codesys.hmi.symbols", "codesys.hmi.build",
 })
 
 # Arguments that are not file paths although their name looks like one.
@@ -148,25 +151,37 @@ class FileAccess:
     def check(self, tool: str, args: dict[str, Any] | None) -> str | None:
         """Why this call is refused, or None."""
         for name, raw in self._paths(tool, args or {}):
-            path = _norm(raw)
-            if tool in WRITES:
-                full = os.path.abspath(os.path.expandvars(raw))
-                if _names_a_stream(full):
-                    # name:stream writes into another stream of the file `name`.
-                    return (f"`{name}` ({raw}) has a colon after the drive, which "
-                            f"names a stream inside a file. These tools do not "
-                            f"write there. Give a plain file path.")
-                # By spelling, which also covers what does not exist yet,
-                # and by what the path leads to.
-                hit = next((f for f in self._protected if _inside(path, f)), None)
-                if hit is None:
-                    reached = _reaches(full, self._protected_as_given)
-                    hit = None if reached is None else self._protected[reached]
-                if hit is not None:
-                    return (f"`{name}` points into {hit}, where these tools "
-                            f"do not write. Choose a folder of your own.")
-            if self._allowed and not any(_inside(path, a) for a in self._allowed):
-                return (f"`{name}` ({raw}) is outside the folders this server may "
-                        f"use: {', '.join(str(p) for p in self.allowed)}. The person "
-                        f"running the server sets them with --allow-dir.")
+            refused = self._check_one(f"`{name}`", raw, tool in WRITES)
+            if refused:
+                return refused
+        return None
+
+    def check_write(self, raw: str, what: str) -> str | None:
+        """Why a tool may not write the file `raw`, or None. For a file a
+        tool writes of its own accord, where no argument names it: `what`
+        says what the file is, such as "The record of the build"."""
+        return self._check_one(what, raw, True)
+
+    def _check_one(self, name: str, raw: str, writes: bool) -> str | None:
+        path = _norm(raw)
+        if writes:
+            full = os.path.abspath(os.path.expandvars(raw))
+            if _names_a_stream(full):
+                # name:stream writes into another stream of the file `name`.
+                return (f"{name} ({raw}) has a colon after the drive, which "
+                        f"names a stream inside a file. These tools do not "
+                        f"write there. Give a plain file path.")
+            # By spelling, which also covers what does not exist yet,
+            # and by what the path leads to.
+            hit = next((f for f in self._protected if _inside(path, f)), None)
+            if hit is None:
+                reached = _reaches(full, self._protected_as_given)
+                hit = None if reached is None else self._protected[reached]
+            if hit is not None:
+                return (f"{name} points into {hit}, where these tools "
+                        f"do not write. Choose a folder of your own.")
+        if self._allowed and not any(_inside(path, a) for a in self._allowed):
+            return (f"{name} ({raw}) is outside the folders this server may "
+                    f"use: {', '.join(str(p) for p in self.allowed)}. The person "
+                    f"running the server sets them with --allow-dir.")
         return None

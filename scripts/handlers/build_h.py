@@ -181,7 +181,14 @@ def _summarize_message(m):
     sev = getattr(m, "severity", "")
     text = getattr(m, "text", "") or ""
     prefix = getattr(m, "prefix", "") or ""
-    position_text = getattr(m, "position_text", "") or ""
+    try:
+        position_text = getattr(m, "position_text", "") or ""
+    except Exception:
+        # CODESYS raises here ("The project handle 0 is invalid") for a
+        # message whose place it can no longer name, seen on the first
+        # build after a project was closed and opened again. The message
+        # itself is kept.
+        position_text = ""
     number = getattr(m, "number", None)
     sev_kind, sev_display = _classify_severity(sev)
     try:

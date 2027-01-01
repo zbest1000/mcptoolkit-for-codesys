@@ -138,6 +138,35 @@ Closing a project throws away what was not saved. `project.close` and
 `project.create_standard` refuse while the open project has unsaved changes,
 unless the call says `discard_changes: true`.
 
+## Operator screens: no users, no passwords
+
+The visualization tools can add user groups to the visualization user
+management and say which group may operate or see an element. They create
+no user and handle no password. Users and passwords are set in CODESYS.
+`codesys.hmi.build` does not apply `access` of a widget yet.
+
+`codesys.hmi.build` writes one file of its own accord: the record of the
+build beside the project file, `Plant.hmi.json` for `Plant.project`. It goes
+through the same folder limits as every other file a tool writes. When the
+server may not write to the folder of the project, the build is refused
+before anything is changed. A pause holds the build back.
+
+With `render_dir`, and `codesys.hmi.symbols` with `path`, pictures are
+written where you say, inside the same folder limits. The symbol sheet as
+PNG starts Edge, Chrome or the program named in `MCPTOOLKIT_BROWSER` on this
+machine, without a window, to draw one local file that the server wrote. A
+pause holds `codesys.hmi.symbols` back whole, because it can write a file.
+
+An SVG of your own is held against an allow-list of shapes by
+`codesys.hmi.symbols` with `action: "check_svg"`. One with a script, a link
+or an entity is refused with the reasons. It is never cleaned and passed on.
+An SVG that passes is not stored and not added to the symbol set.
+
+An emergency stop does not belong on a screen. The design check names one
+when it finds it (rule A7).
+
+See [hmi.md](hmi.md).
+
 ## Credentials are yours, and kept out of the chat log
 
 Logging into a controller needs a username and password. The server never
