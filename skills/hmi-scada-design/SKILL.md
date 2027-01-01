@@ -57,7 +57,10 @@ steps, and every screen has a way back and a way to the overview.
   Put the most important figure top left or in the centre.
 - **Grid.** Place everything on a grid of 8 or 10 pixels. Align edges
   exactly: a button that is 2 pixels off looks broken. `visu.preview`
-  reports near misses.
+  and `hmi.check` report near misses.
+- **Symbols.** `hmi.symbols` has pumps, valves, vessels, instruments and
+  more, drawn grey with ports for the pipes. Use them, not pictures of the
+  real thing.
 - **White space.** Group what belongs together and leave space between
   groups. Do not box everything; a box is for a group, not for one value.
 - **Density.** A level 2 screen has no more than about 20 live values and
@@ -104,8 +107,9 @@ Alarm colours are used for nothing else:
 ## Text and numbers
 
 - One sans-serif font everywhere. Arial is safe on every target.
-- Sizes for a panel read at arm's length: title 16 to 20, values 14 to 16,
-  labels 11 to 12, nothing below 10.
+- A font size in CODESYS is in pixels. Sizes for a panel read at arm's
+  length: title 24, values 18 to 24, labels 14 to 16, nothing below 14
+  (that is 10 pt).
 - Write the unit after every value. Use the precision the process needs:
   `72.5 °C`, not `72.4983`.
 - Right-align numbers in a column so the digits line up.
@@ -148,8 +152,8 @@ Alarm colours are used for nothing else:
   and Info.
 - Record the values an operator will ask about afterwards with
   `trend.write`.
-- The alarm table and the trend element are placed on the screen in
-  CODESYS: the scripting interface cannot add them.
+- The alarm banner, the alarm table and the trend are elements like any
+  other: add them with `visu.add_elements`.
 
 ## Building it with these tools
 
@@ -163,10 +167,13 @@ Alarm colours are used for nothing else:
    `{"text": "%2.1f °C", "text_variable": "PLC_PRG.rTemp"}`.
 5. Bind alarms with `alarm_variable`, `alarm_fill_color` and a text or
    shape beside it.
-6. Run `visu.preview`. Fix what it reports: overlaps, near misses in
-   alignment, small targets, weak contrast, colour without meaning. Then
-   look at the real thing with `visu.screenshot`, when CODESYS runs with
-   its window.
+6. Run `hmi.check` on the visualization. It gives a score and findings
+   with a rule id and a fix each: colour without meaning, weak contrast,
+   small targets, text that does not fit, an alarm shown by colour alone,
+   a variable the project does not declare. Fix them, or waive a rule with
+   a reason. `visu.preview` draws the page and gives the layout notes. Then
+   look at the real thing with `visu.screenshot`. CODESYS paints the page
+   without its window, so this also works headless.
 7. Texts that change at runtime or need translating go in a text list
    (`textlist.write`), pictures in an image pool (`imagepool.set_image`).
    Set the start screen and the client size with `visu.set_settings`.
@@ -198,6 +205,46 @@ A command button:
  "disable_variable": "PLC_PRG.xInterlock",
  "font": {"size": 14, "color": "#1A1A1A"}}
 ```
+
+## A whole screen from a description
+
+`hmi.build` takes a description of the screen (panel, pages, widgets on a
+grid) and makes the pages, the helper program, the alarms and the start
+settings in one step. It checks the description and the variables first,
+compiles, reads every page back and takes the whole build back when a step
+fails. `hmi.template` gives a description to start from. `dry_run` shows
+the plan and changes nothing.
+
+- **Process diagram.** A `process` widget has `items` (symbols with a
+  position in diagram units, `span` wide and high) and `pipes` from a port
+  to a port, such as `P101.out` to `T100.top`. Pipes run at right angles
+  and find their own way around the equipment. Give `via` or `path` only
+  where the way matters. An item with `tap` is an instrument with a dashed
+  signal line. A vessel with `level` shows a pointer on a bar with the
+  normal band. Labels are placed where no pipe and no item is. The check
+  names a pipe that runs through equipment, an item without a feed and a
+  pump without an outlet. `hmi.template` with `template: "process"` gives
+  a station with two pumps and the code it reads.
+- **Faceplate by type.** A dialog page with `faceplate: {"type":
+  "FB_Pump"}` is one dialog for every instance of that block. Its widgets
+  read `inst.xRun`, `inst.iMode` and so on. Whatever opens it names the
+  equipment with `instance`. Commands with `confirm` ask first. An
+  `interlocks` widget with `summary` answers why the equipment cannot
+  start. Commands must be inputs of the block: a page cannot write a
+  plain `VAR` of an instance. Without `type` one dialog is made for each
+  instance, and a note says so.
+- **Building again.** A record beside the project file, `<project>.hmi.json`,
+  holds what each build made. The next build replaces only the widgets
+  whose description changed. An element changed by hand and an element
+  added by hand are reported. `on_conflict` says what happens to a widget
+  that was changed by hand: `fail` (the default) changes nothing, `keep`
+  leaves that widget as it is, `overwrite` makes it again. An element
+  added by hand is never removed. A page the record does not have is
+  taken for yours and is replaced only with `overwrite`. Keep the record
+  with the project.
+- **A page made by hand.** `hmi.adopt` reads a visualization into a
+  description with every element at its place, and lists what it could
+  not read, such as the code of an input action. It changes nothing.
 
 ## Before you call it done
 

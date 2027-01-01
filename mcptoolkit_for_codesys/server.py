@@ -479,6 +479,9 @@ async def _serve(args: argparse.Namespace) -> None:
     )
     if access.restricted:
         log.info("file access limited to: %s", ", ".join(str(p) for p in access.allowed))
+    if ctx is not None:
+        # For a file a tool writes that no argument names.
+        ctx.file_access = access
 
     @server.call_tool()
     async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:

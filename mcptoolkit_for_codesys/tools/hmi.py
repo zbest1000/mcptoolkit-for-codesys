@@ -92,16 +92,23 @@ _SETTINGS = {"type": "object", "description": "Setting name -> value, as visu.se
 _tool("codesys.visu.settings", "visu.settings",
       "The settings of the Visualization Manager and of its WebVisu and TargetVisu "
       "objects: start visualization, client size and scaling, update rate, touch "
-      "handling, buffer sizes." + _INTERNAL, {})
+      "handling, buffer sizes. Also `user_groups`: the groups of the visualization "
+      "user management, which the `access` of an element names." + _INTERNAL, {})
 
 _tool("codesys.visu.set_settings", "visu.set_settings",
       "Change settings of the Visualization Manager (`manager`), WebVisu (`web`) "
       "and TargetVisu (`target`). `start_visu` sets the screen shown first in all "
       "three. Use the names `visu.settings` returns; `width` and `height` set the "
       "client size. Each value is read back, and the call fails when CODESYS did "
-      "not keep it." + _INTERNAL,
+      "not keep it. `user_groups` adds groups to the visualization user "
+      "management (and the user management itself when the application has "
+      "none); a group that exists is left as it is and none is removed. No "
+      "user is created and no password is set: that is done in CODESYS." + _INTERNAL,
       {"start_visu": {"type": "string", "description": "The visualization shown first."},
-       "manager": _SETTINGS, "web": _SETTINGS, "target": _SETTINGS})
+       "manager": _SETTINGS, "web": _SETTINGS, "target": _SETTINGS,
+       "user_groups": {"type": "array", "minItems": 1, "items": {"type": "string"},
+                       "description": "Names of user groups to add, e.g. "
+                                      "[\"Operator\", \"Maintenance\"]."}})
 
 # ---- alarms ----------------------------------------------------------------
 _ALARM = {

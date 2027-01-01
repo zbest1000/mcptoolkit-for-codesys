@@ -202,7 +202,8 @@ class TestNoToolEndsAPause:
                "codesys.project.export_xml": "path", "codesys.project.mirror_export": "out_dir",
                "codesys.library.create_repository": "folder",
                "codesys.device.io_export_csv": "path", "codesys.visu.preview": "path",
-               "codesys.visu.screenshot": "path"}
+               "codesys.visu.screenshot": "path", "codesys.hmi.symbols": "path",
+               "codesys.hmi.build": "render_dir"}
         assert set(arg) == set(WRITES)
         for tool, name in arg.items():
             for target in inside:

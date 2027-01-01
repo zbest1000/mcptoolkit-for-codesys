@@ -10,6 +10,7 @@ exists. Start here to understand how the system works.
 | [reliability.md](reliability.md) | How the server keeps a GUI program running unattended: heartbeats, auto-recovery, IDE adoption, and the pop-up dialog guard. |
 | [configuration.md](configuration.md) | Every setting (command-line flags and environment variables) explained plainly, with when you'd use each. |
 | [security.md](security.md) | The safety model: what can go wrong, the trust boundary, and the guard rails around controlling a real PLC. |
+| [hmi.md](hmi.md) | Operator screens from a description: the screen description, panels and palettes, the symbol set, the design check, templates, process diagrams, faceplates, building again without losing hand edits, and the limits. |
 
 ### Related guides (in the project root)
 

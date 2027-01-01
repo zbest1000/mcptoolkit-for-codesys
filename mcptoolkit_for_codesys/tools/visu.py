@@ -32,7 +32,8 @@ _ACTION = {
                            "value_changed", "dialog_closed"]},
         "kind": {"type": "string",
                  "enum": ["write_variable", "execute_st", "change_visualization",
-                          "open_dialog", "close_dialog", "switch_frame"]},
+                          "open_dialog", "close_dialog", "switch_frame",
+                          "user_management"]},
         "variable": {"type": "string", "description": "write_variable: the variable the operator enters."},
         "min": {"type": "string"}, "max": {"type": "string"},
         "title": {"type": "string", "description": "write_variable: title of the input dialog."},
@@ -42,7 +43,14 @@ _ACTION = {
         "visualization": {"type": "string", "description": "change_visualization: the one to show."},
         "expression": {"type": "string", "description": "change_visualization: a STRING expression naming it."},
         "go": {"type": "string", "enum": ["previous", "next"]},
-        "dialog": {"type": "string", "description": "open_dialog / close_dialog: the dialog visualization."},
+        "dialog": {"type": "string",
+                   "description": "open_dialog / close_dialog: the dialog visualization. "
+                                  "user_management: login (the default), logout, "
+                                  "change_password or user_configuration."},
+        "parameters": {"type": "object",
+                       "description": "open_dialog: the dialog's interface variables and "
+                                      "what each gets, e.g. {\"inst\": \"PLC_PRG.fbM1\"}. "
+                                      "One dialog then serves every instance of a type."},
         "modal": {"type": "boolean"}, "centered": {"type": "boolean"},
         "result": {"type": "string", "description": "close_dialog: default OK."},
         "frame": {"description": "switch_frame: id or name of the Frame element."},
@@ -58,12 +66,30 @@ _ELEMENT_PROPS: dict[str, Any] = {
     "x": {"type": "integer"}, "y": {"type": "integer"},
     "width": {"type": "integer"}, "height": {"type": "integer"},
     "points": {"type": "array", "items": {"type": "array", "items": {"type": "integer"}},
-               "description": "Line (2 points) and Polygon/Polyline/BezierCurve (5): [[x, y], ...]."},
+               "description": "[[x, y], ...]. A Line has 2. A new Polygon or Polyline takes "
+                              "any number, a new BezierCurve 4, 7, 10, ...; the number of "
+                              "an existing element cannot be changed."},
+    "radius": {"type": "integer", "minimum": 0,
+               "description": "RoundedRectangle: corner radius in pixels. Without it "
+                              "the visualization style decides."},
+    "wrap": {"description": "Text that does not fit: true breaks it into lines, "
+                            "'ellipsis' cuts it with three dots, false leaves it."},
+    "access": {"type": "object",
+               "description": "User group -> operable | visible | invisible, e.g. "
+                              "{\"None\": \"visible\", \"Operator\": \"operable\"}. `None` is "
+                              "CODESYS's group for nobody logged in. Groups not named "
+                              "stay operable. `visu.settings` lists the groups, "
+                              "`visu.set_settings` adds them."},
+    "parameters": {"type": "object",
+                   "description": "Frame: visualization -> {interface variable: what it "
+                                  "gets}, e.g. {\"Dlg_Motor\": {\"inst\": \"PLC_PRG.fbM1\"}}."},
     "text": {"type": "string", "description": "Shown text. `%d`, `%2.1f`, `%s` show `text_variable`."},
     "tooltip": {"type": "string"},
     "text_variable": {"type": "string", "description": "Variable shown by the placeholder in `text`."},
     "tooltip_variable": {"type": "string"},
-    "variable": {"type": "string", "description": "Lamp and switches: the BOOL they show or set."},
+    "variable": {"type": "string",
+                 "description": "Lamp and switches: the BOOL they show or set. Meter, "
+                                "BarDisplay, Slider and Scrollbar: the number."},
     "fill_color": _COLOR, "frame_color": _COLOR, "color": _COLOR,
     "alarm_fill_color": _COLOR, "alarm_frame_color": _COLOR, "alarm_color": _COLOR,
     "alarm_variable": {"type": "string",
@@ -94,8 +120,11 @@ _ELEMENT_PROPS: dict[str, Any] = {
 
 _NEW_ELEMENT = {
     "type": "object", "required": ["type"],
-    "properties": {"type": {"type": "string", "description": "Rectangle, Button, Lamp, ... "
-                                                             "(`visu.info` lists them)."},
+    "properties": {"type": {"type": "string",
+                            "description": "Rectangle, Button, Lamp, Frame, Polygon, and "
+                                           "the editor's own AlarmTable, AlarmBanner, Trend, "
+                                           "Meter, BarDisplay, Label, TextField, ... "
+                                           "(`visu.info` lists them)."},
                    **_ELEMENT_PROPS},
     "additionalProperties": False,
 }
@@ -164,8 +193,9 @@ REGISTRY.register(ToolSpec(
     name="codesys.visu.elements",
     description=(
         "What is on a visualization: each element's id, type, name, position, "
-        "text and the variables it is bound to. `detail: true` adds colours, "
-        "font and line width." + _NOTE
+        "text and the variables it is bound to. `detail: true` adds colours "
+        "(also the alarm colours), font, line width, and the variables that "
+        "disable or turn it." + _NOTE
     ),
     input_schema={
         "type": "object", "required": ["visu"],
@@ -294,21 +324,80 @@ REGISTRY.register(ToolSpec(
 REGISTRY.register(ToolSpec(
     name="codesys.visu.screenshot",
     description=(
-        "A picture of a visualization as CODESYS itself draws it: opens it in "
-        "the CODESYS editor, saves that drawing as a PNG at `path` and closes "
-        "the editor again. Look at the result to check a screen you built. "
-        "It shows the design, not live values: placeholders such as `%2.1f` "
-        "appear as written. Needs CODESYS running with its window (not "
-        "headless); a visualization larger than the editor area is cut off "
-        "and the result says so. `visu.preview` works without a window." + _NOTE
+        "A picture of a visualization as CODESYS itself draws it, saved as a "
+        "PNG at `path`: the whole page at its own size, with the real look of "
+        "lamps, switches, meters, alarm tables and trends. It needs no "
+        "CODESYS window, so it also works headless, and nothing is cut off. "
+        "Look at the result to check a screen you built. It shows the design, "
+        "not live values: placeholders such as `%2.1f` appear as written. "
+        "`scale` enlarges or reduces the picture. The result gives the "
+        "picture size and the page size. A visualization without elements "
+        "and without a fixed size has nothing to draw and the tool says so. "
+        "On a CODESYS that cannot draw without its editor the picture comes "
+        "from the editor window instead (`drawn_by: editor`), which needs the "
+        "window and may be cut off; the result then says so." + _NOTE
     ),
     input_schema={
         "type": "object", "required": ["visu", "path"],
         "properties": {**_VISU, "path": {"type": "string", "description": "Where to write the .png."},
+                       "scale": {"type": "number", "default": 1, "minimum": 0.1, "maximum": 4,
+                                 "description": "Picture size as a factor of the page size."},
                        "wait_ms": {"type": "integer", "default": 1500,
-                                   "description": "Time for the editor to draw."},
+                                   "description": "Only where the editor draws: time for it."},
                        **_proj_arg()},
         "additionalProperties": False,
     },
     handler=lambda ctx, args: _call(ctx, "visu.screenshot", args, 120.0),
+))
+
+_PAGE_NOTE = (" Uses the object behind the CODESYS editor, which CODESYS does not "
+              "document for scripting: a version without it answers that it is "
+              "not available. Tested on CODESYS V3.5 SP22.")
+
+REGISTRY.register(ToolSpec(
+    name="codesys.visu.page",
+    description=(
+        "The page settings of a visualization: its size in pixels and whether "
+        "that size is fixed or taken from the elements (`size`: fixed | auto), "
+        "what it is used as (`usage`: visualization, dialog, numpad, login), "
+        "its background colour, and its `interface`: the declaration of the "
+        "variables a Frame or an open_dialog action passes to it." + _NOTE + _PAGE_NOTE
+    ),
+    input_schema={
+        "type": "object", "required": ["visu"],
+        "properties": {**_VISU, **_proj_arg()},
+        "additionalProperties": False,
+    },
+    handler=lambda ctx, args: _call(ctx, "visu.page", args, 60.0),
+))
+
+REGISTRY.register(ToolSpec(
+    name="codesys.visu.set_page",
+    description=(
+        "Change the page settings of a visualization. `width` and `height` give "
+        "it a fixed size, such as the panel's 800 x 480; `size: 'auto'` goes "
+        "back to the size of its elements. `usage: 'dialog'` makes it a dialog "
+        "that an open_dialog action can open. `background` is a colour, or "
+        "'none'. `interface` replaces the declaration of its interface, e.g. "
+        "'VAR_IN_OUT\\n\\tinst : FB_Motor;\\nEND_VAR': elements of the page then "
+        "use `inst.xRun`, and each Frame or open_dialog action says which "
+        "instance it shows (`parameters`). All of it is applied in one step: "
+        "if CODESYS takes one part not, nothing is changed. The result is "
+        "read back." + _NOTE + _PAGE_NOTE
+    ),
+    input_schema={
+        "type": "object", "required": ["visu"],
+        "properties": {
+            **_VISU,
+            "width": {"type": "integer", "minimum": 1, "maximum": 8192},
+            "height": {"type": "integer", "minimum": 1, "maximum": 8192},
+            "size": {"type": "string", "enum": ["auto"]},
+            "usage": {"type": "string", "enum": ["visualization", "dialog", "numpad", "login"]},
+            "background": {"description": "'#RRGGBB', [r, g, b], a colour name, or 'none'."},
+            "interface": {"type": "string",
+                          "description": "The whole interface declaration of the page."},
+            **_proj_arg()},
+        "additionalProperties": False,
+    },
+    handler=lambda ctx, args: _call(ctx, "visu.set_page", args, 120.0),
 ))

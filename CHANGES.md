@@ -2,6 +2,116 @@
 
 ## [Unreleased]
 
+### Operator screens from a description
+
+- New tool `codesys.hmi.build` builds the pages of an HMI from a screen
+  description: panel, palette, machine, pages with widgets on a grid, and
+  alarms. It validates the description, runs the design check, looks every
+  variable up in the project, writes a helper program `PRG_HMI` and its task
+  call, an image pool, dialogs, pages, alarms and trend recordings, sets the
+  start page, compiles, and reads every element back to compare it with the
+  plan. An error of the design check stops the build before anything is
+  changed. A failed step takes the build back. `dry_run` returns the plan
+  and changes nothing. It does not ask CODESYS, so variables, types and
+  conflicts with what is in the project are found only by the real build.
+  `render_dir` gets a PNG of every page.
+- Widgets: value, analog indicator, status list, interlocks, buttons,
+  switch, mode, setpoint, trend, alarm list, text, frame, a line of stations
+  and a process diagram. Stop and mode changes can ask for confirmation.
+- Process diagram: items are symbols with ports, and pipes route themselves
+  at right angles around the equipment. Instruments have a tap, a vessel
+  shows its level on a bar.
+- Faceplates by type: a dialog page with `faceplate: {type}` is one dialog
+  for every instance of a function block.
+- Building again keeps hand edits. A record beside the project
+  (`Plant.hmi.json` for `Plant.project`) holds a hash of every built
+  element. A record that cannot be read or that belongs to another
+  application stops the build. Only widgets
+  whose description changed are made again. `on_conflict` is `fail`
+  (default), `keep` or `overwrite`. A page, a helper program or an alarm
+  that no build made is replaced only with `overwrite`, and the result says
+  so. Nothing is deleted by its name.
+- New tool `codesys.hmi.template`: ten page templates (overview, unit,
+  detail, alarms, alarm history, trends, parameters, service, diagnostics,
+  user) for 20 panel sizes, and `template: "process"` as a worked example.
+- New tool `codesys.hmi.scaffold` proposes pages from the variables the
+  project declares, with every guess and its reason.
+- New tool `codesys.hmi.check` checks a description or a visualization
+  against ISA-101 practice: 52 rules with stable ids, a score, a fix for
+  each finding, waivers with a reason, and for a visualization a greyscale
+  picture.
+- New tool `codesys.hmi.symbols`: 56 process symbols with ports, as SVG, as
+  native elements or on a contact sheet. It also checks an SVG of your own
+  against an allow-list and refuses what does not pass. An SVG that passes
+  is not added to the symbol set.
+- New tool `codesys.hmi.adopt` reads a page drawn by hand into a
+  description, and names what it could not read. `codesys.hmi.build` can
+  build that description back after a waiver for N4 and with
+  `on_conflict: "overwrite"`.
+- New tools `codesys.visu.page` and `codesys.visu.set_page` read and set
+  page size, usage (visualization, dialog, numpad, login), background and
+  interface. The change is one step and is read back.
+- Palettes `isa101`, `isa101_dark`, `isa101_contrast` and a brand accent.
+  Four alarm priorities, each with its own colour, shape and number.
+
+Changed:
+
+- `codesys.visu.screenshot` is drawn by CODESYS itself without the window.
+  It shows the whole page at its own size and works headless. `scale` sets
+  the picture size.
+- Elements take `radius`, `wrap`, `access` and `parameters`. A Frame and an
+  `open_dialog` action pass `parameters`, so one dialog page serves every
+  instance of a block. New action kind `user_management`.
+- 16 element types from the editor's toolbox can be placed: AlarmTable,
+  AlarmBanner, Trend, Meter, Meter180, Meter90, BarDisplay, Label,
+  TextField, Slider, Scrollbar, Checkbox, ProgressBar, SpinBox,
+  InvisibleInput and GroupBox.
+- A new Polygon or Polyline takes any number of points.
+- `codesys.visu.settings` lists the user groups, and
+  `codesys.visu.set_settings` with `user_groups` adds groups. No user is
+  created and no password is handled. Users and passwords are set in
+  CODESYS.
+- `codesys.visu.elements` with detail also returns the alarm colours and
+  the disable and rotation variables. `codesys.alarm.read` returns the
+  hysteresis. The notes of `codesys.visu.preview` carry a rule id.
+- Font sizes in the design guide are pixels: 10 pt is 14 px.
+
+Fixed:
+
+- The first build after closing and reopening a project could fail with
+  "The project handle 0 is invalid".
+
+Tested on a sandbox system with CODESYS V3.5 SP22 Patch 1: the ten
+templates built on three panel sizes, compiled and read back equal to the
+plan. The process example, a faceplate for two pumps, a build after hand
+edits, adopt and build back, and a failed build taken back also ran there.
+In simulation a value, a state and an alarm were raised and cleared. SP20
+Patch 1 and SP19 Patch 7 answer that they have no scripting interface for
+visualizations, and I checked that they answer so. Template, scaffold and a
+dry run answer there, and nothing is built. Please check on your own setup.
+
+Not included, and not run: acknowledging an alarm in the alarm manager,
+trend recording in simulation, SP21, a real controller, TargetVisu and
+WebVisu. Trend axes and `seconds` are not written. `access` of a widget is
+not applied. There is no control of the drawing order. After a build, what
+an input action does, the settings of a trend, an alarm table, an alarm
+banner, a meter and a slider, which page a Frame shows with its parameters,
+and the access of user groups are not compared. A simulated
+application with trend recordings can stop at start in the CODESYS trend
+storage. The guide is [docs/hmi.md](docs/hmi.md).
+
+Credit: I followed ideas and methods from
+[`johannesPettersson80/codesys-mcp-toolkit`](https://github.com/johannesPettersson80/codesys-mcp-toolkit)
+(MIT licence) and copied no code: painting a visualization to a bitmap,
+the `VisualProperty` size, usage and background members, the radius
+members, access right objects, user group creation, the user management
+action factory, describing a page as a grid of cards, scaling a page from
+one reference size to the panel, a generated helper program, card
+components and a line of stations, right-angle pipe routing, plausibility
+checks for process diagrams, and an allow-list check for a custom SVG.
+Every symbol is drawn by this project and none is taken from a symbol
+library.
+
 ### All five IEC 61131-3 languages, written, read back and checked
 
 - New tool `codesys.pou.write_cfc` writes a program in continuous function

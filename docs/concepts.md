@@ -15,11 +15,11 @@ this server to do the actual clicking and typing inside CODESYS.
 
 MCP (Model Context Protocol) is a standard way for an AI assistant to use
 external tools. A program that offers tools is called an *MCP server*. This
-project is an MCP server whose tools all drive CODESYS (there are 154 of them,
+project is an MCP server whose tools all drive CODESYS (there are 162 of them,
 such as "open project", "build" and "start the PLC").
 
 When you connect this server to an assistant (Claude, Cursor or any other MCP
-client), it can see those 154 tools and call
+client), it can see those 162 tools and call
 them on your behalf. You never call them directly. You ask the assistant.
 
 ## The key idea: two programs, two Pythons
@@ -110,3 +110,4 @@ review state across a temp clean-up.
 - See the live status of all this, and review changes, on the [workspace page](dashboard.md).
 - Understand the unattended-operation safeguards in [reliability.md](reliability.md).
 - Change behavior with [configuration.md](configuration.md).
+- Build operator screens from a description with [hmi.md](hmi.md).

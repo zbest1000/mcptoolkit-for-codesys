@@ -29,6 +29,9 @@ class ToolContext:
     # The server's review core (review.Review). None in tests that do not
     # need it: the review tools then make one on the same workdir.
     review: Any = None
+    # The server's file rules (file_access.FileAccess), for a file a tool
+    # writes that no argument names. None in tests: nothing is refused.
+    file_access: Any = None
 
 
 ToolHandler = Callable[[ToolContext, dict[str, Any]], Awaitable[str]]
@@ -76,8 +79,14 @@ _READ_ONLY = {
     "codesys.project.changes",
     "codesys.visu.info", "codesys.visu.list", "codesys.visu.elements",
     "codesys.visu.element_properties", "codesys.visu.settings",
+    "codesys.visu.page",
     "codesys.textlist.list", "codesys.textlist.read", "codesys.imagepool.read",
     "codesys.alarm.read", "codesys.trend.read", "codesys.pou.read_diagram",
+    # Reads a visualization or judges a description; changes nothing.
+    # codesys.hmi.symbols is not here: with `path` it writes a file.
+    "codesys.hmi.check",
+    # codesys.hmi.build is not here: it changes the project.
+    "codesys.hmi.template", "codesys.hmi.scaffold", "codesys.hmi.adopt",
     # The assistant may look at the review; deciding is the user's.
     "codesys.review.changes", "codesys.review.status",
 }
@@ -100,6 +109,9 @@ _DESTRUCTIVE = {
     "codesys.project.mirror_export", "codesys.project.create",
     "codesys.project.create_standard", "codesys.project.close",
     "codesys.library.remove", "codesys.library.install_missing",
+    # Replaces whole pages, the text of the helper program, alarms and the
+    # start page.
+    "codesys.hmi.build",
     # Restarts the IDE.
     "codesys.build.force_recompile",
     # Runs the machine for a cycle.
@@ -271,5 +283,7 @@ from . import system  # noqa: E402, F401
 from . import batch  # noqa: E402, F401
 from . import visu  # noqa: E402, F401
 from . import hmi  # noqa: E402, F401
+from . import hmi_design  # noqa: E402, F401
+from . import hmi_build  # noqa: E402, F401
 from . import graph  # noqa: E402, F401
 from . import review  # noqa: E402, F401

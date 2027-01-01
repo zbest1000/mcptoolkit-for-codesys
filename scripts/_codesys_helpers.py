@@ -1889,7 +1889,7 @@ VISU_SHORT = {
     "text": ["Texts.Text"], "tooltip": ["Texts.Tooltip"],
     "text_variable": ["Text variables.Text variable"],
     "tooltip_variable": ["Text variables.Tooltip variable"],
-    "variable": ["Variable", "Button state variable.Digital variable"],
+    "variable": ["Variable", "Button state variable.Digital variable", "Value"],
     "fill_color": ["Colors.Normal state.Fill color", "Colors.Color"],
     "frame_color": ["Colors.Normal state.Frame color", "Colors.Color"],
     "alarm_fill_color": ["Colors.Alarm state.Fill color", "Colors.Alarm color"],
@@ -1915,7 +1915,132 @@ VISU_SHORT = {
 }
 
 # Keys of an element description that are not properties.
-VISU_SPEC_KEYS = ("type", "element", "points", "visualizations", "actions", "properties")
+VISU_SPEC_KEYS = ("type", "element", "points", "visualizations", "actions", "properties",
+                  "radius", "wrap", "access", "parameters")
+
+# Element types the scripting enumeration leaves out. CODESYS makes them for
+# the editor's toolbox by the name on the right. Each one here was created
+# and read back once in a probe on CODESYS V3.5 SP22 Patch 1. The live test
+# places and compiles seven of them: AlarmTable, AlarmBanner, Trend, Meter,
+# BarDisplay, Label and Slider.
+VISU_EXTRA_TYPES = (
+    ("AlarmTable", "VisuFbElemAlarmTable"),
+    ("AlarmBanner", "VisuFbElemAlarmBanner"),
+    ("Trend", "VisuFbElemTrend"),
+    ("Meter", "VisuFbElemMeter360"),
+    ("Meter180", "VisuFbElemMeter180"),
+    ("Meter90", "VisuFbElemMeter90"),
+    ("BarDisplay", "VisuFbElemBarDisplayImage"),
+    ("Label", "VisuFbLabel"),
+    ("TextField", "VisuFbElemTextfield"),
+    ("Slider", "VisuFbElemSlider"),
+    ("Scrollbar", "VisuFbElemScrollbar"),
+    ("Checkbox", "VisuFbCheckbox"),
+    ("ProgressBar", "VisuFbProgressBar"),
+    ("SpinBox", "VisuFbElemSpinControl"),
+    ("InvisibleInput", "VisuFbElemInvisibleInput"),
+    ("GroupBox", "VisuFbGroupBox"),
+)
+
+# "Text properties.Text format" in the editor's list.
+VISU_WRAP = {"none": 0, "wrap": 1, "ellipsis": 2}
+VISU_WRAP_NAMES = {0: "none", 1: "wrap", 2: "ellipsis"}
+
+# What a user group may do with an element.
+VISU_ACCESS = {"operable": "Operable", "visible": "OnlyVisible", "invisible": "Invisible"}
+VISU_ACCESS_NAMES = dict((v, k) for k, v in VISU_ACCESS.items())
+# CODESYS's own group for a client where nobody is logged in.
+VISU_NO_USER_GROUP = "None"
+
+# The dialogs of the visualization user management an element can open.
+VISU_USER_DIALOGS = {"login": "Login", "logout": "Logout",
+                     "change_password": "ChangeUserPassword",
+                     "user_configuration": "OpenUserConfiguration"}
+
+# What a visualization is used as (its object properties in CODESYS).
+VISU_USAGE = {"visualization": "Visualization", "dialog": "Dialog",
+              "numpad": "NumKeypad", "login": "Login"}
+VISU_USAGE_NAMES = dict((v, k) for k, v in VISU_USAGE.items())
+
+# The polygon family is made with 5 points by CODESYS; with other counts
+# the element is built from its points.
+VISU_POLYGONS = ("Polygon", "Polyline", "BezierCurve")
+VISU_MAX_SIDE = 8192
+
+
+def visu_wrap_index(value):
+    """The editor's list index for `wrap`: true, false, 'wrap', 'none' or
+    'ellipsis'. Raises ValueError."""
+    if value is True:
+        return 1
+    if value is False or value is None:
+        return 0
+    key = str(value).strip().lower()
+    if key in VISU_WRAP:
+        return VISU_WRAP[key]
+    raise ValueError("'wrap' is true, false or 'ellipsis', got %r" % (value,))
+
+
+def _is_whole(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def visu_page_problems(args):
+    """What is wrong with a visu.set_page request, before CODESYS sees it."""
+    problems = []
+    keys = ("width", "height", "size", "usage", "background", "interface")
+    if not any(args.get(k) is not None for k in keys):
+        problems.append("nothing to change: give width and height, size: 'auto', "
+                        "usage, background or interface")
+    width, height = args.get("width"), args.get("height")
+    if (width is None) != (height is None):
+        problems.append("'width' and 'height' go together")
+    for key, value in (("width", width), ("height", height)):
+        if value is not None and not (_is_whole(value) and 1 <= value <= VISU_MAX_SIDE):
+            problems.append("'%s' is a whole number of pixels from 1 to %d, got %r"
+                            % (key, VISU_MAX_SIDE, value))
+    size = args.get("size")
+    if size is not None:
+        if str(size).lower() != "auto":
+            problems.append("'size' is 'auto' (CODESYS takes the size from the "
+                            "elements); a fixed size is given as width and height")
+        elif width is not None:
+            problems.append("give either size: 'auto' or width and height, not both")
+    usage = args.get("usage")
+    if usage is not None and str(usage).lower() not in VISU_USAGE:
+        problems.append("'usage' is one of %s, got %r" % (", ".join(sorted(VISU_USAGE)), usage))
+    background = args.get("background")
+    if background is not None and str(background).lower() != "none":
+        try:
+            parse_color(background)
+        except ValueError as exc:
+            problems.append("background: %s; 'none' takes it away" % exc)
+        if str(background).strip().lower() == "transparent":
+            problems.append("background: a page has no transparent colour; 'none' takes it away")
+    interface = args.get("interface")
+    if interface is not None and not isinstance(interface, type(u"")) \
+            and not isinstance(interface, str):
+        problems.append("'interface' is the declaration text of the page, such as "
+                        "'VAR_IN_OUT\\n\\tinst : FB_Motor;\\nEND_VAR'")
+    return problems
+
+
+def visu_render_size(width, height, scale):
+    """(pixels wide, pixels high) of the picture of a width x height page.
+    Raises ValueError with what to do when there is nothing to draw or the
+    picture would be too large."""
+    if isinstance(scale, bool) or not isinstance(scale, (int, float)) or not 0.1 <= scale <= 4:
+        raise ValueError("'scale' is a number from 0.1 to 4, got %r" % (scale,))
+    if width < 1 or height < 1:
+        raise ValueError(
+            "the visualization has no elements and no fixed size, so there is "
+            "nothing to draw. Add elements, or give it a size with visu.set_page")
+    out = (max(1, int(width * scale + 0.5)), max(1, int(height * scale + 0.5)))
+    if max(out) > VISU_MAX_SIDE:
+        raise ValueError(
+            "the picture would be %dx%d pixels; the limit is %d on a side. "
+            "Use a smaller 'scale'" % (out[0], out[1], VISU_MAX_SIDE))
+    return out
 
 
 def visu_spec_problems(spec, types, adding):
@@ -1956,12 +2081,23 @@ def visu_spec_problems(spec, types, adding):
                 action.get("event"), ", ".join(sorted(VISU_EVENTS))))
         needs = {"write_variable": ["variable"], "execute_st": ["code"],
                  "change_visualization": [], "open_dialog": ["dialog"],
-                 "close_dialog": ["dialog"], "switch_frame": ["frame", "index"]}
+                 "close_dialog": ["dialog"], "switch_frame": ["frame", "index"],
+                 "user_management": []}
         kind = str(action["kind"]).lower()
         if kind not in needs:
             problems.append("unknown action kind %r; the kinds are: %s" % (
                 action["kind"], ", ".join(sorted(needs))))
             continue
+        if kind == "user_management" and str(
+                action.get("dialog") or "login").lower() not in VISU_USER_DIALOGS:
+            problems.append("action user_management: 'dialog' is one of %s"
+                            % ", ".join(sorted(VISU_USER_DIALOGS)))
+        if action.get("parameters") is not None:
+            if kind != "open_dialog":
+                problems.append("'parameters' belongs to an open_dialog action")
+            elif not _text_map(action["parameters"]):
+                problems.append("action open_dialog: 'parameters' maps each parameter "
+                                "of the dialog to a variable or expression, as text")
         for key in needs[kind]:
             if action.get(key) in (None, ""):
                 problems.append("action %s needs '%s'" % (kind, key))
@@ -1975,7 +2111,55 @@ def visu_spec_problems(spec, types, adding):
         if not isinstance(points, list) or not all(
                 isinstance(p, (list, tuple)) and len(p) == 2 for p in points):
             problems.append("'points' is a list of [x, y] pairs")
+        elif len(points) < 2:
+            problems.append("'points' needs at least 2 points")
+    kind = str(spec.get("type") or "").lower()
+    if "radius" in spec:
+        radius = spec["radius"]
+        if not (_is_whole(radius) and 0 <= radius <= 1000):
+            problems.append("'radius' is a whole number of pixels from 0 to 1000, got %r"
+                            % (radius,))
+        if adding and kind and kind != "roundedrectangle":
+            problems.append("'radius' applies to a RoundedRectangle, not a %s" % spec["type"])
+    if "wrap" in spec:
+        try:
+            visu_wrap_index(spec["wrap"])
+        except ValueError as exc:
+            problems.append(str(exc))
+    if "access" in spec:
+        access = spec["access"]
+        if not isinstance(access, dict) or not access:
+            problems.append("'access' maps a user group to operable, visible or "
+                            "invisible, e.g. {\"Operator\": \"visible\"}")
+        else:
+            for group in sorted(access):
+                if str(access[group]).lower() not in VISU_ACCESS:
+                    problems.append("access of group %r is one of %s, got %r" % (
+                        group, ", ".join(sorted(VISU_ACCESS)), access[group]))
+    if "parameters" in spec:
+        params = spec["parameters"]
+        good = isinstance(params, dict) and bool(params)
+        if good:
+            for name in params:
+                if not _text_map(params[name]):
+                    good = False
+        if not good:
+            problems.append("'parameters' maps a visualization of the Frame to its "
+                            "parameters, e.g. {\"Dlg_Motor\": {\"inst\": \"PLC_PRG.fbM1\"}}")
+        if adding and kind and kind != "frame":
+            problems.append("'parameters' applies to a Frame, not a %s" % spec["type"])
     return problems
+
+
+def _text_map(value):
+    """True for a non-empty object whose values are text or numbers."""
+    if not isinstance(value, dict) or not value:
+        return False
+    for key in value:
+        item = value[key]
+        if isinstance(item, (dict, list, tuple)) or item is None or isinstance(item, bool):
+            return False
+    return True
 
 
 # ---------------------------------------------------------------------------

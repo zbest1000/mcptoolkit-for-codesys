@@ -3677,3 +3677,1139 @@ async def test_the_workspace_page_drives_accept_revert_undo_and_pause_over_http(
     built = await _ok(ipc, "build.build", {}, timeout=180.0)
     assert built["errors"] == 0, built
     await _ok(ipc, "project.close", {"discard_changes": True})
+
+
+def _png_size(path: str) -> tuple[int, int]:
+    import struct
+    with open(path, "rb") as f:
+        head = f.read(24)
+    assert head[:8] == b"\x89PNG\r\n\x1a\n", "not a PNG"
+    return struct.unpack(">II", head[16:24])
+
+
+@pytest.mark.asyncio
+async def test_hmi_pages_native_elements_one_dialog_per_type_and_a_picture_without_the_window(
+        ipc: IpcClient, scratch_project: str, templates_dir: str):
+    """What a built operator page needs beyond single elements: a page with a
+    fixed size, a dialog with an interface that serves every instance of a
+    type, the editor's own alarm table, trend and meter, user groups and
+    access rights, and CODESYS's own picture of the page without its window.
+    Everything is read back, compiled and run in simulation. A CODESYS
+    without the visualization scripting interface answers each new
+    operation with the one message."""
+    import os
+    import time
+    await _ok(ipc, "project.create_standard", {
+        "path": scratch_project, "overwrite": True, "templates_dir": templates_dir,
+        "discard_changes": True,
+    }, timeout=120.0)
+    await _ok(ipc, "device.update", {"type": 4096, "id": "0000 0004"}, timeout=180.0)
+    folder = os.path.dirname(scratch_project)
+    info = await ipc.call("visu.info", {}, timeout_s=60.0)
+    if info.status != "ok":
+        for op, args in (
+                ("visu.page", {"visu": "Visu_Main"}),
+                ("visu.set_page", {"visu": "Visu_Main", "width": 800, "height": 480}),
+                ("visu.screenshot", {"visu": "Visu_Main", "path": os.path.join(folder, "x.png")}),
+                ("visu.add_elements", {"visu": "Visu_Main", "elements": [
+                    {"type": "AlarmTable", "name": "Alarms"}]}),
+                ("visu.set_properties", {"visu": "Visu_Main", "elements": [
+                    {"element": "A", "radius": 4}]})):
+            await _refused(ipc, op, args, "no scripting interface for visualizations")
+        await _ok(ipc, "project.close", {"discard_changes": True})
+        return
+    native = {"AlarmTable", "AlarmBanner", "Trend", "Meter", "BarDisplay", "Label", "TextField"}
+    assert native <= set(info.data["element_types"]), info.data
+    assert "user_management" in info.data["action_kinds"]
+
+    await _ok(ipc, "pou.create", {
+        "name": "FB_Motor", "pou_type": "function_block", "language": "st",
+        "declaration": ("FUNCTION_BLOCK FB_Motor\nVAR_INPUT\n\txStart : BOOL;\nEND_VAR\n"
+                        "VAR_OUTPUT\n\txRun : BOOL;\n\trSpeed : REAL;\nEND_VAR"),
+        "implementation": "xRun := xStart;"})
+    await _ok(ipc, "pou.set_text", {
+        "target": "PLC_PRG",
+        "declaration": ("PROGRAM PLC_PRG\nVAR\n\ti : INT;\n\trLevel : REAL := 42.5;\n"
+                        "\txAlarm, xStart : BOOL;\n\tiSel : INT;\n"
+                        "\tfbM1, fbM2 : FB_Motor;\nEND_VAR"),
+        "implementation": "i := i + 1;\nfbM1();\nfbM2();"})
+
+    # ---- many elements in one call, and the picture of all of them ----------
+    await _ok(ipc, "visu.create", {"name": "Visu_First"})         # brings the manager
+    tiles = [{"type": "Rectangle", "name": "R%d" % n, "x": 10 + (n % 20) * 60,
+              "y": 10 + (n // 20) * 60, "width": 50, "height": 50, "text": "T%d" % n,
+              "fill_color": "#BFBFBF"} for n in range(200)]
+    began = time.monotonic()
+    await _ok(ipc, "visu.create", {"name": "Visu_Bulk", "elements": tiles}, timeout=600.0)
+    took = time.monotonic() - began
+    print("200 elements with 7 properties each: %.1f s" % took)
+    assert took < 120.0, took
+    png = os.path.join(folder, "bulk.png")
+    shot = await _ok(ipc, "visu.screenshot", {"visu": "Visu_Bulk", "path": png}, timeout=120.0)
+    # The last tile ends at x 1200 and y 600. The editor window showed less.
+    assert shot["drawn_by"] == "codesys" and "cut_off" not in shot
+    assert (shot["page_width"], shot["page_height"]) == (1201, 601)
+    assert _png_size(png) == (1201, 601) == (shot["width"], shot["height"])
+    # The picture shows the tiles: grey inside the first and the last, and
+    # something else beside them. A picture of one colour has the right size too.
+    _w, _h, bpp, rows = _png_pixels(png)
+
+    def pixel(x, y):
+        return tuple(rows[y][x * bpp:x * bpp + 3])
+    for x, y in ((15, 15), (1155, 555)):
+        assert all(abs(got - 0xBF) <= 3 for got in pixel(x, y)), (x, y, pixel(x, y))
+    assert any(abs(got - 0xBF) > 3 for got in pixel(4, 4)), pixel(4, 4)
+    half = await _ok(ipc, "visu.screenshot", {"visu": "Visu_Bulk", "path": png, "scale": 0.5})
+    assert _png_size(png) == (half["width"], half["height"]) == (601, 301)
+    await _refused(ipc, "visu.screenshot", {"visu": "Visu_Bulk", "path": png, "scale": 9},
+                   "'scale' is a number from 0.1 to 4")
+    await _refused(ipc, "visu.screenshot", {"visu": "Visu_First", "path": png},
+                   "nothing to draw")
+    await _refused(ipc, "visu.screenshot", {"visu": "Visu_Bulk", "path": png[:-4] + ".jpg"},
+                   "must end in .png")
+    os.remove(png)
+    await _ok(ipc, "pou.delete", {"target": "Visu_Bulk"})
+    await _ok(ipc, "pou.delete", {"target": "Visu_First"})
+
+    # ---- a dialog for a type: page settings and interface --------------------
+    await _ok(ipc, "visu.create", {"name": "Dlg_Motor", "elements": [
+        {"type": "RoundedRectangle", "name": "Card", "x": 0, "y": 0, "width": 380, "height": 200,
+         "radius": 12, "fill_color": "#E6E6E6", "frame_color": "#5A5A5A"},
+        {"type": "Rectangle", "name": "Speed", "x": 16, "y": 16, "width": 200, "height": 48,
+         "text": "Speed %.1f rpm and a note that is too long for one line", "wrap": True,
+         "text_variable": "inst.rSpeed", "frame_color": "transparent"},
+        {"type": "Rectangle", "name": "Tag", "x": 16, "y": 72, "width": 80, "height": 24,
+         "text": "A tag that does not fit", "wrap": "ellipsis"},
+        {"type": "Button", "name": "Start", "x": 16, "y": 120, "width": 120, "height": 48,
+         "text": "Start", "tap_variable": "inst.xStart"},
+        {"type": "Button", "name": "Close", "x": 244, "y": 120, "width": 120, "height": 48,
+         "text": "Close", "actions": [{"kind": "close_dialog", "dialog": "Dlg_Motor"}]}]})
+    before = await _ok(ipc, "visu.page", {"visu": "Dlg_Motor"})
+    assert (before["size"], before["usage"], before["background"]) == ("auto", "visualization", None)
+    assert (before["width"], before["height"], before["elements"]) == (381, 201, 5)
+    interface = "VAR_IN_OUT\n\tinst : FB_Motor;\nEND_VAR"
+    for args, needle in (
+            ({}, "nothing to change"),
+            ({"width": 380}, "'width' and 'height' go together"),
+            ({"width": 0, "height": 10}, "from 1 to 8192"),
+            ({"size": "auto", "width": 10, "height": 10}, "not both"),
+            ({"usage": "popup"}, "'usage' is one of"),
+            ({"background": "nocolour"}, "is not a colour"),
+            ({"width": 380, "height": 200, "usage": "popup"}, "nothing was changed")):
+        await _refused(ipc, "visu.set_page", dict(args, visu="Dlg_Motor"), needle)
+    await _refused(ipc, "visu.set_page", {"visu": "Nope", "usage": "dialog"},
+                   "No visualization named")
+    assert await _ok(ipc, "visu.page", {"visu": "Dlg_Motor"}) == before
+    page = await _ok(ipc, "visu.set_page", {
+        "visu": "Dlg_Motor", "width": 380, "height": 200, "usage": "dialog",
+        "background": "#D9D9D9", "interface": interface})
+    assert page["changed"] == ["background", "height", "interface", "size", "usage", "width"]
+    now = await _ok(ipc, "visu.page", {"visu": "Dlg_Motor"})
+    assert (now["width"], now["height"], now["size"]) == (380, 200, "fixed")
+    assert (now["usage"], now["background"], now["interface"]) == ("dialog", "#D9D9D9", interface)
+    card = dict((e["name"], e) for e in (await _ok(ipc, "visu.elements", {
+        "visu": "Dlg_Motor", "detail": True}))["elements"])
+    assert card["Card"]["radius"] == 12 and "radius" not in card["Speed"]
+    assert card["Speed"]["wrap"] == "wrap" and card["Tag"]["wrap"] == "ellipsis"
+    assert "wrap" not in card["Start"]
+    await _ok(ipc, "visu.set_properties", {"visu": "Dlg_Motor", "elements": [
+        {"element": "Card", "radius": 20}, {"element": "Tag", "wrap": False}]})
+    card = dict((e["name"], e) for e in (await _ok(ipc, "visu.elements", {
+        "visu": "Dlg_Motor", "detail": True}))["elements"])
+    assert card["Card"]["radius"] == 20 and "wrap" not in card["Tag"]
+    await _refused(ipc, "visu.set_properties", {"visu": "Dlg_Motor", "elements": [
+        {"element": "Speed", "radius": 5}]}, "applies to a RoundedRectangle, not a Rectangle")
+    await _refused(ipc, "visu.add_elements", {"visu": "Dlg_Motor", "elements": [
+        {"type": "Ellipse", "name": "Dot", "radius": 5}]}, "applies to a RoundedRectangle")
+    await _refused(ipc, "visu.add_elements", {"visu": "Dlg_Motor", "elements": [
+        {"type": "Rectangle", "name": "Speed"}]}, "the name 'Speed' is already used")
+    await _refused(ipc, "visu.set_properties", {"visu": "Dlg_Motor", "elements": [
+        {"element": "Tag", "name": "Speed"}]}, "the name 'Speed' is already used")
+    assert (await _ok(ipc, "visu.elements", {"visu": "Dlg_Motor"}))["count"] == 5
+
+    # ---- user groups: no users, no passwords ----------------------------------
+    assert (await _ok(ipc, "visu.settings", {}))["user_groups"] == []
+    for names, needle in ((["None"], "always there"), (["two words"], "letters, digits and _"),
+                          ([], "list of group names"), (["A", "A"], "named twice")):
+        await _refused(ipc, "visu.set_settings", {"user_groups": names}, needle)
+    assert (await _ok(ipc, "visu.settings", {}))["user_groups"] == []
+    grouped = await _ok(ipc, "visu.set_settings", {"user_groups": ["Operator", "Maintenance"]})
+    assert grouped["user_groups_added"] == ["Operator", "Maintenance"]
+    assert "no users" in grouped["note"]
+    assert [g["name"] for g in grouped["settings"]["user_groups"]] == ["Operator", "Maintenance"]
+    again = await _ok(ipc, "visu.set_settings", {"user_groups": ["Operator", "Service"]})
+    assert again["user_groups_added"] == ["Service"]
+    assert [g["name"] for g in again["settings"]["user_groups"]] == [
+        "Operator", "Maintenance", "Service"]
+
+    # ---- the overview: the editor's own elements, one dialog for two motors ---
+    await _ok(ipc, "alarm.write", {"group": "Process", "alarms": [
+        {"id": "1", "expression": "PLC_PRG.xAlarm", "message": "P-101 fault"},
+        {"id": "2", "type": "upper_limit", "expression": "PLC_PRG.rLevel", "limit": 80,
+         "hysteresis": 5, "class": "Warning", "message": "T-101 level high"}]})
+    octagon = [[500, 300], [540, 300], [560, 320], [560, 360], [540, 380], [500, 380],
+               [480, 360], [480, 320]]
+    made = await _ok(ipc, "visu.create", {"name": "Visu_Main", "elements": [
+        {"type": "AlarmBanner", "name": "Banner", "x": 0, "y": 0, "width": 800, "height": 40},
+        {"type": "AlarmTable", "name": "Alarms", "x": 10, "y": 50, "width": 460, "height": 160},
+        {"type": "Trend", "name": "LevelTrend", "x": 480, "y": 50, "width": 310, "height": 200,
+         "properties": {"Trend recording": "Trend_Level"}},
+        {"type": "Meter", "name": "LevelMeter", "x": 10, "y": 220, "width": 150, "height": 150,
+         "variable": "PLC_PRG.rLevel"},
+        {"type": "BarDisplay", "name": "LevelBar", "x": 170, "y": 220, "width": 300, "height": 70,
+         "variable": "PLC_PRG.rLevel"},
+        {"type": "Label", "name": "Title", "x": 170, "y": 300, "width": 200, "height": 24,
+         "text": "T-101"},
+        {"type": "Slider", "name": "Pick", "x": 170, "y": 330, "width": 200, "height": 40,
+         "variable": "PLC_PRG.iSel"},
+        {"type": "Polygon", "name": "Vessel", "points": octagon},
+        {"type": "Polyline", "name": "Pipe", "points": [[560, 340], [600, 340], [600, 400]]},
+        {"type": "BezierCurve", "name": "Hose",
+         "points": [[600, 300], [620, 280], [640, 320], [660, 300], [680, 280], [700, 320],
+                    [720, 300]]},
+        {"type": "Frame", "name": "M2", "x": 10, "y": 380, "width": 190, "height": 100,
+         "visualizations": ["Dlg_Motor"],
+         "parameters": {"Dlg_Motor": {"inst": "PLC_PRG.fbM2"}}},
+        {"type": "Button", "name": "OpenM1", "x": 210, "y": 380, "width": 120, "height": 48,
+         "text": "M1",
+         "access": {"None": "visible", "Operator": "operable", "Service": "invisible"},
+         "actions": [{"kind": "open_dialog", "dialog": "Dlg_Motor",
+                      "parameters": {"inst": "PLC_PRG.fbM1"}}]},
+        {"type": "Button", "name": "Login", "x": 340, "y": 380, "width": 120, "height": 48,
+         "text": "Login", "actions": [{"kind": "user_management"}]},
+        {"type": "Button", "name": "Logout", "x": 470, "y": 380, "width": 120, "height": 48,
+         "text": "Logout", "actions": [{"kind": "user_management", "dialog": "logout"}]},
+        {"type": "Image", "name": "Pic", "x": 600, "y": 410, "width": 48, "height": 48,
+         "actions": [{"kind": "execute_st", "code": "PLC_PRG.xStart := TRUE;"}]},
+    ]}, timeout=300.0)
+    assert [e["type"] for e in made["elements"]] == [
+        "AlarmBanner", "AlarmTable", "Trend", "Meter", "BarDisplay", "Label", "Slider",
+        "Polygon", "Polyline", "BezierCurve", "Frame", "Button", "Button", "Button", "Image"]
+    await _ok(ipc, "trend.write", {"trend": "Trend_Level", "task": "MainTask", "variables": [
+        {"variable": "PLC_PRG.rLevel", "description": "Level", "color": "#1F77B4"}]})
+    seen = dict((e["name"], e) for e in (await _ok(ipc, "visu.elements", {
+        "visu": "Visu_Main", "detail": True}))["elements"])
+    assert seen["Vessel"]["points"] == octagon and len(seen["Hose"]["points"]) == 7
+    assert seen["Pipe"]["points"] == [[560, 340], [600, 340], [600, 400]]
+    assert seen["LevelMeter"]["variable"] == "PLC_PRG.rLevel"
+    assert seen["LevelBar"]["variable"] == "PLC_PRG.rLevel"
+    assert (seen["Alarms"]["x"], seen["Alarms"]["width"]) == (10, 460)
+    assert seen["OpenM1"]["access"] == {"None": "visible", "Operator": "operable",
+                                        "Maintenance": "operable", "Service": "invisible"}
+    assert "access" not in seen["Login"]
+    refs = dict((p["path"], p["value"]) for p in (await _ok(ipc, "visu.element_properties", {
+        "visu": "Visu_Main", "element": "M2", "contains": "References"}))["properties"])
+    assert refs["References.Dlg_Motor.inst"] == "PLC_PRG.fbM2"
+    trend = dict((p["path"], p["value"]) for p in (await _ok(ipc, "visu.element_properties", {
+        "visu": "Visu_Main", "element": "LevelTrend", "contains": "Trend recording"}))["properties"])
+    assert trend["Trend recording"] == "Trend_Level"
+
+    count = len(made["elements"])
+    for spec, needle in (
+            ({"type": "Button", "name": "B9", "access": {"Nope": "visible"}},
+             "there is no user group 'Nope'"),
+            ({"type": "Button", "name": "B9", "access": {"Operator": "sometimes"}},
+             "is one of invisible, operable, visible"),
+            ({"type": "Frame", "name": "F9", "visualizations": ["Dlg_Motor"],
+              "parameters": {"Dlg_Motor": {"nope": "PLC_PRG.fbM1"}}},
+             "has no parameter nope of Dlg_Motor. It has: Dlg_Motor.inst"),
+            ({"type": "Button", "name": "F9", "parameters": {"Dlg_Motor": {"inst": "x"}}},
+             "applies to a Frame"),
+            ({"type": "BezierCurve", "name": "C9",
+              "points": [[0, 0], [1, 1], [2, 2], [3, 3], [4, 4], [5, 5]]}, "4, 7, 10"),
+            ({"type": "Polygon", "name": "P9", "points": [[0, 0], [1, 1]]}, "at least 3 points"),
+            ({"type": "Line", "name": "L9", "points": [[0, 0], [1, 1], [2, 2]]}, "has 2 points"),
+            ({"type": "Button", "name": "B9", "actions": [{"kind": "user_management",
+                                                         "dialog": "everything"}]},
+             "'dialog' is one of"),
+            ({"type": "Hologram", "name": "H9"}, "unknown type")):
+        await _refused(ipc, "visu.add_elements", {"visu": "Visu_Main", "elements": [
+            {"type": "Rectangle", "name": "Before"}, spec]}, needle)
+        assert (await _ok(ipc, "visu.elements", {"visu": "Visu_Main"}))["count"] == count
+    await _refused(ipc, "visu.set_properties", {"visu": "Visu_Main", "elements": [
+        {"element": "Vessel", "points": octagon[:5]}]}, "cannot be changed by script")
+
+    # The first visualization became the start page and is gone: the build
+    # says so until another one is named.
+    built = await _ok(ipc, "build.build", {}, timeout=300.0)
+    assert built["errors"] == 2, [m["text"] for m in built["messages"]]
+    assert all("Visu_First" in m["text"] for m in built["messages"]
+               if m["severity"] == "error"), [m["text"] for m in built["messages"]]
+    await _ok(ipc, "visu.set_settings", {"start_visu": "Visu_Main"})
+    built = await _ok(ipc, "build.build", {}, timeout=300.0)
+    assert built["errors"] == 0, [m["text"] for m in built["messages"]
+                                  if m["severity"] == "error"]
+
+    # The compiler uses the parameter: a variable that is not there fails.
+    await _ok(ipc, "visu.add_elements", {"visu": "Visu_Main", "elements": [
+        {"type": "Button", "name": "OpenBad", "x": 660, "y": 410, "width": 48, "height": 48,
+         "actions": [{"kind": "open_dialog", "dialog": "Dlg_Motor",
+                      "parameters": {"inst": "PLC_PRG.fbNone"}}]}]})
+    broken = await _ok(ipc, "build.build", {}, timeout=300.0)
+    assert broken["errors"] >= 1
+    assert any("PLC_PRG.fbNone" in m["text"] for m in broken["messages"]
+               if m["severity"] == "error"), broken["messages"]
+    await _ok(ipc, "visu.remove_elements", {"visu": "Visu_Main", "elements": ["OpenBad"]})
+
+    # ---- the page at the size of the panel, as CODESYS draws it --------------
+    await _ok(ipc, "visu.set_page", {"visu": "Visu_Main", "width": 800, "height": 480,
+                                     "background": [217, 217, 217]})
+    png = os.path.join(folder, "main.png")
+    shot = await _ok(ipc, "visu.screenshot", {"visu": "Visu_Main", "path": png})
+    assert _png_size(png) == (800, 480) == (shot["page_width"], shot["page_height"])
+    assert os.path.getsize(png) > 5000              # alarm table, trend and meter are drawn
+    os.remove(png)
+    back = await _ok(ipc, "visu.set_page", {"visu": "Visu_Main", "size": "auto",
+                                            "background": "none"})
+    assert back["page"]["size"] == "auto" and back["page"]["background"] is None
+    assert back["page"]["width"] == 801                     # the banner is 800 wide
+    await _ok(ipc, "visu.set_page", {"visu": "Visu_Main", "width": 800, "height": 480,
+                                     "background": "#D9D9D9"})
+
+    # ---- all of it is in the saved project ----------------------------------
+    assert (await _ok(ipc, "build.build", {}, timeout=300.0))["errors"] == 0
+    await _ok(ipc, "project.save", {}, timeout=60.0)
+    await _ok(ipc, "project.close", {})
+    await _ok(ipc, "project.open", {"path": scratch_project}, timeout=120.0)
+    kept = await _ok(ipc, "visu.page", {"visu": "Dlg_Motor"})
+    assert (kept["width"], kept["height"], kept["usage"], kept["background"],
+            kept["interface"]) == (380, 200, "dialog", "#D9D9D9", interface)
+    kept = await _ok(ipc, "visu.page", {"visu": "Visu_Main"})
+    assert (kept["width"], kept["height"], kept["size"], kept["background"]) == (
+        800, 480, "fixed", "#D9D9D9")
+    card = dict((e["name"], e) for e in (await _ok(ipc, "visu.elements", {
+        "visu": "Dlg_Motor", "detail": True}))["elements"])
+    assert card["Card"]["radius"] == 20 and card["Speed"]["wrap"] == "wrap"
+    seen = dict((e["name"], e) for e in (await _ok(ipc, "visu.elements", {
+        "visu": "Visu_Main", "detail": True}))["elements"])
+    assert seen["OpenM1"]["access"]["Service"] == "invisible"
+    assert seen["Vessel"]["points"] == octagon
+    assert sorted(e["type"] for e in seen.values()) == sorted([
+        "AlarmBanner", "AlarmTable", "Trend", "Meter", "BarDisplay", "Label", "Slider",
+        "Polygon", "Polyline", "BezierCurve", "Frame", "Button", "Button", "Button", "Image"])
+    assert [g["name"] for g in (await _ok(ipc, "visu.settings", {}))["user_groups"]] == [
+        "Operator", "Maintenance", "Service"]
+
+    # ---- and it runs ---------------------------------------------------------
+    built = await _ok(ipc, "build.build", {}, timeout=300.0)
+    assert built["errors"] == 0, [m["text"] for m in built["messages"]]
+    await _ok(ipc, "device.set_communication", {"simulation": True})
+    await _ok(ipc, "online.login", {}, timeout=240.0)
+    try:
+        await _ok(ipc, "online.start", {})
+        await asyncio.sleep(1.0)
+        first = (await _ok(ipc, "online.read", {"expression": "PLC_PRG.i"}))["values"]["PLC_PRG.i"]
+        await asyncio.sleep(1.0)
+        second = (await _ok(ipc, "online.read", {"expression": "PLC_PRG.i"}))["values"]["PLC_PRG.i"]
+        assert first != second
+        await _ok(ipc, "online.stop", {})
+    finally:
+        await ipc.call("online.logout", {}, timeout_s=60.0)
+    await _ok(ipc, "device.set_communication", {"simulation": False})
+    await _ok(ipc, "project.close", {"discard_changes": True})
+
+
+@pytest.mark.asyncio
+async def test_hmi_design_check_and_symbols(ipc: IpcClient, scratch_project: str,
+                                            templates_dir: str):
+    """The design check reads a visualization back and finds what is wrong
+    on it, with the variables looked up in the project. The symbols are
+    drawn as native elements. A CODESYS without visualization scripting
+    answers with its one message, and the symbol set works there too."""
+    import json
+    from mcptoolkit_for_codesys.tools import REGISTRY, ToolContext
+    ctx = ToolContext(ipc=ipc, install=None, manager=None)
+
+    async def tool(name, args):
+        return json.loads(await REGISTRY.get(name).handler(ctx, args))
+
+    await _ok(ipc, "project.create_standard", {
+        "path": scratch_project, "overwrite": True, "templates_dir": templates_dir,
+        "discard_changes": True,
+    }, timeout=120.0)
+    await _ok(ipc, "device.update", {"type": 4096, "id": "0000 0004"}, timeout=180.0)
+
+    # Needs no CODESYS at all: the symbols and a screen description.
+    pump = (await tool("codesys.hmi.symbols", {
+        "action": "elements", "symbol": "pump_centrifugal", "x": 400, "y": 200, "size": 64,
+        "name": "P101", "state_variable": "PLC_PRG.xRun"}))["data"]
+    assert [e["name"] for e in pump["elements"]] == ["P101__1", "P101__2", "P101__3"]
+    described = (await tool("codesys.hmi.check", {"screen": {"pages": [
+        {"name": "Main", "title": "Main"}]}}))["data"]
+    assert described["score"] == 100
+
+    info = await ipc.call("visu.info", {}, timeout_s=60.0)
+    if info.status != "ok":
+        answer = await tool("codesys.hmi.check", {"visu": "Visu_Main"})
+        assert answer["status"] == "error" and answer["error_kind"] == "NotAvailable", answer
+        assert answer["error"].startswith(
+            "codesys.hmi.check with `visu` needs the visualization scripting of CODESYS")
+        assert "Nothing was changed" in answer["error"]
+        await _ok(ipc, "project.close", {"discard_changes": True})
+        return
+
+    await _ok(ipc, "pou.set_text", {
+        "target": "PLC_PRG",
+        "declaration": ("PROGRAM PLC_PRG\nVAR\n\ti : INT;\n\trLevel : REAL;\n"
+                        "\txRun, xHigh, xStart : BOOL;\n\txIn AT %IX0.0 : BOOL;\n"
+                        "END_VAR\nVAR CONSTANT\n\tcMax : INT := 5;\nEND_VAR"),
+        "implementation": "i := i + 1;",
+    })
+    grey = {"size": 14, "color": "#1A1A1A"}
+    await _ok(ipc, "visu.create", {"name": "Visu_Main", "elements": [
+        {"type": "Rectangle", "name": "Level", "x": 16, "y": 16, "width": 160, "height": 32,
+         "text": "%.1f %%", "text_variable": "PLC_PRG.rLevel", "font": grey,
+         "fill_color": "#FFFFFF", "frame_color": "#5A5A5A"},
+        {"type": "Rectangle", "name": "Count", "x": 16, "y": 64, "width": 160, "height": 32,
+         "text": "%d pcs", "text_variable": "PLC_PRG.iCuont", "font": grey,
+         "fill_color": "#FFFFFF", "frame_color": "#5A5A5A"},
+        {"type": "Rectangle", "name": "Wrong", "x": 16, "y": 112, "width": 160, "height": 32,
+         "text": "%d l", "text_variable": "PLC_PRG.rLevel", "font": grey,
+         "fill_color": "#FFFFFF", "frame_color": "#5A5A5A"},
+        {"type": "Rectangle", "name": "High", "x": 200, "y": 16, "width": 48, "height": 48,
+         "fill_color": "#BFBFBF", "frame_color": "#5A5A5A",
+         "alarm_variable": "PLC_PRG.xHigh", "alarm_fill_color": "#D32F2F"},
+        {"type": "Ellipse", "name": "Lamp1", "x": 200, "y": 80, "width": 48, "height": 48,
+         "fill_color": "#00C000", "frame_color": "#5A5A5A"},
+        {"type": "Button", "name": "Jog", "x": 16, "y": 200, "width": 96, "height": 48,
+         "text": "Jog", "color": "#F2F2F2", "font": grey, "tap_variable": "PLC_PRG.xIn"},
+        {"type": "Button", "name": "Tiny", "x": 128, "y": 200, "width": 30, "height": 20,
+         "text": "Go", "color": "#F2F2F2", "font": grey, "tap_variable": "PLC_PRG.xStart"},
+    ] + pump["elements"]})
+    await _ok(ipc, "visu.set_page", {"visu": "Visu_Main", "width": 800, "height": 480,
+                                     "background": "#D9D9D9"})
+
+    # The read brings what the check needs: the alarm colours.
+    seen = dict((e["name"], e) for e in (await _ok(ipc, "visu.elements", {
+        "visu": "Visu_Main", "detail": True}))["elements"])
+    assert seen["High"]["alarm_fill_color"] == "#D32F2F"
+    assert seen["P101__1"]["alarm_fill_color"] == "#FFFFFF"
+    assert seen["P101__1"]["alarm_variable"] == "PLC_PRG.xRun"
+    assert seen["P101__2"]["points"] == pump["elements"][1]["points"]
+
+    out = (await tool("codesys.hmi.check", {"visu": "Visu_Main", "greyscale": True}))["data"]
+    assert out["checked"] == "visualization" and out["elements"] == 10
+    assert out["page"] == {"width": 800, "height": 480, "background": "#D9D9D9"}
+    found = {}
+    for finding in out["findings"]:
+        found.setdefault(finding["rule"], []).append(finding)
+    assert "PLC_PRG declares no variable iCuont" in found["B3"][0]["message"]
+    assert found["B3"][0]["severity"] == "error" and found["B3"][0]["element"] == "Count"
+    assert any("REAL shown with %d" in f["message"] and f["element"] == "Wrong"
+               for f in found["B3"])
+    assert "is an input" in found["B4"][0]["message"] and found["B4"][0]["element"] == "Jog"
+    assert [f["element"] for f in found["C1"]] == ["Lamp1"]
+    assert [f["element"] for f in found["A1"]] == ["High"]
+    assert [f["element"] for f in found["C6"]] == ["P101__1"]
+    assert [(f["element"], f["severity"]) for f in found["T1"]] == [("Tiny", "error")]
+    assert "N4" in found
+    assert "L2" not in found and "T6" not in found and "T4" not in found
+    assert out["passed"] is False and out["score"] < 70
+    assert "B3" in out["rules_run"] and "B4" in out["rules_run"]
+    assert out["greyscale_svg"].startswith("<svg")
+
+    # A waiver with a reason sets the finding apart; nothing was changed.
+    waived = (await tool("codesys.hmi.check", {"visu": "Visu_Main", "waive": [
+        {"rule": "C1", "reason": "customer standard"}]}))["data"]
+    assert "C1" not in [f["rule"] for f in waived["findings"]]
+    assert [w["rule"] for w in waived["waived"]] == ["C1"]
+    assert (await _ok(ipc, "visu.elements", {"visu": "Visu_Main"}))["count"] == 10
+
+    missing = await tool("codesys.hmi.check", {"visu": "Nope"})
+    assert missing["status"] == "error" and "No visualization named" in missing["error"]
+    await _ok(ipc, "project.close", {"discard_changes": True})
+
+
+def _png_pixels(path: str) -> tuple[int, int, int, list[bytearray]]:
+    """(width, height, bytes per pixel, rows) of an 8 bit RGB or RGBA PNG
+    that is not interlaced: what a browser and CODESYS write."""
+    import struct
+    import zlib
+    data = Path(path).read_bytes()
+    assert data[:8] == b"\x89PNG\r\n\x1a\n", path
+    at, packed, head = 8, b"", None
+    while at < len(data):
+        size, kind = struct.unpack(">I4s", data[at:at + 8])
+        body = data[at + 8:at + 8 + size]
+        if kind == b"IHDR":
+            head = struct.unpack(">IIBBBBB", body)
+        elif kind == b"IDAT":
+            packed += body
+        at += 12 + size
+    width, height, depth, colour, _c, _f, interlace = head
+    assert depth == 8 and colour in (2, 6) and interlace == 0, head
+    bpp = 3 if colour == 2 else 4
+    raw = zlib.decompress(packed)
+    stride = width * bpp
+    rows, before = [], bytearray(stride)
+    for y in range(height):
+        start = y * (stride + 1)
+        kind = raw[start]
+        row = bytearray(raw[start + 1:start + 1 + stride])
+        if kind == 1:
+            for i in range(bpp, stride):
+                row[i] = (row[i] + row[i - bpp]) & 255
+        elif kind == 2:
+            for i in range(stride):
+                row[i] = (row[i] + before[i]) & 255
+        elif kind == 3:
+            for i in range(stride):
+                left = row[i - bpp] if i >= bpp else 0
+                row[i] = (row[i] + ((left + before[i]) >> 1)) & 255
+        elif kind == 4:
+            for i in range(stride):
+                a = row[i - bpp] if i >= bpp else 0
+                b = before[i]
+                c = before[i - bpp] if i >= bpp else 0
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                row[i] = (row[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        rows.append(row)
+        before = row
+    return width, height, bpp, rows
+
+
+def _png_spread(path: str) -> tuple[int, float]:
+    """How many colours a picture has, and the share of the most common
+    one, over every eighth pixel. A picture that shows nothing has one
+    colour, whatever its size."""
+    _w, _h, bpp, rows = _png_pixels(path)
+    seen: dict[bytes, int] = {}
+    for row in rows[::8]:
+        for i in range(0, len(row) - bpp + 1, bpp * 8):
+            key = bytes(row[i:i + 3])
+            seen[key] = seen.get(key, 0) + 1
+    total = sum(seen.values())
+    return len(seen), max(seen.values()) / float(total)
+
+
+def _png_difference(one: str, other: str) -> tuple[int, int, int, int] | None:
+    """The box (x0, y0, x1, y1) around the pixels that differ, or None."""
+    w, h, bpp, a = _png_pixels(one)
+    w2, h2, bpp2, b = _png_pixels(other)
+    assert (w, h, bpp) == (w2, h2, bpp2)
+    box = None
+    for y in range(h):
+        if a[y] == b[y]:
+            continue
+        ra, rb = a[y], b[y]
+        xs = [i // bpp for i in range(w * bpp) if ra[i] != rb[i]]
+        x0, x1 = min(xs), max(xs)
+        box = (x0, y, x1, y) if box is None else (
+            min(box[0], x0), box[1], max(box[2], x1), y)
+    return box
+
+
+@pytest.mark.asyncio
+async def test_hmi_build_templates_and_simulation(ipc: IpcClient, scratch_project: str,
+                                                  templates_dir: str, tmp_path):
+    """The ten templates are built for a demo program on three panels, one
+    of them portrait: no compile error, every element read back equal to
+    the plan, a picture of every page. A build that does not compile is
+    taken back and the pages that were there stay. The alarms CODESYS holds
+    after the build are read and compared with the plan.
+
+    In simulation a value, a state and an alarm are written, and what the
+    page then shows is worked out HERE: the variables are read from the
+    running application, the host's own model (live.state) says what each
+    element shows, and a browser draws that model (live.svg). It is not a
+    picture CODESYS draws of the running page: the simulation has no
+    visualization client. The alarm counts are those of the helper
+    program. The acknowledge variable is written and read; that the alarm
+    manager acknowledges is not observed. Without a browser the picture
+    part does not run, and the test ends as skipped to say so.
+
+    A CODESYS without visualization scripting gets one message from the
+    build, and the two tools that need none work."""
+    import json
+    import os
+    import shutil
+    from mcptoolkit_for_codesys.hmi import live, sheet, templates
+    from mcptoolkit_for_codesys.tools import REGISTRY, ToolContext
+    ctx = ToolContext(ipc=ipc, install=None, manager=None)
+
+    async def tool(name, args):
+        return json.loads(await REGISTRY.get(name).handler(ctx, args))
+
+    shots = Path(os.environ.get("MCPTOOLKIT_HMI_SHOTS") or str(tmp_path / "shots"))
+    shots.mkdir(parents=True, exist_ok=True)
+
+    await _ok(ipc, "project.create_standard", {
+        "path": scratch_project, "overwrite": True, "templates_dir": templates_dir,
+        "discard_changes": True,
+    }, timeout=120.0)
+    await _ok(ipc, "device.update", {"type": 4096, "id": "0000 0004"}, timeout=180.0)
+    demo = templates.demo_program()
+    await _ok(ipc, "pou.set_text", {"target": "PLC_PRG", "declaration": demo["declaration"],
+                                    "implementation": demo["implementation"]})
+
+    # ---- the tools that need no visualization scripting ----------------------
+    listed = (await tool("codesys.hmi.template", {}))["data"]
+    assert [t["name"] for t in listed["templates"]] == list(templates.NAMES)
+    proposal = await tool("codesys.hmi.scaffold", {"panel": "1024x600"})
+    assert proposal["status"] == "ok", proposal
+    assert proposal["data"]["read"] == ["PLC_PRG"]
+    assert proposal["data"]["model"]["machine"]["start"] == "PLC_PRG.xStart"
+    assert proposal["data"]["problems"] == [] and proposal["data"]["check"]["errors"] == []
+    assert "Nothing was built" in proposal["data"]["note"]
+
+    info = await ipc.call("visu.info", {}, timeout_s=60.0)
+    if info.status != "ok":
+        answer = await tool("codesys.hmi.build", {
+            "screen": templates.describe("overview", "800x480")["description"]})
+        assert answer["status"] == "error" and answer["error_kind"] == "NotAvailable"
+        assert answer["error"].startswith(
+            "codesys.hmi.build needs the visualization scripting of CODESYS")
+        assert "Nothing was changed" in answer["error"]
+        dry = await tool("codesys.hmi.build", {"dry_run": True, "screen": templates.describe(
+            "overview", "800x480")["description"]})
+        assert dry["status"] == "ok" and dry["data"]["dry_run"] is True
+        tree = json.dumps(await _ok(ipc, "project.tree", {}))
+        assert "PRG_HMI" not in tree and "Overview" not in tree
+        await _ok(ipc, "project.close", {"discard_changes": True})
+        return
+
+    # ---- every template on three panels --------------------------------------
+    for panel in ("800x480", "480x800", "1280x800"):
+        width, height = (int(n) for n in panel.split("x"))
+        described = templates.describe("all", panel)
+        folder = tmp_path / panel
+        built = await tool("codesys.hmi.build", {"screen": described["description"],
+                                                 "render_dir": str(folder)})
+        assert built["status"] == "ok", json.dumps(built)[:3000]
+        data = built["data"]
+        assert data["compile"]["errors"] == 0 and data["read_back"] == "equal"
+        drawn = {row["page"]: row for row in data["renders"]}
+        for name in templates.NAMES:
+            page = templates.describe(name, panel)["description"]["pages"][0]["name"]
+            assert drawn[page]["drawn_by"] == "codesys", drawn[page]
+            assert _png_size(drawn[page]["path"]) == (width, height)
+            # Something is drawn: several colours, and none fills the page.
+            colours, share = _png_spread(drawn[page]["path"])
+            assert colours >= 4 and share < 0.97, (page, panel, colours, share)
+            shutil.copyfile(drawn[page]["path"], str(shots / ("%s_%s.png" % (name, panel))))
+        for page in ("Dlg_Confirm", "Menu"):
+            if page in drawn:
+                shutil.copyfile(drawn[page]["path"], str(shots / ("%s_%s.png" % (page, panel))))
+    names = [v["name"] for v in (await _ok(ipc, "visu.list", {}))["visualizations"]]
+    assert not [n for n in names if n.endswith("_hmi_before")], names
+    assert (await _ok(ipc, "visu.settings", {}))["manager"]["start_visu"] == "Overview"
+
+    # ---- a build that does not compile is taken back -------------------------
+    async def top_width():
+        rows = (await _ok(ipc, "visu.elements", {"visu": "Overview"}))["elements"]
+        return [e["width"] for e in rows if e["name"] == "frame__top"][0], len(rows)
+    before = await top_width()
+    assert before[0] == 1280
+    await _ok(ipc, "pou.set_text", {"target": "PLC_PRG", "implementation":
+                                    demo["implementation"] + "\nrLevel := ;\n"})
+    failed = await tool("codesys.hmi.build", {
+        "screen": templates.describe("overview", "800x480")["description"]})
+    assert failed["status"] == "error" and failed["error_kind"] == "CompileFailed", failed
+    assert "taken back" in failed["error"]
+    assert await top_width() == before
+    names = [v["name"] for v in (await _ok(ipc, "visu.list", {}))["visualizations"]]
+    assert not [n for n in names if n.endswith("_hmi_before")], names
+    assert "PRG_HMI.iAlarms" in json.dumps((await _ok(ipc, "visu.elements", {
+        "visu": "Overview", "detail": True}))["elements"])
+    await _ok(ipc, "pou.set_text", {"target": "PLC_PRG",
+                                    "implementation": demo["implementation"]})
+    again = await _ok(ipc, "build.build", {}, timeout=300.0)
+    assert again["errors"] == 0, [m["text"] for m in again["messages"]]
+
+    await _ok(ipc, "project.close", {"discard_changes": True})
+
+    # ---- it runs: a value, a state and an alarm on the page ------------------
+    # In a project of its own, without a trend recording. The trend storage
+    # of CODESYS V3.5 SP22 sometimes stops a simulated application at start
+    # with an exception of its own (six starts of twelve here), and CODESYS
+    # then waits in a dialog that nobody answers.
+    await _ok(ipc, "project.create_standard", {
+        "path": str(Path(scratch_project).with_name("HmiSimulated.project")), "overwrite": True,
+        "templates_dir": templates_dir, "discard_changes": True}, timeout=120.0)
+    await _ok(ipc, "device.update", {"type": 4096, "id": "0000 0004"}, timeout=180.0)
+    await _ok(ipc, "pou.set_text", {"target": "PLC_PRG", "declaration": demo["declaration"],
+                                    "implementation": demo["implementation"]})
+    small = await tool("codesys.hmi.build", {"screen": templates.describe(
+        ["overview", "unit", "alarms"], "1280x800")["description"]})
+    assert small["status"] == "ok", json.dumps(small)[:3000]
+    assert "trends" not in [s["step"] for s in small["data"]["steps"]]
+    # The alarms as CODESYS holds them, against the description: the class,
+    # the kind, the condition with its limit included, the pending time.
+    from mcptoolkit_for_codesys.hmi import plan as hmi_plan
+    wanted = hmi_plan.make(templates.describe(
+        ["overview", "unit", "alarms"], "1280x800")["description"])["alarms"]
+    held = {g["name"]: {str(a["id"]): a for a in g["alarms"]}
+            for g in (await _ok(ipc, "alarm.read", {}))["groups"]}
+    compared = 0
+    for group in wanted["groups"]:
+        for alarm in group["alarms"]:
+            got = held[group["group"]][str(alarm["id"])]
+            assert got["class"].split(".")[-1] == alarm["class"], got
+            assert got["message"] == alarm["message"], got
+            if alarm["type"] in ("upper_limit", "lower_limit"):
+                sign = ">=" if alarm["type"] == "upper_limit" else "<="
+                assert alarm["inclusive"] is True
+                left, _sign, right = got["condition"].partition(" %s " % sign)
+                assert left == alarm["expression"] and float(right) == float(alarm["limit"]), got
+            else:
+                assert alarm["expression"] in got["condition"], got
+            if alarm.get("min_pending_time"):
+                assert got["min_pending_time"].upper() == alarm["min_pending_time"].upper(), got
+            compared += 1
+    assert compared >= 3, compared
+    elements = (await _ok(ipc, "visu.elements", {"visu": "Overview", "detail": True}))["elements"]
+    by_name = {e["name"]: e for e in elements}
+    watched = live.variables(elements)
+    browser = sheet.find_browser()
+
+    def box_of(el, dy=0):
+        if el.get("points"):
+            xs = [p[0] for p in el["points"]]
+            ys = [p[1] for p in el["points"]]
+            return [min(xs), min(ys) + dy, max(xs), max(ys) + dy]
+        return [el["x"], el["y"] + dy, el["x"] + el["width"], el["y"] + el["height"] + dy]
+
+    async def shown(label):
+        values = (await _ok(ipc, "online.read", {"expressions": watched}))["values"]
+        state = {row["name"]: row for row in live.state(elements, values)}
+        picture = live.svg(elements, values, "Overview")
+        path = None
+        if browser:
+            path = str(shots / ("live_%s_1280x800.png" % label))
+            sheet.render_png(picture, path, 1280, 800)
+        return {"values": values, "state": state, "svg": picture, "png": path}
+
+    def changed(a, b):
+        """The names that show differently, and the box around them."""
+        names = [n for n in a["state"] if a["state"][n] != b["state"][n]]
+        boxes = []
+        for n in names:
+            for side in (a, b):
+                boxes.append(box_of(by_name[n], side["state"][n].get("dy") or 0))
+        box = [min(r[0] for r in boxes), min(r[1] for r in boxes),
+               max(r[2] for r in boxes), max(r[3] for r in boxes)]
+        return names, box
+
+    def picture_differs(a, b):
+        names, box = changed(a, b)
+        assert names and a["svg"] != b["svg"]
+        if browser:
+            found = _png_difference(a["png"], b["png"])
+            assert found is not None
+            assert box[0] - 4 <= found[0] and found[2] <= box[2] + 4, (found, box)
+            assert box[1] - 4 <= found[1] and found[3] <= box[3] + 4, (found, box)
+        return names
+
+    async def write(name, value):
+        await _ok(ipc, "online.write", {"expression": name, "value": value})
+
+    async def number(name):
+        value = (await _ok(ipc, "online.read", {"expression": name}))["values"][name]
+        return int(str(value).split("#")[-1])
+
+    await _ok(ipc, "device.set_communication", {"simulation": True})
+    await _ok(ipc, "online.login", {}, timeout=240.0)
+    try:
+        await _ok(ipc, "online.start", {}, timeout=120.0)
+        await asyncio.sleep(2.0)
+        rest = await shown("rest")
+        assert rest["state"]["ai2__value"]["text"] == "20.0 m3/h"
+        assert rest["state"]["line__st2_off"]["visible"] is True
+        assert rest["state"]["line__st2_on"]["visible"] is False
+        assert rest["state"]["frame__alarm1"]["visible"] is False
+        assert rest["state"]["frame__alarm_count"]["visible"] is False
+        assert rest["state"]["ai1__pointer"]["visible"] is True
+
+        # A value: the number and the moving pointer of the flow.
+        await write("PLC_PRG.rFlow", 33.3)
+        await asyncio.sleep(1.5)
+        value = await shown("value")
+        assert value["state"]["ai2__value"]["text"] == "33.3 m3/h"
+        track = by_name["ai2__track"]
+        length = track["height"]
+        assert value["state"]["ai2__pointer"]["dy"] == -round(length * 33.3 / 50.0)
+        names = picture_differs(rest, value)
+        assert set(names) >= {"ai2__value", "ai2__pointer", "line__st2_value"}
+        assert all(n.startswith(("ai2__", "line__st2_")) for n in names), names
+
+        # A state: pump 1 runs, in a word and in a brighter fill.
+        await write("PLC_PRG.xPump1Run", True)
+        await asyncio.sleep(1.5)
+        state = await shown("state")
+        assert state["state"]["line__st2_on"]["visible"] is True
+        assert state["state"]["line__st2_on"]["text"] == "Run"
+        assert state["state"]["line__st2_off"]["visible"] is False
+        assert state["state"]["line__st2_sym_1"]["alarm"] is True
+        names = picture_differs(value, state)
+        assert all(n.startswith("line__st2_") for n in names), names
+
+        # An alarm: raised.
+        await write("PLC_PRG.rLevel", 95.0)
+        await asyncio.sleep(3.0)
+        alarm = await shown("alarm")
+        assert await number("PRG_HMI.iAlarms") == 2          # very high and high
+        assert await number("PRG_HMI.iAlarmTop") == 1
+        assert alarm["state"]["frame__alarm1"]["visible"] is True
+        assert alarm["state"]["frame__alarm1_n"]["text"] == "1"
+        assert alarm["state"]["frame__alarm_count"]["text"] == "2"
+        assert alarm["state"]["ai1__alarm1"]["visible"] is True
+        assert alarm["state"]["ai1__pointer"]["visible"] is False
+        assert alarm["state"]["ai1__value"]["text"] == "95.0 %"
+        names = picture_differs(state, alarm)
+        assert {"frame__alarm1", "frame__alarm_count", "ai1__alarm1"} <= set(names)
+
+        # Acknowledged: the button sets the variable the alarm table of
+        # CODESYS acknowledges by. The table itself runs in a visualization
+        # client, and the simulation has none, so what is checked here is
+        # the path up to the table: the button, the variable, the table.
+        ack = {e["name"]: e for e in (await _ok(ipc, "visu.elements", {
+            "visu": "Alarms", "detail": True}))["elements"]}
+        assert ack["alarms__ack_all"]["tap_variable"] == "PRG_HMI.xAckVisible"
+        assert ack["alarms__ack"]["tap_variable"] == "PRG_HMI.xAckSelected"
+        table = dict((row["path"], row["value"]) for row in (await _ok(
+            ipc, "visu.element_properties", {
+                "visu": "Alarms", "element": "alarms__table",
+                "contains": "Control variables"}))["properties"])
+        assert table["Control variables.Acknowledge all visible"] == "PRG_HMI.xAckVisible"
+        assert table["Control variables.Acknowledge selected"] == "PRG_HMI.xAckSelected"
+        await write("PRG_HMI.xAckVisible", True)
+        got = (await _ok(ipc, "online.read", {"expression": "PRG_HMI.xAckVisible"}))["values"]
+        assert got["PRG_HMI.xAckVisible"] == "TRUE"
+        await write("PRG_HMI.xAckVisible", False)
+        assert await number("PRG_HMI.iAlarms") == 2          # still there: not cleared
+
+        # Cleared.
+        await write("PLC_PRG.rLevel", 50.0)
+        await asyncio.sleep(3.0)
+        clear = await shown("cleared")
+        assert await number("PRG_HMI.iAlarms") == 0
+        assert await number("PRG_HMI.iAlarmTop") == 0
+        assert clear["state"]["frame__alarm1"]["visible"] is False
+        assert clear["state"]["ai1__pointer"]["visible"] is True
+        assert clear["state"] == state["state"]
+        await _ok(ipc, "online.stop", {})
+    finally:
+        await ipc.call("online.logout", {}, timeout_s=60.0)
+    await _ok(ipc, "device.set_communication", {"simulation": False})
+    await _ok(ipc, "project.close", {"discard_changes": True})
+    if not browser:
+        pytest.skip("Everything but the pictures of the running page passed. They need "
+                    "Edge or Chrome, and none was found.")
+
+
+@pytest.mark.asyncio
+async def test_hmi_process_diagram_faceplate_by_type_rebuild_and_adopt(
+        ipc: IpcClient, scratch_project: str, templates_dir: str, tmp_path):
+    """A process diagram of a tank with two pumps is built and drawn by
+    CODESYS, and one faceplate dialog serves both pumps. A build without a
+    change changes nothing. After one built element was changed by hand
+    and one was added by hand, a build stops by default, leaves the widget
+    with `keep`, and makes it again with `overwrite`; the element added by
+    hand is on the page after each. A page that no build made is not
+    replaced. A page drawn by hand is read into a description and built
+    back equal. A CODESYS without visualization scripting gets one message
+    from each tool."""
+    import json
+    import os
+    import shutil
+    from mcptoolkit_for_codesys.hmi import examples, rebuild
+    from mcptoolkit_for_codesys.tools import REGISTRY, ToolContext
+    ctx = ToolContext(ipc=ipc, install=None, manager=None)
+
+    async def tool(name, args):
+        return json.loads(await REGISTRY.get(name).handler(ctx, args))
+
+    shots = Path(os.environ.get("MCPTOOLKIT_HMI_SHOTS") or str(tmp_path / "shots"))
+    shots.mkdir(parents=True, exist_ok=True)
+    project = Path(scratch_project).with_name("HmiProcess.project")
+    record = Path(rebuild.sidecar_path(str(project)))
+    if record.exists():
+        record.unlink()
+
+    await _ok(ipc, "project.create_standard", {
+        "path": str(project), "overwrite": True, "templates_dir": templates_dir,
+        "discard_changes": True}, timeout=120.0)
+    await _ok(ipc, "device.update", {"type": 4096, "id": "0000 0004"}, timeout=180.0)
+    example = (await tool("codesys.hmi.template", {"template": "process",
+                                                   "panel": "1280x800"}))["data"]
+    assert example["check"]["errors"] == [], example["check"]
+    for part in ("function_block", "program"):
+        await _ok(ipc, "pou.create", example["code"][part])
+    await _ok(ipc, "task.add_call", {"task": "MainTask", "pou": examples.PROGRAM})
+    screen = example["screen"]
+
+    info = await ipc.call("visu.info", {}, timeout_s=60.0)
+    if info.status != "ok":
+        for name, args in (("codesys.hmi.build", {"screen": screen}),
+                           ("codesys.hmi.adopt", {"visu": "Process"}),
+                           ("codesys.hmi.check", {"visu": "Process"})):
+            answer = await tool(name, args)
+            assert answer["status"] == "error" and answer["error_kind"] == "NotAvailable"
+            assert answer["error"].startswith(name), answer
+            assert ("needs the visualization scripting of CODESYS, which this CODESYS "
+                    "does not have") in answer["error"], answer
+            assert "Nothing was changed" in answer["error"]
+        dry = await tool("codesys.hmi.build", {"dry_run": True, "screen": screen})
+        assert dry["status"] == "ok" and dry["data"]["dry_run"] is True
+        assert [p["name"] for p in dry["data"]["plan"]["pages"]] == [
+            "Pump_Confirm", "Pump", "Process"]
+        assert not record.exists()
+        await _ok(ipc, "project.close", {"discard_changes": True})
+        return
+
+    async def rows_of(visu):
+        got = await _ok(ipc, "visu.elements", {"visu": visu, "detail": True})
+        return [dict((k, v) for k, v in row.items() if k != "id") for row in got["elements"]]
+
+    async def names():
+        return sorted(v["name"] for v in (await _ok(ipc, "visu.list", {}))["visualizations"])
+
+    # ---- the process page and the faceplate, on two panels -------------------
+    for panel in ("800x480", "1280x800"):
+        width, height = (int(n) for n in panel.split("x"))
+        described = (await tool("codesys.hmi.template", {"template": "process",
+                                                         "panel": panel}))["data"]["screen"]
+        built = await tool("codesys.hmi.build", {"screen": described,
+                                                 "render_dir": str(tmp_path / panel)})
+        assert built["status"] == "ok", json.dumps(built)[:4000]
+        data = built["data"]
+        assert data["compile"]["errors"] == 0 and data["read_back"] == "equal"
+        assert data["record"] == str(record) and record.exists()
+        drawn = {row["page"]: row for row in data["renders"]}
+        assert drawn["Process"]["drawn_by"] == "codesys", drawn["Process"]
+        assert _png_size(drawn["Process"]["path"]) == (width, height)
+        for page in ("Process", "Pump", "Pump_Confirm"):
+            shutil.copyfile(drawn[page]["path"], str(shots / ("process_%s_%s.png" % (page, panel))))
+    assert [(p["name"], p["change"]) for p in data["pages"]] == [
+        ("Pump_Confirm", "made again"), ("Pump", "made again"), ("Process", "made again")]
+    assert not [n for n in await names() if n.endswith("_hmi_before")]
+
+    # ---- one faceplate serves both pumps -------------------------------------
+    assert [n for n in await names() if n.startswith("Pump")] == ["Pump", "Pump_Confirm"]
+    face = await _ok(ipc, "visu.page", {"visu": "Pump"})
+    assert face["usage"] == "dialog" and "inst : FB_Pump" in face["interface"]
+    process_rows = {row["name"]: row for row in await rows_of("Process")}
+    for pump in ("P101", "P102"):
+        assert process_rows["pfd__%s_open" % pump]["actions"] == [["click", "open_dialog"]]
+        assert process_rows["pfd__%s_s1" % pump]["type"]
+    pump_rows = {row["name"]: row for row in await rows_of("Pump")}
+    assert pump_rows["state__s0_mark"]["alarm_variable"] == "inst.xRun"
+    assert pump_rows["current__value"]["text_variable"] == "inst.rCurrent"
+    assert pump_rows["why__sum_blocked"]["text"] == "Start is blocked"
+    assert "inst.xLevelLow" in pump_rows["why__sum_blocked"]["invisible_variable"]
+    assert pump_rows["cmd__b1"]["actions"] == [["click", "open_dialog"]]     # Stop asks first
+    # Without a type there is one dialog for each pump, and the plan says so.
+    loose = examples.station("1280x800", typed=False)["description"]
+    dry = (await tool("codesys.hmi.build", {"dry_run": True, "screen": loose}))["data"]
+    assert [p["name"] for p in dry["plan"]["pages"] if p["name"].startswith("Pump")] == [
+        "Pump_fbP101", "Pump_fbP102"]
+    assert any("one dialog was made for each instance" in note for note in dry["plan"]["notes"])
+    # An instance of another type is refused before anything is changed.
+    wrong = json.loads(json.dumps(screen))
+    wrong["pages"][0]["widgets"][0]["items"][4]["instance"] = "PRG_Station.rLevel"
+    refused = await tool("codesys.hmi.build", {"screen": wrong})
+    assert refused["status"] == "error" and refused["error_kind"] == "VariablesNotResolved"
+    assert "is a REAL, and the faceplate Pump takes a FB_Pump" in json.dumps(refused)
+
+    # ---- it runs: both pumps through the one faceplate type -----------------
+    await _ok(ipc, "device.set_communication", {"simulation": True})
+    try:
+        await _ok(ipc, "online.login", {}, timeout=240.0)
+        await _ok(ipc, "online.start", {})
+        await asyncio.sleep(1.0)
+        await _ok(ipc, "online.write", {"expression": "PRG_Station.fbP101.iMode", "value": 0})
+        await _ok(ipc, "online.write", {"expression": "PRG_Station.fbP101.xStart",
+                                        "value": True})
+        await asyncio.sleep(1.0)
+        got = (await _ok(ipc, "online.read", {"expressions": [
+            "PRG_Station.fbP101.xRun", "PRG_Station.fbP102.xRun", "PRG_Station.xFlowing",
+            "PRG_HMI.iState"]}))["values"]
+        assert got["PRG_Station.fbP101.xRun"] == "TRUE"
+        assert got["PRG_Station.fbP102.xRun"] == "FALSE"
+        assert got["PRG_Station.xFlowing"] == "TRUE"
+        await _ok(ipc, "online.stop", {})
+    finally:
+        await ipc.call("online.logout", {}, timeout_s=60.0)
+    await _ok(ipc, "device.set_communication", {"simulation": False})
+
+    # ---- a build without a change changes nothing ----------------------------
+    before = {name: await rows_of(name) for name in ("Process", "Pump", "Pump_Confirm")}
+    again = await tool("codesys.hmi.build", {"screen": screen})
+    assert again["status"] == "ok", json.dumps(again)[:4000]
+    assert [p["change"] for p in again["data"]["pages"]] == ["none"] * 3
+    assert all("hand_edited" not in page and "hand_added" not in page
+               for page in again["data"]["rebuild"]["pages"])
+    assert {name: await rows_of(name) for name in before} == before
+
+    # ---- one element changed by hand, one added by hand ----------------------
+    await _ok(ipc, "visu.set_properties", {"visu": "Pump", "elements": [
+        {"element": "state__s0_label", "text": "Runs (by hand)"}]})
+    await _ok(ipc, "visu.add_elements", {"visu": "Pump", "elements": [
+        {"type": "Rectangle", "name": "MyNote", "x": 20, "y": 200, "width": 200, "height": 40,
+         "text": "Mine", "fill_color": "#D9D9D9", "frame_color": "#5A5A5A"}]})
+    by_hand = await rows_of("Pump")
+    changed = json.loads(json.dumps(screen))
+    changed["pages"][1]["widgets"][2]["label"] = "Motor current"
+
+    # fail, the default: nothing is changed, and the answer names the element.
+    stopped = await tool("codesys.hmi.build", {"screen": changed})
+    assert stopped["status"] == "error" and stopped["error_kind"] == "HandMade", stopped
+    assert "nothing was changed" in stopped["error"]
+    conflict = stopped["conflicts"][0]
+    assert conflict["page"] == "Pump"
+    assert conflict["hand_edited"] == [{"element": "state__s0_label", "widget": "state",
+                                        "what": "changed"}]
+    assert "state__s0_label (changed)" in conflict["problems"][0]
+    assert "keep" in stopped["fix"] and "overwrite" in stopped["fix"]
+    assert await rows_of("Pump") == by_hand
+    assert not [n for n in await names() if n.endswith("_hmi_before")]
+
+    # keep: the changed widget is made again, the edited one stays as it is.
+    kept = await tool("codesys.hmi.build", {"screen": changed, "on_conflict": "keep"})
+    assert kept["status"] == "ok", json.dumps(kept)[:4000]
+    report = [p for p in kept["data"]["rebuild"]["pages"] if p["page"] == "Pump"][0]
+    assert report["rebuilt"] == ["current"]
+    assert sorted(report["untouched"]) == ["cmd", "frame", "mode", "why"]
+    assert report["not_rebuilt"] == [{"widget": "state", "plan_changed": False,
+                                      "because": ["state__s0_label"]}]
+    assert report["hand_added"] == ["MyNote"]
+    assert [(p["name"], p["change"]) for p in kept["data"]["pages"]] == [
+        ("Pump_Confirm", "none"), ("Pump", "updated"), ("Process", "none")]
+    after_keep = {row["name"]: row for row in await rows_of("Pump")}
+    assert after_keep["state__s0_label"]["text"] == "Runs (by hand)"
+    assert after_keep["MyNote"] == [r for r in by_hand if r["name"] == "MyNote"][0]
+    assert after_keep["current__title"]["text"] == "Motor current"
+    # Everything but the rebuilt widget is as it was, element for element.
+    assert [r for r in await rows_of("Pump") if not r["name"].startswith("current__")] == [
+        r for r in by_hand if not r["name"].startswith("current__")]
+    assert not [n for n in await names() if n.endswith("_hmi_before")]
+    # The edit is still reported at the next build, and still a reason to stop.
+    stopped = await tool("codesys.hmi.build", {"screen": changed})
+    assert stopped["status"] == "error" and stopped["error_kind"] == "HandMade"
+    assert stopped["conflicts"][0]["hand_edited"][0]["element"] == "state__s0_label"
+
+    # overwrite: the edited widget is made again; what was added by hand stays.
+    over = await tool("codesys.hmi.build", {"screen": changed, "on_conflict": "overwrite"})
+    assert over["status"] == "ok", json.dumps(over)[:4000]
+    report = [p for p in over["data"]["rebuild"]["pages"] if p["page"] == "Pump"][0]
+    assert report["rebuilt"] == ["state"] and report["hand_added"] == ["MyNote"]
+    assert report["hand_edited"][0]["element"] == "state__s0_label"
+    after_over = {row["name"]: row for row in await rows_of("Pump")}
+    assert after_over["state__s0_label"]["text"] == "Running"
+    assert after_over["MyNote"] == after_keep["MyNote"]
+    # Now nothing is edited: the default passes, and still names the hand-made one.
+    clean = await tool("codesys.hmi.build", {"screen": changed})
+    assert clean["status"] == "ok", json.dumps(clean)[:4000]
+    report = [p for p in clean["data"]["rebuild"]["pages"] if p["page"] == "Pump"][0]
+    assert report["hand_added"] == ["MyNote"] and "hand_edited" not in report
+    assert [p["change"] for p in clean["data"]["pages"]] == ["none"] * 3
+    compiled = await _ok(ipc, "build.build", {}, timeout=300.0)
+    assert compiled["errors"] == 0, [m["text"] for m in compiled["messages"]]
+
+    # ---- an update that does not compile is taken back, with what is by hand --
+    program = example["code"]["program"]
+    standing = await rows_of("Pump")
+    recorded = record.read_text(encoding="utf-8")
+    await _ok(ipc, "pou.set_text", {"target": examples.PROGRAM, "implementation":
+                                    program["implementation"] + "\nrLevel := ;\n"})
+    other = json.loads(json.dumps(changed))
+    other["pages"][1]["widgets"][0]["title"] = "Condition"
+    broken = await tool("codesys.hmi.build", {"screen": other})
+    assert broken["status"] == "error" and broken["error_kind"] == "CompileFailed", broken
+    assert "taken back" in broken["error"]
+    assert await rows_of("Pump") == standing
+    assert record.read_text(encoding="utf-8") == recorded
+    assert not [n for n in await names() if n.endswith("_hmi_before")]
+    await _ok(ipc, "pou.set_text", {"target": examples.PROGRAM,
+                                    "implementation": program["implementation"]})
+    mended = await tool("codesys.hmi.build", {"screen": other})
+    assert mended["status"] == "ok", json.dumps(mended)[:4000]
+    report = [p for p in mended["data"]["rebuild"]["pages"] if p["page"] == "Pump"][0]
+    assert report["rebuilt"] == ["state"] and report["hand_added"] == ["MyNote"]
+    now = {row["name"]: row for row in await rows_of("Pump")}
+    assert now["state__title"]["text"] == "Condition" and now["MyNote"] == after_keep["MyNote"]
+
+    # ---- a page drawn by hand ------------------------------------------------
+    font = {"name": "Arial", "size": 16, "bold": True, "italic": False, "color": "#1A1A1A"}
+    hand = [
+        {"type": "Rectangle", "name": "Head", "x": 0, "y": 0, "width": 800, "height": 48,
+         "text": "Manual station", "fill_color": "#E6E6E6", "frame_color": "#BFBFBF",
+         "font": dict(font, size=20), "h_align": "left"},
+        {"type": "Rectangle", "name": "LevelText", "x": 40, "y": 80, "width": 220, "height": 40,
+         "text": "Level %.1f %%", "text_variable": "PRG_Station.rLevel", "font": font,
+         "fill_color": "#F2F2F2", "frame_color": "#5A5A5A", "h_align": "right"},
+        {"type": "Ellipse", "name": "Lamp", "x": 300, "y": 80, "width": 40, "height": 40,
+         "fill_color": "#BFBFBF", "frame_color": "#5A5A5A",
+         "alarm_variable": "PRG_Station.xRunning", "alarm_fill_color": "#FFFFFF",
+         "alarm_frame_color": "#5A5A5A"},
+        {"type": "Polygon", "name": "Arrow", "points": [[400, 80], [440, 100], [400, 120]],
+         "fill_color": "#808080", "frame_color": "#5A5A5A"},
+        {"type": "Line", "name": "Pipe", "points": [[40, 200], [400, 200]], "line_width": 3,
+         "frame_color": "#5A5A5A"},
+        {"type": "RoundedRectangle", "name": "Note", "x": 440, "y": 180, "width": 200,
+         "height": 60, "text": "Fault", "radius": 8, "fill_color": "#E6E6E6",
+         "frame_color": "#5A5A5A", "invisible_variable": "NOT PRG_Station.xFaulted"},
+        {"type": "Button", "name": "StartBtn", "x": 40, "y": 300, "width": 160, "height": 64,
+         "text": "Start", "font": font,
+         "actions": [{"kind": "execute_st", "code": "PRG_Station.xStart := TRUE;"}]},
+        {"type": "Rectangle", "name": "AutoSwitch", "x": 240, "y": 300, "width": 160,
+         "height": 64, "text": "Auto", "font": font, "fill_color": "#F2F2F2",
+         "frame_color": "#5A5A5A", "toggle_variable": "PRG_Station.xAuto"},
+    ]
+    await _ok(ipc, "visu.create", {"name": "Manual", "elements": hand})
+    await _ok(ipc, "visu.set_page", {"visu": "Manual", "width": 800, "height": 480})
+    drawn_by_hand = await rows_of("Manual")
+
+    # A build does not take it for its own, whatever the description says.
+    mine = {"panel": "800x480", "pages": [{"name": "Manual", "title": "Manual", "widgets": [
+        {"id": "t", "type": "text", "at": [1, 1, 2, 1], "text": "Not this one"}]}]}
+    for mode in ("fail", "keep"):
+        answer = await tool("codesys.hmi.build", {"screen": mine, "on_conflict": mode})
+        assert answer["status"] == "error" and answer["error_kind"] == "HandMade", answer
+        assert answer["conflicts"][0]["page"] == "Manual"
+        assert "may be yours" in answer["fix"]
+    assert await rows_of("Manual") == drawn_by_hand
+
+    # ---- adopt: read it into a description, and build it back equal ----------
+    adopted = await tool("codesys.hmi.adopt", {"visu": "Manual"})
+    assert adopted["status"] == "ok", adopted
+    got = adopted["data"]
+    Path(os.environ.get("T4_ADOPT_OUT") or str(tmp_path / "adopt.json")).write_text(
+        json.dumps({"adopted": got, "rows": drawn_by_hand}, indent=1), encoding="utf-8")
+    assert got["elements"] == len(hand) and "problems" not in got
+    page = got["screen"]["pages"][0]
+    assert [el["name"] for el in page["elements"]] == [el["name"] for el in hand]
+    assert got["screen"]["panel"] == {"width": 800, "height": 480}
+    lost = [(row["element"], row["what"]) for row in got["not_represented"]]
+    assert len(lost) == 1 and lost[0][0] == "StartBtn"
+    assert lost[0][1].startswith("its execute_st action on click: CODESYS does not let a "
+                                 "script read the code")
+    assert {"element": "LevelText", "widget": {"type": "value", "label": "Level", "value": {
+        "var": "PRG_Station.rLevel", "unit": "%", "decimals": 1}}} in got["suggestions"]
+    # The page has no alarm banner, and the design check says so. That is
+    # the page's own layout: the rule is waived with a reason, in the open.
+    assert [f["rule"] for f in got["check"]["errors"]] == ["N4"], got["check"]
+    assert any("N4" in note for note in got["notes"])
+    # What could not be read is added by hand, as the answer says.
+    back = json.loads(json.dumps(got["screen"]))
+    back["pages"][0]["waive"] = [{"rule": "N4", "reason": "A service page kept as it was "
+                                  "drawn. The alarm banner is on the Process page."}]
+    for el in back["pages"][0]["elements"]:
+        if el["name"] == "StartBtn":
+            el["actions"] = [{"kind": "execute_st", "code": "PRG_Station.xStart := TRUE;"}]
+    rebuilt = await tool("codesys.hmi.build", {"screen": back, "on_conflict": "overwrite"})
+    assert rebuilt["status"] == "ok", json.dumps(rebuilt)[:4000]
+    assert [(p["name"], p["change"]) for p in rebuilt["data"]["pages"]] == [
+        ("Manual", "replaced whole")]
+    assert rebuilt["data"]["not_described"] == ["Process", "Pump", "Pump_Confirm"]
+    assert await rows_of("Manual") == drawn_by_hand
+    state = await _ok(ipc, "visu.page", {"visu": "Manual"})
+    assert (state["width"], state["height"]) == (800, 480)
+    # Nothing of the earlier build was deleted.
+    assert [n for n in await names() if n in ("Process", "Pump", "Pump_Confirm")] == [
+        "Process", "Pump", "Pump_Confirm"]
+    assert not [n for n in await names() if n.endswith("_hmi_before")]
+    compiled = await _ok(ipc, "build.build", {}, timeout=300.0)
+    assert compiled["errors"] == 0, [m["text"] for m in compiled["messages"]]
+    await _ok(ipc, "project.close", {"discard_changes": True})
