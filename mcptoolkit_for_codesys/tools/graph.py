@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import uuid
 from typing import Any
 
 from . import REGISTRY, ToolContext, ToolSpec, error_envelope, format_result
-from .. import plcopen
+from .. import diagram_edit, plcopen
 
 _NOTE = (" Variables are declared in `declaration` (Structured Text, as in "
          "pou.set_text). With `overwrite` the diagram is replaced as a whole. "
@@ -137,7 +138,7 @@ def _take_back_unwaited(ctx: ToolContext, finish: dict[str, Any]) -> None:
 
 
 async def _send(ctx: ToolContext, args: dict[str, Any], xml: str, same, notes: list[str],
-                word: str) -> str:
+                word: str, check=None, added=None) -> str:
     """Write `xml`, and let the exact comparison decide whether it stays.
 
     Two commands, with no other command of this server between them:
@@ -150,6 +151,11 @@ async def _send(ctx: ToolContext, args: dict[str, Any], xml: str, same, notes: l
 
     When the second command never comes, the watcher takes the write back
     itself: before its next command, after a minute, or when it stops.
+
+    For a change of one part: `check` gets the held answer, with the native
+    export of the new program, and returns further differences. `added` gets
+    it too and returns what goes into the result. Such a write has no
+    keep_if_different.
     """
     # expect_digest: set by a revert from the review. The watcher writes
     # only over an object that still has this mark.
@@ -158,6 +164,8 @@ async def _send(ctx: ToolContext, args: dict[str, Any], xml: str, same, notes: l
     call["xml"] = xml
     token = uuid.uuid4().hex
     call["hold"] = token
+    if check is not None:
+        call["native"] = True
     finish: dict[str, Any] = {"token": token}
     if args.get("project_path"):
         finish["project_path"] = args["project_path"]
@@ -201,6 +209,8 @@ async def _send(ctx: ToolContext, args: dict[str, Any], xml: str, same, notes: l
         # flags. A continuous chart: every element and attribute.
         try:
             differences = list(same(xml, held.get("xml") or ""))
+            if check is not None:
+                differences.extend(check(held))
         except Exception as exc:  # a comparison that failed did not show them equal
             differences = ["The comparison failed (%s: %s)." % (type(exc).__name__, exc)]
         keep = keep_anyway or not differences
@@ -229,8 +239,10 @@ async def _send(ctx: ToolContext, args: dict[str, Any], xml: str, same, notes: l
         if done.status == "ok":
             state = (done.data or {}).get("state") or ""
             clean = bool((done.data or {}).get("clean"))
-            then = (" Change what differs and write again, or pass keep_if_different: true to "
-                    "keep what CODESYS makes of it." if clean else
+            then = ((" Change what differs and write again, or pass keep_if_different: true to "
+                     "keep what CODESYS makes of it." if check is None else
+                     " Change the operation, or make the change in the CODESYS editor.")
+                    if clean else
                     " The write could NOT be taken back cleanly: do what the last sentences "
                     "say before writing again.")
         else:
@@ -259,6 +271,8 @@ async def _send(ctx: ToolContext, args: dict[str, Any], xml: str, same, notes: l
         # What was written in another way than it was given.
         data["notes"] = notes
     data["same_as_sent"] = not differences
+    if added is not None:
+        data.update(added(held))
     if differences:
         data["warnings"] = list(data.get("warnings") or []) + [
             "CODESYS did not keep the %s exactly as it was sent. It was kept because "
@@ -699,7 +713,7 @@ REGISTRY.register(ToolSpec(
 async def _read(ctx: ToolContext, args: dict[str, Any]) -> str:
     args = dict(args or {})
     include_xml = bool(args.pop("include_xml", False))
-    result = await ctx.ipc.call("pou.read_diagram", args, timeout_s=120.0)
+    result = await ctx.ipc.call("pou.read_diagram", dict(args, _shown=True), timeout_s=120.0)
     if result.status != "ok":
         return format_result(result)
     data = result.data or {}
@@ -709,6 +723,9 @@ async def _read(ctx: ToolContext, args: dict[str, Any]) -> str:
         return error_envelope("ValidationError", str(exc))
     out: dict[str, Any] = {"path": data.get("path"), "declaration": data.get("declaration")}
     out.update(parsed)
+    if parsed.get("language") in ("LD", "FBD", "SFC", "CFC"):
+        with contextlib.suppress(plcopen.DiagramError):
+            out["fingerprint"] = diagram_edit.fingerprint(data.get("xml") or "", data.get("name"))
     if include_xml:
         out["xml"] = data.get("xml")
     return format_result({"status": "ok", "data": out})
@@ -759,8 +776,11 @@ REGISTRY.register(ToolSpec(
         "attribute for attribute, before it is returned. When the export holds "
         "anything the form does not, `editable` is false, there is no `chart` "
         "and `not_represented` says what. The elements, pages and marks "
-        "included, are listed in `networks` either way. `include_xml` adds the "
-        "PLCopenXML. Works by exporting the object; nothing is changed."
+        "included, are listed in `networks` either way. `fingerprint` is a mark "
+        "of the diagram as it is now: give it to codesys.pou.edit_diagram, "
+        "which changes one part of an LD, FBD or CFC and then refuses when the "
+        "diagram was changed in between. A network has its `number` there. "
+        "`include_xml` adds the PLCopenXML. Works by exporting the object; nothing is changed."
     ),
     input_schema={
         "type": "object", "required": ["target"],
@@ -770,4 +790,157 @@ REGISTRY.register(ToolSpec(
         "additionalProperties": False,
     },
     handler=_read,
+))
+
+
+async def _edit(ctx: ToolContext, args: dict[str, Any]) -> str:
+    """Change parts of a diagram: read it, change the export, write it
+    back held, and compare everything that no operation named."""
+    args = dict(args or {})
+    target, operations = args.get("target"), args.get("operations")
+    where = {"project_path": args["project_path"]} if args.get("project_path") else {}
+    read = await ctx.ipc.call("pou.read_diagram", dict(where, target=target, native=True,
+                                                       digest=True), timeout_s=120.0)
+    if read.status != "ok":
+        return format_result(read)
+    data = read.data or {}
+    xml, name, path = data.get("xml") or "", data.get("name"), data.get("path") or ""
+    if not data.get("native") or not data.get("digest"):
+        return error_envelope(
+            "WatcherTooOld",
+            "The CODESYS side runs an older version of the scripts, which cannot check that the "
+            "rest of a diagram stays as it is. Nothing was written. Restart CODESYS: "
+            "codesys.build.force_recompile restarts a CODESYS this server started. Otherwise ask "
+            "the user to close CODESYS and start it again through this server.")
+    if "/" not in path:
+        return error_envelope(
+            "ValidationError", "%s is not under an application or a folder. The import this uses "
+            "needs one to put the program in. Nothing was written." % path)
+    try:
+        mark = diagram_edit.fingerprint(xml, name)
+        if args.get("fingerprint") and args["fingerprint"] != mark:
+            return error_envelope(
+                "DiagramChanged",
+                "The diagram of %s is not the one this fingerprint was read from. Nothing was "
+                "written. Read it again with codesys.pou.read_diagram: numbers of networks and ids "
+                "of elements may have changed." % path, fingerprint=mark)
+        interfaces: dict[str, Any] = {}
+        names = diagram_edit.types_asked(xml, operations, name)
+        if names:
+            found = await ctx.ipc.call("pou.interface", dict(where, types=names), timeout_s=60.0)
+            if found.status == "ok":
+                interfaces = _interfaces((found.data or {}).get("types") or {})
+        before = diagram_edit.native_view(data["native"])
+        edited = diagram_edit.edit(xml, operations, name, data.get("declaration"), before, interfaces)
+    except diagram_edit.NotCarried as exc:
+        return error_envelope("DiagramNotCarried", str(exc))
+    except plcopen.DiagramError as exc:
+        return error_envelope("ValidationError", "%s Nothing was written." % str(exc).replace(
+            " Nothing was written.", ""))
+    if args.get("dry_run"):
+        out: dict[str, Any] = {"dry_run": True, "path": path, "language": edited.language,
+                               "plan": edited.plan, "fingerprint": mark}
+        if edited.notes:
+            out["notes"] = edited.notes
+        if edited.declaration is not None:
+            out["declaration"] = edited.declaration
+        return format_result({"status": "ok", "data": out})
+    send = dict(where, name=name, parent=path.rsplit("/", 1)[0], overwrite=True,
+                expect_digest=data["digest"])
+    if edited.declaration is not None:
+        send["declaration"] = edited.declaration
+
+    def check(held: dict[str, Any]) -> list[str]:
+        return diagram_edit.native_differences(
+            before, diagram_edit.native_view(held.get("native") or ""), edited)
+
+    def added(held: dict[str, Any]) -> dict[str, Any]:
+        # No fingerprint: CODESYS gives the elements other ids on import, so
+        # a caller has to read before it names one by its id again.
+        return {"language": edited.language, "done": edited.plan}
+
+    answer = await _send(ctx, send, edited.xml, edited.same, edited.notes, "change", check, added)
+    # Only the watcher's refusal to write over another diagram has this kind.
+    # The answer holds text of the program too, so its words say nothing.
+    if json.loads(answer).get("error_kind") == "DiagramChanged":
+        return error_envelope(
+            "DiagramChanged", "%s was changed while this ran. Nothing was written. Read it again "
+            "with codesys.pou.read_diagram." % path)
+    return answer
+
+
+_NUMBER = {"type": "integer", "minimum": 1}
+REGISTRY.register(ToolSpec(
+    name="codesys.pou.edit_diagram",
+    description=(
+        "Change parts of a program in ladder (LD), function block diagram (FBD) or continuous "
+        "function chart (CFC) and leave the rest as it is: other networks, comments, titles, "
+        "places, pins and the declaration. Read the program with pou.read_diagram first. "
+        "`operations` are done in order and written as one change, or not at all. "
+        "For all three: {op: bind, block, pin, to} puts a variable or a value on a pin of a box; "
+        "`block` is its instance or its id, `to` is as in the write tools ('xRun', 'NOT xStop', "
+        "'T#5S'), and null leaves the pin open. {op: bind, element, to} changes the variable of a "
+        "contact, a coil or a variable, by its id. {op: add_block, type, instance, inputs: {PIN: "
+        "value}, outputs: {PIN: variable}} adds a function block call and declares the instance "
+        "(declare: false leaves that out). In LD and FBD it gets a network of its own, at the end "
+        "or `at` a number, with `title` and `comment`; in LD the output that carries the rung "
+        "needs a variable, which becomes the coil, and a block that is not a standard one needs "
+        "`input` and `output`, the pins the rung runs through. "
+        "For LD and FBD: {op: add_network, content, at}, {op: replace_network, network, content}, "
+        "{op: delete_network, network}, {op: move_network, network, at}, {op: set_title, network, "
+        "title}, {op: set_comment, network, comment}. `content` is one rung of pou.write_ladder or "
+        "one network of pou.write_fbd. `network` and `at` count from 1, as the CODESYS editor and "
+        "`number` in pou.read_diagram do, and as the diagram stands when the operation runs: after "
+        "a delete the networks behind it have moved up. Ids of elements stay those of "
+        "pou.read_diagram through all operations. "
+        "For CFC: {op: add, chart, page, order} adds elements and wires in the form of "
+        "pou.write_cfc, below what is there unless they have x and y; {op: remove, element} takes "
+        "one out with its wires; {op: connect, from: 'ton1.Q', to: 'and1.In2', negate} wires a pin "
+        "and replaces the wire that was in it. Elements are named by id or by their name in "
+        "`chart`. New elements run last; `order` is another place in the run order. "
+        "`fingerprint` from pou.read_diagram makes the call fail with DiagramChanged when the "
+        "diagram is not the one that was read. `dry_run: true` returns the plan and writes "
+        "nothing. A write gives the elements new ids: read the diagram again before "
+        "the next one. After the import everything no operation names is compared with what was there, "
+        "also what the PLCopenXML export does not hold; "
+        "if anything differs, the change is taken back (DiagramNotKept). Programs with parts "
+        "CODESYS leaves out of its PLCopenXML export, such as a commented out network or a comment "
+        "at a variable, are refused before anything is written (DiagramNotCarried). SFC is not "
+        "changed in parts: use pou.write_sfc. Build afterwards. Tested on CODESYS V3.5 SP22, SP20 "
+        "and SP19."
+    ),
+    input_schema={
+        "type": "object", "required": ["target", "operations"],
+        "properties": {
+            "target": {"type": "string", "description": "Name or tree path of the program."},
+            "operations": {"type": "array", "minItems": 1, "items": {
+                "type": "object", "required": ["op"],
+                "properties": {
+                    "op": {"type": "string", "enum": list(diagram_edit.OPS)},
+                    "block": {"type": ["string", "integer"], "description": "Instance or id of a box."},
+                    "pin": {"type": "string"},
+                    "element": {"type": ["string", "integer"], "description": "Id of an element."},
+                    "to": {"description": "bind: a variable, a value or null. connect: the "
+                                          "element and pin the wire goes into."},
+                    "from": {"type": "string", "description": "connect: where the wire comes from."},
+                    "negate": {"type": "boolean"},
+                    "network": _NUMBER, "at": _NUMBER,
+                    "content": {"type": "object", "description": (
+                        "One rung of pou.write_ladder or one network of pou.write_fbd.")},
+                    "title": {"type": "string"}, "comment": {"type": "string"},
+                    "type": {"type": "string", "description": "add_block: the function block."},
+                    "instance": {"type": "string"},
+                    "inputs": {"type": "object"}, "outputs": {"type": "object"},
+                    "declare": {"type": "boolean", "default": True},
+                    "input": {"type": "string"}, "output": {"type": "string"},
+                    "chart": {"type": "object", "description": "As in pou.write_cfc, without pages."},
+                    "page": _NUMBER, "order": _NUMBER,
+                    "x": {"type": "integer", "minimum": 0}, "y": {"type": "integer", "minimum": 0}},
+                "additionalProperties": False}},
+            "fingerprint": {"type": "string", "description": "From pou.read_diagram."},
+            "dry_run": {"type": "boolean", "default": False},
+            "project_path": {"type": "string", "description": "Already-open project to target."}},
+        "additionalProperties": False,
+    },
+    handler=_edit,
 ))

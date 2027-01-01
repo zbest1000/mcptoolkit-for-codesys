@@ -188,7 +188,7 @@ class TestOnlineTest:
         assert out["all_passed"] is False
         assert out["cycles_run"] == 0
         assert out["cases"][0]["failures"] == [
-            {"step": 1, "expression": "P.x", "expected": True, "actual": "FALSE"}
+            {"step": 1, "expression": "P.x", "expected": True, "actual": "FALSE", "final": True}
         ]
 
     def test_case_expectations_do_not_replace_step_checks(self, online):
@@ -202,6 +202,56 @@ class TestOnlineTest:
         steps = [{"cycles": 0}, {"cycles": 0, "expect": {"P.x": False}}]
         out = online_h.op_test(_one_case({"P.x": True}, steps=steps))
         assert out["cases"][0]["failures"][0]["step"] == 2
+
+    @pytest.mark.parametrize("more", [{}, {"steps": []}])
+    def test_a_case_without_steps_is_checked_once(self, online, more):
+        oapp, reads = online({"P.x": "FALSE"}), []
+        oapp.read_value = lambda expr: reads.append(expr) or "FALSE"
+        case = dict({"reset": False, "cycles": 0, "expect": {"P.x": True}}, **more)
+        out = online_h.op_test({"cases": [case]})
+        assert reads == ["P.x"]
+        assert out["cases"][0]["failures"] == [
+            {"step": 1, "expression": "P.x", "expected": True, "actual": "FALSE"}]
+
+    def test_the_last_step_and_the_case_can_be_told_apart(self, online):
+        online({"P.x": "FALSE"})
+        out = online_h.op_test(_one_case(
+            {"P.x": True}, steps=[{"cycles": 0, "expect": {"P.x": True}}]))
+        assert [f.get("final") for f in out["cases"][0]["failures"]] == [None, True]
+
+    @pytest.mark.parametrize("case", [
+        {}, {"steps": [{"cycles": 1}]}, {"expect": {}}, {"steps": [{"expect": {}}], "expect": {}}])
+    def test_a_case_that_checks_nothing_is_refused(self, online, monkeypatch, case):
+        online({"P.x": "TRUE"})
+        ran = []
+        monkeypatch.setattr(online_h, "op_reset", lambda args: ran.append("reset"))
+        monkeypatch.setattr(online_h, "op_single_cycle", lambda args: ran.append("cycle"))
+        good = {"reset": False, "cycles": 1, "expect": {"P.x": True}}
+        with pytest.raises(RuntimeError, match=r"cases\[1\] has no 'expect'.*Nothing was run"):
+            online_h.op_test({"cases": [good, case]})
+        assert ran == []
+
+    @pytest.mark.parametrize("case", [
+        {"steps": [{"cycles": 10, "until": True}], "expect": {"P.x": True}},
+        {"steps": [{"cycles": 0, "expect": {"P.x": True}}, {"until": True, "expect": {}}]}])
+    def test_until_without_something_to_wait_for_is_refused(self, online, case):
+        online({"P.x": "TRUE"})
+        with pytest.raises(RuntimeError, match="'until'.*'expect' in the same step.*Nothing was run"):
+            online_h.op_test({"cases": [dict(case, reset=False)]})
+
+    def test_values_that_mean_nothing_may_stand_beside_steps(self, online):
+        online({"P.x": "TRUE"})
+        out = online_h.op_test({"cases": [{
+            "reset": False, "set": {}, "until": False,
+            "steps": [{"cycles": 0, "expect": {"P.x": True}}]}]})
+        assert out["all_passed"] is True
+
+    def test_the_schema_offers_no_default_that_is_refused_beside_steps(self):
+        case = REGISTRY.get("codesys.online.test").input_schema[
+            "properties"]["cases"]["items"]["properties"]
+        for key in ("set", "cycles", "until"):
+            assert "default" not in case[key]
+            assert "steps" in case[key]["description"]
 
     def test_large_whole_numbers(self, online):
         online({"G.n": "LINT#9007199254740993"})

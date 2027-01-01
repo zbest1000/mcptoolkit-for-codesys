@@ -1075,7 +1075,8 @@ class TestParentAndXml:
         out = run("read_diagram", ipc, {"target": "Lad", "include_xml": True})
         assert out["status"] == "ok" and out["data"]["xml"] == export
         # The watcher is not asked about include_xml: it always sends the file.
-        assert ipc.calls == [("pou.read_diagram", {"target": "Lad"})]
+        # `_shown` says that the answer shows the program to the caller.
+        assert ipc.calls == [("pou.read_diagram", {"target": "Lad", "_shown": True})]
         for args in ({"target": "Lad"}, {"target": "Lad", "include_xml": False}):
             out = run("read_diagram", Ipc(kept=export), args)
             assert out["status"] == "ok" and "xml" not in out["data"] and out["data"]["rungs"]

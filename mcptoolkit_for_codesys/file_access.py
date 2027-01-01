@@ -52,6 +52,13 @@ WRITES: frozenset[str] = frozenset({
     "codesys.hmi.symbols", "codesys.hmi.build",
 })
 
+# Tools that refuse a path that is not absolute. It is left as it is, so
+# that they still do: the folder this server runs in is nobody's choice.
+ABSOLUTE_ONLY: frozenset[str] = frozenset({
+    "codesys.project.export_xml", "codesys.project.mirror_export",
+    "codesys.library.create_repository", "codesys.system.install_package",
+})
+
 # Arguments that are not file paths although their name looks like one.
 NOT_FILE_ARGS: frozenset[tuple[str, str]] = frozenset({
     ("codesys.project.search", "path"),               # a glob on object paths
@@ -61,6 +68,13 @@ NOT_FILE_ARGS: frozenset[tuple[str, str]] = frozenset({
 
 def _norm(path: str | os.PathLike[str]) -> str:
     return os.path.normcase(os.path.abspath(os.path.expandvars(str(path))))
+
+
+def _full(path: str) -> str:
+    try:
+        return os.path.abspath(os.path.expandvars(path))
+    except (OSError, ValueError):
+        return path             # not a path at all: the tool says so
 
 
 def _inside(path: str, folder: str) -> bool:
@@ -147,6 +161,27 @@ class FileAccess:
                 if isinstance(item, str) and item:
                     found.append((name, item))
         return found
+
+    def resolved(self, tool: str, args: dict[str, Any] | None) -> dict[str, Any]:
+        """The arguments with every file path written out: variables such as
+        %TEMP% put in, and made absolute. The server checks this form and
+        hands the same one to the tool, so that no other file than the one
+        that was checked is reached."""
+        out = dict(args or {})
+
+        def full(value: Any) -> Any:
+            if not isinstance(value, str) or not value:
+                return value
+            if tool in ABSOLUTE_ONLY and not Path(os.path.expandvars(value)).is_absolute():
+                return value
+            return _full(value)
+        for name in FILE_ARGS.get(tool, ()):
+            value = out.get(name)
+            if isinstance(value, (list, tuple)):
+                out[name] = [full(v) for v in value]
+            elif value is not None:
+                out[name] = full(value)
+        return out
 
     def check(self, tool: str, args: dict[str, Any] | None) -> str | None:
         """Why this call is refused, or None."""

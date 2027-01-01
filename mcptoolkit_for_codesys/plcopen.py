@@ -3479,8 +3479,11 @@ def _cfc_ident(prefix: str, text: str, taken: set) -> str:
     return name
 
 
-def _cfc_read(content: ET.Element) -> tuple[dict[str, Any] | None, list[str]]:
+def _cfc_read(content: ET.Element, names: dict[str, str] | None = None
+              ) -> tuple[dict[str, Any] | None, list[str]]:
     """An exported chart in the form `cfc` takes, or None and why not.
+    `names` is filled with the id each element has in that form, and the
+    localId it stands for.
 
     The chart is returned only when writing it gives the same chart
     again: it is written and compared, element for element and attribute
@@ -3660,6 +3663,8 @@ def _cfc_read(content: ET.Element) -> tuple[dict[str, Any] | None, list[str]]:
     for k, item in enumerate(lists["comments"]):
         item["id"] = _cfc_ident("note", str(k + 1), taken)
     by_el = dict((i["_id"], i) for i in items)
+    if names is not None:
+        names.update((i["id"], i["_id"]) for i in items)
 
     # --- the pins of the boxes, in the words of the write form
     for item in lists["blocks"]:
@@ -4686,6 +4691,10 @@ def _parse(xml: str, name: str | None = None) -> dict[str, Any]:
             current = {"elements": []}
             networks.append(current)
         current["elements"].append(item)
+    if lang in ("LD", "FBD"):
+        # The number the editor shows. Empty networks are left out below.
+        for index, net in enumerate(networks):
+            net["number"] = index if ranged else index + 1
     out["networks"] = [n for n in networks if n["elements"] or n.get("title")]
     if lang in ("LD", "FBD"):
         form, notes = _write_form(content, lang)

@@ -39,7 +39,9 @@ def _default_workdir() -> Path:
     if env:
         return Path(env)
     tmp = os.environ.get("TEMP") or os.environ.get("TMP") or "."
-    return Path(tmp) / "mcptoolkit-for-codesys"
+    # Not the workdir of the user's own server: these tests switch the
+    # development op on.
+    return Path(tmp) / "mcptoolkit-for-codesys-live-tests"
 
 
 @pytest.fixture(scope="session")
@@ -56,6 +58,7 @@ def watcher(workdir: Path):
     spawn-cost (~60-90s) off most invocations. Use `codesys.shutdown` or kill
     the process manually to stop it.
     """
+    workdir.mkdir(parents=True, exist_ok=True)
     sp = int(os.environ.get("MCPTOOLKIT_SP", "22"))
     install = pick_install(prefer_sp=sp)
     mgr = WatcherManager(
@@ -63,9 +66,15 @@ def watcher(workdir: Path):
         watcher_script=find_watcher_script(),
         install=install,
         show_ide=os.environ.get("MCPTOOLKIT_HEADLESS") != "1",
+        ide_mode=os.environ.get("MCPTOOLKIT_IDE_MODE") or "online",
         startup_timeout_s=float(os.environ.get("MCPTOOLKIT_STARTUP_TIMEOUT", "180")),
     )
-    asyncio.run(mgr.ensure_started())
+    # The shared mode tests act as the person in the window, through the
+    # watcher's own development op. It is switched on for the CODESYS that is
+    # started here and for no other: no dev.flag is left in the workdir.
+    with pytest.MonkeyPatch.context() as only_here:
+        only_here.setenv("MCPTOOLKIT_DEV", "1")
+        asyncio.run(mgr.ensure_started())
     yield mgr
     # The dialog guard (started per-test below) runs in each test's loop; the
     # session manager itself is left running for adoption on the next run.

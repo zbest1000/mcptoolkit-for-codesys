@@ -5,12 +5,21 @@ CODESYS-side watcher. Runs INSIDE CODESYS.exe via:
     CODESYS.exe --profile="CODESYS V3.5 SP22" --runscript=watcher.py
                 --scriptargs="<workdir>"
 
+Two modes. In "online" mode (the default) this script never ends: it loops,
+and CODESYS keeps its window locked as long as a script runs. In "shared"
+mode the script returns and a timer goes on with the same work, so a person
+can use the window too. _shared.py holds that part and says why it is a
+timer. The environment variable MCPTOOLKIT_IDE_MODE chooses the mode at the
+start, the op bridge.set_mode changes it while CODESYS runs. The heartbeat
+always names the mode that really runs.
+
 IronPython 2.7. The CODESYS Scripting API is exposed as globals
 (`projects`, `system`, `online`, `device_repository`, ...). We access them
 through `_codesys_helpers` so they're easy to mock for offline syntax checks.
 
 Design rules (do not break):
-  - Run on the primary UI thread only. Yield via `system.delay(ms)`.
+  - Run on the primary UI thread only. Yield via `system.delay(ms)`. The
+    timer of the shared mode fires on that thread too.
   - Do NOT use System.Threading, ManualResetEvent, or any background thread.
   - Do NOT call `system.execute_on_primary_thread` — removed in SP21 P5.
   - Catch KeyboardInterrupt SEPARATELY from Exception; in IronPython 2.7
@@ -39,6 +48,7 @@ import _codesys_helpers as _codesys_helpers  # noqa: E402
 _codesys_helpers.register_injected(globals())
 
 import _registry  # noqa: E402
+import _shared  # noqa: E402
 
 
 # ----------------------------------------------------------------------------
@@ -95,6 +105,15 @@ _HEARTBEAT_PATH = None
 _HEARTBEAT_MIN_INTERVAL_S = 2.0  # throttle idle writes to avoid disk thrash
 _last_heartbeat_ts = 0.0
 
+# The mode that runs, the one that was asked for, and why the two differ.
+# Only this script sets them, at the moment the mode really changes, and the
+# heartbeat carries them: a switch that fails half-way cannot be reported as
+# done.
+MODES = ("online", "shared")
+_MODE = {"running": None, "asked": None, "since": 0.0, "problem": None}
+# What the last heartbeat said the watcher is doing.
+_DOING = {"state": "idle", "op": None, "deadline_s": None, "op_started_ts": None}
+
 
 def _init_heartbeat(workdir):
     global _HEARTBEAT_PATH
@@ -104,11 +123,14 @@ def _init_heartbeat(workdir):
 def _write_heartbeat(state, op=None, deadline_s=None, op_started_ts=None, force=False):
     """Write the heartbeat file (best-effort, never raises).
 
-    `state` is "idle" or "busy". When busy, `op`/`deadline_s`/`op_started_ts`
-    let the host respect the in-flight op's own deadline before declaring a
-    hang. Idle writes are throttled; busy/idle transitions force a write.
+    `state` is "idle" or "busy", and in shared mode also "held" (commands
+    wait because the person is in the way) or "stopped". When busy,
+    `op`/`deadline_s`/`op_started_ts` let the host respect the in-flight
+    op's own deadline before declaring a hang. Idle writes are throttled;
+    busy/idle transitions force a write.
     """
     global _last_heartbeat_ts
+    _DOING.update(state=state, op=op, deadline_s=deadline_s, op_started_ts=op_started_ts)
     if _HEARTBEAT_PATH is None:
         return
     now = time.time()
@@ -122,7 +144,18 @@ def _write_heartbeat(state, op=None, deadline_s=None, op_started_ts=None, force=
         "op": op,
         "deadline_s": deadline_s,
         "op_started_ts": op_started_ts,
+        "mode": _MODE["running"],
+        "mode_asked": _MODE["asked"],
+        "mode_since": _MODE["since"],
     }
+    if _MODE["problem"]:
+        record["mode_problem"] = _MODE["problem"]
+    if _HOST is not None and _HOST.active:
+        # The last time the person used the window. A dialog that opens
+        # after that, while a command runs, may be theirs.
+        record["person_ts"] = _HOST.person.last_input
+        if state == "held":
+            record["held"] = _HOST.held
     tmp = _HEARTBEAT_PATH + ".tmp"
     try:
         f = open(tmp, "wb")
@@ -447,7 +480,7 @@ def _shutdown(args):
     return {"shutting_down": True}
 
 
-def _install_prompt_suppression():
+def _install_prompt_suppression(quiet=False):
     """Choose what CODESYS does with a prompt raised during a scripted op.
 
     What the flags mean, from the API reference (this text used to say the
@@ -463,6 +496,9 @@ def _install_prompt_suppression():
     to report. With `--noUI` CODESYS confirms prompts with their defaults
     regardless of this setting.
 
+    In shared mode the setting only holds inside a script run, and a new
+    run does not take it over, so it is made again in each (_shared.py).
+
     The `Log*` flags record what was prompted. Best-effort, never fatal to
     startup.
     """
@@ -476,7 +512,8 @@ def _install_prompt_suppression():
         system.prompt_handling = (
             ph.ForwardSimplePrompts | ph.LogSimplePrompts | ph.LogMessageKeys
         )
-        log_info("prompt_handling set to " + str(system.prompt_handling))
+        if not quiet:
+            log_info("prompt_handling set to " + str(system.prompt_handling))
     except Exception:
         log_error("failed to set prompt_handling:\n" + traceback.format_exc())
 
@@ -617,7 +654,23 @@ def _dispatch(cmd):
             "elapsed_ms": int((time.time() - started) * 1000),
         }
 
-    refused = _plc_guard(op, args)
+    # Sent by a tool whose answer is the object itself: see Person.SHOWS.
+    shown = bool(args.get("_shown"))
+    if "_shown" in args:
+        args = dict(args)
+        del args["_shown"]
+
+    shared = _HOST is not None and _HOST.active
+    online = _codesys_helpers._INJECTED.get("online") if shared else None
+    if isinstance(online, _shared.OnlineShim):
+        online.begin_command()
+        online.checking = True
+        try:
+            refused = _plc_guard(op, args)
+        finally:
+            online.checking = False
+    else:
+        refused = _plc_guard(op, args)
     if refused is not None:
         refused.update({"id": cmd_id,
                         "elapsed_ms": int((time.time() - started) * 1000)})
@@ -648,6 +701,49 @@ def _dispatch(cmd):
     for text in unfinished:
         log_warn(text)
 
+    def run():
+        return _run_handler(cmd_id, op, fn, args, unfinished, started)
+
+    # After a switch to the online mode, what the person did before it is
+    # still looked after, until it was read and saved.
+    if not shared and (_HOST is None or not _HOST.person.concerned()):
+        return run()
+    person = _HOST.person
+    try:
+        person.check(op, args)
+        # Some ops need a running script: see _shared.RUN_OPS.
+        result = _HOST.runs.run(run) if shared and op in _shared.RUN_OPS else run()
+        if isinstance(online, _shared.OnlineShim) and result["status"] != "ok" \
+                and _shared.STALE in str(result.get("error") or "").lower():
+            # The object was fetched before a download the person made.
+            online.forget()
+            if op in _shared.ONLINE_READS:
+                result = run()
+        if result["status"] == "ok" and shown:
+            person.seen(op, args)
+        return result
+    except _registry.Refused as exc:
+        return _refused(cmd_id, exc, unfinished, started)
+    except Exception:
+        tb = traceback.format_exc()
+        log_error("op " + op + " could not be run:\n" + tb)
+        return {"id": cmd_id, "status": "error",
+                "data": {"unfinished_writes": unfinished} if unfinished else {},
+                "error": tb, "error_kind": "HandlerException",
+                "elapsed_ms": int((time.time() - started) * 1000)}
+
+
+def _refused(cmd_id, exc, unfinished, started):
+    data = dict(exc.data)
+    if unfinished:
+        data["unfinished_writes"] = unfinished
+    return {"id": cmd_id, "status": "error", "data": data,
+            "error": exc.message_text, "error_kind": exc.kind,
+            "elapsed_ms": int((time.time() - started) * 1000)}
+
+
+def _run_handler(cmd_id, op, fn, args, unfinished, started):
+    """Call the handler and wrap what it returns or raises."""
     try:
         data = fn(args)
         data = data if isinstance(data, dict) else {"value": data}
@@ -661,6 +757,8 @@ def _dispatch(cmd):
             "error_kind": None,
             "elapsed_ms": int((time.time() - started) * 1000),
         }
+    except _registry.Refused as exc:
+        return _refused(cmd_id, exc, unfinished, started)
     except Exception:
         tb = traceback.format_exc()
         log_error("op " + op + " raised:\n" + tb)
@@ -848,6 +946,8 @@ def _process_one(path, results_dir):
         except Exception:
             pass
         return
+    if _HOST is not None:
+        _HOST.begin_op()
     # Mark busy BEFORE dispatch so a handler that hangs (modal dialog, stuck
     # build) leaves a heartbeat the host can recognize: busy + op + deadline.
     _write_heartbeat(
@@ -857,11 +957,28 @@ def _process_one(path, results_dir):
         op_started_ts=time.time(),
         force=True,
     )
-    result = _dispatch(cmd)
-    # Coerce IronPython `long` / CLR types before encoding — Python's json
-    # can't serialize System.Int64 / IronPython long. Preempts the
-    # phobicdotno compile_messages bug.
-    safe_result = _codesys_helpers.coerce_for_json(result)
+    person = _HOST.person if _HOST is not None and (
+        _HOST.active or _HOST.person.concerned()) else None
+    if person is not None:
+        person.look()       # first of all: what comes next changes objects too
+    try:
+        result = _dispatch(cmd)
+        if person is not None:
+            person.settle()
+        # Coerce IronPython `long` / CLR types before encoding: Python's json
+        # can't serialize System.Int64 / IronPython long. Preempts the
+        # phobicdotno compile_messages bug.
+        safe_result = _codesys_helpers.coerce_for_json(result)
+    except Exception:
+        # The command file is gone, so without an answer the caller would
+        # wait until its time is over.
+        tb = traceback.format_exc()
+        log_error("op " + str(op_name) + " could not be answered:\n" + tb)
+        result = safe_result = {
+            "id": cmd_id, "status": "error", "data": {}, "error_kind": "HandlerException",
+            "error": "The command ran and its answer could not be made. Look at what it did "
+                     "before you send it again.\n" + _codesys_helpers.safe_text(tb),
+            "elapsed_ms": 0}
     result_path = os.path.join(results_dir, result_name)
     status = (result or {}).get("status", "unknown")
     elapsed = (result or {}).get("elapsed_ms", 0)
@@ -901,13 +1018,356 @@ def _process_one(path, results_dir):
             pass
 
 
-def main():
-    workdir = _read_workdir_from_args()
-    commands_dir = os.path.join(workdir, "commands")
-    results_dir = os.path.join(workdir, "results")
-    sentinel = os.path.join(workdir, _SENTINEL_NAME)
+# ----------------------------------------------------------------------------
+# The two modes
+# ----------------------------------------------------------------------------
 
-    for d in (commands_dir, results_dir):
+_HOST = None        # _shared.SharedHost, made by main()
+_WANT = None        # the mode bridge.set_mode asked for, until it is switched to
+_DIRS = {}
+
+
+def _mode_from_environment():
+    """(mode, problem). An unknown value is reported, and means online."""
+    raw = (os.environ.get("MCPTOOLKIT_IDE_MODE") or "online").strip().lower()
+    if raw in MODES:
+        return raw, None
+    return "online", "MCPTOOLKIT_IDE_MODE is '%s'. It is online or shared." % raw
+
+
+def _set_mode(mode, problem=None):
+    """Note and report the mode that runs from now on."""
+    _MODE.update(running=mode, since=time.time(), problem=problem)
+    log_info("mode: " + mode + ((" (" + problem + ")") if problem else ""))
+    _write_heartbeat("idle", force=True)
+
+
+def _mode_report():
+    return {"running": _MODE["running"], "asked_for": _MODE["asked"],
+            "since": _MODE["since"], "problem": _MODE["problem"],
+            "script_runs": _HOST.runs.count if _HOST is not None else 0,
+            "project": _open_project_path()}
+
+
+def _open_project_path():
+    try:
+        primary = _codesys_helpers.projects_obj().primary
+        return None if primary is None else str(primary.path)
+    except Exception:
+        return None
+
+
+def _unsaved_projects():
+    """The open projects with unsaved changes. One that does not say counts
+    as unsaved."""
+    out = []
+    for proj in _codesys_helpers.projects_obj().all:
+        try:
+            if getattr(proj, "library", False) or not proj.dirty:
+                continue
+        except Exception:
+            pass
+        out.append(proj)
+    return out
+
+
+@_registry.handler("bridge.mode")
+def _bridge_mode(args):
+    return _mode_report()
+
+
+@_registry.handler("bridge.set_mode")
+def _bridge_set_mode(args):
+    """Check whether the mode can be changed, and ask the main part for it.
+
+    The change itself comes after this command has been answered: see
+    _switch_from_loop and _shared_ended. The host waits for a heartbeat
+    that names the new mode.
+    """
+    global _WANT
+    mode = args.get("mode")
+    if mode not in MODES:
+        raise _registry.Refused("ValidationError", "'mode' is online or shared.")
+    data = {"from": _MODE["running"], "to": mode, "project": _open_project_path(),
+            "saved": []}
+    if mode == _MODE["running"]:
+        _MODE.update(asked=mode, problem=None)
+        data["already"] = True
+        return data
+    if mode == "shared":
+        problem = _HOST.problem()
+        if problem:
+            raise _registry.Refused("SharedNotPossible", problem)
+    else:
+        # The window is locked from then on, so what the person has not
+        # saved they can no longer save, and a CODESYS that hangs in this
+        # mode is restarted.
+        if time.time() - _HOST.person.last_key < 5.0:
+            raise _registry.Refused(
+                "PersonBusy", "The person is typing in the CODESYS window, and the online "
+                "mode would lock it. The mode was not changed. Ask them first.")
+        unsaved = _unsaved_projects()
+        if unsaved and not args.get("save"):
+            raise _registry.Refused(
+                "UnsavedChanges",
+                "The mode was not changed. There are unsaved changes, and the online mode "
+                "locks the CODESYS window, so the person could not save them there: %s. Ask "
+                "the user, then save with codesys.project.save or call this again with "
+                "save: true." % ", ".join(str(getattr(p, "path", "?")) for p in unsaved),
+                {"unsaved_projects": [str(getattr(p, "path", "?")) for p in unsaved]})
+        for proj in unsaved:
+            try:
+                proj.save()
+            except Exception as exc:
+                raise _registry.Refused(
+                    "SaveFailed", "The mode was not changed: %s could not be saved (%s)."
+                    % (getattr(proj, "path", "?"), _codesys_helpers.safe_text(exc)),
+                    {"saved": data["saved"]})
+            data["saved"].append(str(getattr(proj, "path", "?")))
+    data["unsaved_projects"] = [str(getattr(p, "path", "?")) for p in _unsaved_projects()]
+    data["changed_by_person"] = _HOST.person.unseen_names()
+    _MODE.update(asked=mode, problem=None)
+    _WANT = mode
+    # The host reads the heartbeat as soon as it has this answer. It must
+    # not find the reason an earlier switch failed.
+    _write_heartbeat(force=True, **dict(_DOING))
+    return data
+
+
+def _take_want():
+    global _WANT
+    want, _WANT = _WANT, None
+    return want
+
+
+def _stop_seen():
+    """None, or what the STOP sentinel asks for: "stop" or "quit"."""
+    sentinel = _DIRS["sentinel"]
+    if not os.path.exists(sentinel):
+        return None
+    how = "quit" if _sentinel_asks_to_quit(sentinel) else "stop"
+    log_info("STOP sentinel observed; exiting loop.")
+    try:
+        os.remove(sentinel)
+    except (IOError, OSError):
+        pass
+    return how
+
+
+def _run_pending(pending):
+    """Run the commands that wait. A change of mode comes before the rest."""
+    try:
+        for p in pending:
+            _process_one(p, _DIRS["results"])
+            if _WANT is not None:
+                break
+    finally:
+        # Back to idle once the batch drains, also after an error; force so
+        # the host sees the busy->idle transition immediately after a long op.
+        _write_heartbeat("idle", force=True)
+
+
+def _loop():
+    """The online mode. Returns what ended it: "stop", "quit" or "shared"."""
+    while not _SHUTDOWN_REQUESTED:
+        try:
+            how = _stop_seen()
+            if how:
+                return how
+            pending = _list_pending(_DIRS["commands"])
+            if pending:
+                _run_pending(pending)
+                if _take_want() == "shared":
+                    return "shared"
+                system.delay(_POLL_DELAY_MS)  # noqa: F821
+            else:
+                _write_heartbeat("idle")  # throttled
+                _registry.run_hooks(_registry.IDLE, (), log_error)
+                system.delay(_IDLE_DELAY_MS)  # noqa: F821
+        except KeyboardInterrupt:
+            log_warn("KeyboardInterrupt: exiting watcher.")
+            return "stop"
+        except Exception:
+            log_error("watcher loop exception:\n" + traceback.format_exc())
+            system.delay(500)  # noqa: F821
+    return "stop"
+
+
+def _loop_until_shared():
+    """The loop, until it ends or the shared mode has really started.
+
+    Runs inside a script. When the timer cannot be started the loop goes
+    on, and the heartbeat says why.
+    """
+    while True:
+        how = _loop()
+        if how != "shared":
+            return how
+        problem = _start_shared()
+        if problem is None:
+            return "shared"
+        _set_mode("online", problem)
+
+
+def _start_shared():
+    """Start the timer. Returns why it could not be, or None. The script has
+    to return after this: only then does CODESYS unlock the window."""
+    try:
+        problem = _HOST.problem()
+        if problem:
+            return problem
+        _codesys_helpers.before_text_write = _HOST.person.check_text
+        _codesys_helpers.person = _HOST.person
+        _HOST.person.begin()
+        _HOST.start()
+    except Exception as exc:
+        _stop_shared()
+        return "The timer could not be started (%s)." % _codesys_helpers.safe_text(exc)
+    _set_mode("shared")
+    return None
+
+
+def _stop_shared():
+    _HOST.suspend()
+    _codesys_helpers.person = None
+    # What they did last is still to be found, and still not written over.
+    person = _HOST.person
+    person.look()
+    _codesys_helpers.before_text_write = person.check_text if person.unseen else None
+
+
+def _shared_cycle():
+    """One turn of the shared mode. Returns what ends it, or None."""
+    how = _stop_seen()
+    if how:
+        return how
+    pending = _list_pending(_DIRS["commands"])
+    if pending:
+        _run_pending(pending)
+        if _take_want() == "online":
+            return "online"
+        if _SHUTDOWN_REQUESTED:
+            return "stop"
+    else:
+        _registry.run_hooks(_registry.IDLE, (), log_error)
+    return None
+
+
+def _shared_ended(how):
+    """Called from the Idle handler when the shared mode is to end.
+
+    For the online mode a new script run is started, and the loop runs in
+    it: this call does not return before the loop ends. The heartbeat names
+    the online mode from inside that run, so a run that does not start
+    leaves the shared mode running and says why.
+    """
+    if how == "online":
+        box = []
+
+        def online():
+            _stop_shared()
+            _set_mode("online")
+            box.append(_loop_until_shared())
+
+        problem = None
+        try:
+            _HOST.runs.run(online)
+        except Exception as exc:
+            problem = _codesys_helpers.safe_text(exc)
+            log_error("the online mode ended with an error:\n" + traceback.format_exc())
+        if not box:
+            why_not = _start_shared()
+            if why_not is None:
+                _set_mode("shared", "The online mode did not start: %s" % problem)
+                return
+            log_error("the shared mode could not go on either: " + why_not)
+            box.append("stop")
+        how = box[0]
+        if how == "shared":
+            return
+    _finish(how)
+
+
+def _finish(how):
+    """The watcher ends. "quit" closes CODESYS too."""
+    was_shared = _HOST.active
+    # Nothing a handler holds open outlives the watcher.
+    for text in _registry.run_hooks(_registry.STOPPING, (), log_error):
+        log_warn(text)
+    _HOST.close()
+    _codesys_helpers.before_text_write = _codesys_helpers.person = None
+    log_info("watcher exiting cleanly.")
+    if was_shared:
+        _write_heartbeat("stopped", force=True)
+        if how == "quit" and _unsaved_projects():
+            # system.exit asks nobody. In this mode the work may be the
+            # person's, who sits in front of the window.
+            log_warn("CODESYS is not closed: there are unsaved changes, and a person may "
+                     "be working in the window.")
+            return
+    if how == "quit":
+        # With the UI, CODESYS stays open after the script ends. The host that
+        # spawned it asked for it to go, so close it here instead of leaving
+        # the host to wait and then kill the process.
+        log_info("closing CODESYS at the host's request.")
+        try:
+            system.exit(0)  # noqa: F821
+        except Exception:
+            log_error("system.exit failed:\n" + traceback.format_exc())
+
+
+def _answer_unrun(path, kind, text):
+    """Take a command that waits and answer it without running it."""
+    cmd = _safe_read_json(path)
+    if cmd is None:
+        return
+    name = _safe_result_filename(cmd.get("id", "?"))
+    try:
+        os.remove(path)
+    except (IOError, OSError):
+        return
+    if name is None:
+        return
+    _write_log_line("warn", "not run: " + str(cmd.get("op")) + " (" + kind + ")")
+    try:
+        _atomic_write(os.path.join(_DIRS["results"], name), _json_payload({
+            "id": cmd.get("id"), "status": "error", "data": {}, "error": text,
+            "error_kind": kind, "elapsed_ms": 0}))
+    except Exception:
+        pass
+
+
+def _beat(force):
+    """The heartbeat of the shared mode, written from the timer."""
+    now = dict(_DOING)
+    if now["state"] != "busy":
+        now = {"state": "held" if _HOST.held else "idle"}
+    _write_heartbeat(force=force, **now)
+
+
+def _make_host():
+    global _HOST
+    names = globals()
+    runs = _shared.ScriptRuns(names, _HERE, lambda: _install_prompt_suppression(True))
+
+    def project_mark():
+        return _open_project_path() or ""
+
+    _HOST = _shared.SharedHost(
+        runs, _shared.Person(), _beat, lambda: _list_pending(_DIRS["commands"]),
+        _answer_unrun, _shared_cycle, _shared_ended,
+        lambda text: _write_log_line("error", text))
+    return _shared.OnlineShim(names.get("online"), runs, project_mark)
+
+
+def main():
+    global online
+    workdir = _read_workdir_from_args()
+    _DIRS.update(workdir=workdir, commands=os.path.join(workdir, "commands"),
+                 results=os.path.join(workdir, "results"),
+                 sentinel=os.path.join(workdir, _SENTINEL_NAME))
+
+    for d in (_DIRS["commands"], _DIRS["results"]):
         if not os.path.isdir(d):
             os.makedirs(d)
 
@@ -917,6 +1377,15 @@ def main():
     _install_prompt_suppression()
     _load_handler_modules()
     log_info("ops registered: " + ", ".join(_registry.names()))
+
+    shim = _make_host()
+    _MODE["asked"], problem = _mode_from_environment()
+    started = False
+    if _MODE["asked"] == "shared":
+        problem = _start_shared()
+        started = problem is None
+    if not started:
+        _set_mode("online", problem)
 
     try:
         _atomic_write(
@@ -932,50 +1401,14 @@ def main():
 
     _write_heartbeat("idle", force=True)
 
-    quit_ide = False
-    while not _SHUTDOWN_REQUESTED:
-        try:
-            if os.path.exists(sentinel):
-                quit_ide = _sentinel_asks_to_quit(sentinel)
-                log_info("STOP sentinel observed; exiting loop.")
-                try:
-                    os.remove(sentinel)
-                except (IOError, OSError):
-                    pass
-                break
-
-            pending = _list_pending(commands_dir)
-            if pending:
-                for p in pending:
-                    _process_one(p, results_dir)
-                # Back to idle once the batch drains; force so the host sees
-                # the busy->idle transition immediately after a long op.
-                _write_heartbeat("idle", force=True)
-                system.delay(_POLL_DELAY_MS)  # noqa: F821
-            else:
-                _write_heartbeat("idle")  # throttled
-                _registry.run_hooks(_registry.IDLE, (), log_error)
-                system.delay(_IDLE_DELAY_MS)  # noqa: F821
-        except KeyboardInterrupt:
-            log_warn("KeyboardInterrupt: exiting watcher.")
-            break
-        except Exception:
-            log_error("watcher loop exception:\n" + traceback.format_exc())
-            system.delay(500)  # noqa: F821
-
-    # Nothing a handler holds open outlives the watcher.
-    for text in _registry.run_hooks(_registry.STOPPING, (), log_error):
-        log_warn(text)
-    log_info("watcher exiting cleanly.")
-    if quit_ide:
-        # With the UI, CODESYS stays open after the script ends. The host that
-        # spawned it asked for it to go, so close it here instead of leaving
-        # the host to wait and then kill the process.
-        log_info("closing CODESYS at the host's request.")
-        try:
-            system.exit(0)  # noqa: F821
-        except Exception:
-            log_error("system.exit failed:\n" + traceback.format_exc())
+    if not started:
+        how = _loop_until_shared()
+        if how != "shared":
+            _finish(how)
+            return
+    # From here no script runs any more, and `online` of this one only works
+    # through the shim. The timer keeps this module alive.
+    online = shim
 
 
 main()

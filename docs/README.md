@@ -6,6 +6,7 @@ exists. Start here to understand how the system works.
 | Doc | What it covers |
 |---|---|
 | [concepts.md](concepts.md) | How the assistant, the server, and CODESYS fit together, and why it's built as two programs talking through a folder. Read this first. |
+| [shared-ide.md](shared-ide.md) | Working in the same CODESYS window as the assistant, switching between the two modes, and changing one part of a diagram. |
 | [dashboard.md](dashboard.md) | The workspace page: live status, project tree, code and diagram viewer, build problems, and the review list with accept, revert and pause. |
 | [reliability.md](reliability.md) | How the server keeps a GUI program running unattended: heartbeats, auto-recovery, IDE adoption, and the pop-up dialog guard. |
 | [configuration.md](configuration.md) | Every setting (command-line flags and environment variables) explained plainly, with when you'd use each. |

@@ -1,0 +1,699 @@
+<ExportFile>
+  <StructuredView Guid="{d9b2b2cc-ea99-4c3b-aa42-1e5c49e65b84}">
+<Single xml:space="preserve" Type="{3daac5e4-660e-42e4-9cea-3711b98bfb63}" Method="IArchivable">
+  <Null Name="Profile" />
+  <List2 Name="EntryList">
+    <Single Type="{6198ad31-4b98-445c-927f-3258a0e82fe3}" Method="IArchivable">
+      <Single Name="IsRoot" Type="bool">True</Single>
+      <Single Name="MetaObject" Type="{81297157-7ec9-45ce-845e-84cab2b88ade}" Method="IArchivable">
+        <Single Name="Guid" Type="System.Guid">e9fcf8f3-8463-409c-87a5-d61808795255</Single>
+        <Single Name="ParentGuid" Type="System.Guid">26f81cb7-7a7b-4e0d-b781-333c7c0256f9</Single>
+        <Single Name="Name" Type="string">T_cfc</Single>
+        <Dictionary Type="{2c41fa04-1834-41c1-816e-303c7aa2c05b}" Name="Properties">
+          <Entry>
+            <Key>
+              <Single Type="System.Guid">24568a24-c491-472c-a21f-ee5d33859fab</Single>
+            </Key>
+            <Value>
+              <Single Type="{24568a24-c491-472c-a21f-ee5d33859fab}" Method="IArchivable">
+                <Single Name="MemoryReserveForOnlineChange" Type="int">0</Single>
+                <Single Name="ExcludeFromBuild" Type="bool">False</Single>
+                <Single Name="External" Type="bool">False</Single>
+                <Single Name="EnableSystemCall" Type="bool">False</Single>
+                <Single Name="CompilerDefines" Type="string"></Single>
+                <Single Name="LinkAlways" Type="bool">False</Single>
+                <Array Name="Undefines" Type="string" />
+              </Single>
+            </Value>
+          </Entry>
+        </Dictionary>
+        <Single Name="TypeGuid" Type="System.Guid">6f9dac99-8de1-4efc-8465-68ac443b7d08</Single>
+        <Array Name="EmbeddedTypeGuids" Type="System.Guid">
+          <Single Type="System.Guid">a9ed5b7e-75c5-4651-af16-d2c27e98cb94</Single>
+          <Single Type="System.Guid">32d3375e-c010-41e2-9e43-b2fbf4f2b374</Single>
+        </Array>
+        <Single Name="Timestamp" Type="long">639343755073414390</Single>
+      </Single>
+      <Single Name="Object" Type="{6f9dac99-8de1-4efc-8465-68ac443b7d08}" Method="IArchivable">
+        <Single Name="SpecialFunc" Type="{0db3d7bb-cde0-4416-9a7b-ce49a0124323}">None</Single>
+        <Single Name="Implementation" Type="{32d3375e-c010-41e2-9e43-b2fbf4f2b374}" Method="IArchivable">
+          <Single Name="Items" Type="{cd57ba20-558b-4b98-96c1-73c6000c3087}" Method="IArchivable">
+            <List2 Name="InnerList">
+              <Single Type="{5ae2e111-ecff-4a21-b647-2d4da63f8db7}" Method="IArchivable">
+                <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                <Null Name="ElementGroupId" />
+                <Single Name="SourcePinId" Type="long">52</Single>
+                <Single Name="DestPinId" Type="long">69</Single>
+                <Single Name="Id" Type="long">71</Single>
+              </Single>
+              <Single Type="{5ae2e111-ecff-4a21-b647-2d4da63f8db7}" Method="IArchivable">
+                <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                <Null Name="ElementGroupId" />
+                <Single Name="SourcePinId" Type="long">51</Single>
+                <Single Name="DestPinId" Type="long">46</Single>
+                <Single Name="Id" Type="long">67</Single>
+              </Single>
+              <Single Type="{5ae2e111-ecff-4a21-b647-2d4da63f8db7}" Method="IArchivable">
+                <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                <Null Name="ElementGroupId" />
+                <Single Name="SourcePinId" Type="long">64</Single>
+                <Single Name="DestPinId" Type="long">50</Single>
+                <Single Name="Id" Type="long">66</Single>
+              </Single>
+              <Single Type="{d51129f5-df27-4886-99d1-c564d2e2c1f6}" Method="IArchivable">
+                <Single Name="Output" Type="{65582d84-cf18-4ca0-be59-bf5a3d00b8f8}" Method="IArchivable">
+                  <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                  <Null Name="ElementGroupId" />
+                  <Single Name="Negated" Type="bool">False</Single>
+                  <Single Name="SetReset" Type="{24449d48-c96a-49c4-b9d1-a4ea34aedce3}">None</Single>
+                  <Single Name="SetResetRef" Type="{233bc97c-69fe-4d29-b40e-a9a9b854044e}">None</Single>
+                  <Single Name="PretendsToBeConnected" Type="bool">False</Single>
+                  <Single Name="Id" Type="long">64</Single>
+                </Single>
+                <Single Name="Text" Type="{72f2b13f-5349-4a8a-bbe6-2bccf3f42179}" Method="IArchivable">
+                  <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                  <Null Name="ElementGroupId" />
+                  <Single Name="Text" Type="string">10</Single>
+                  <Single Name="Modifiable" Type="bool">True</Single>
+                  <Single Name="Id" Type="long">65</Single>
+                </Single>
+                <Single Name="PageArea" Type="int">0</Single>
+                <Single Name="Bounds" Type="string">2, 15, 0, 0</Single>
+                <Null Name="ElementGroupId" />
+                <Single Name="OwningPageId" Type="long">-1</Single>
+                <Single Name="Id" Type="long">63</Single>
+              </Single>
+              <Single Type="{5ae2e111-ecff-4a21-b647-2d4da63f8db7}" Method="IArchivable">
+                <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                <Null Name="ElementGroupId" />
+                <Single Name="SourcePinId" Type="long">60</Single>
+                <Single Name="DestPinId" Type="long">49</Single>
+                <Single Name="Id" Type="long">62</Single>
+              </Single>
+              <Single Type="{d51129f5-df27-4886-99d1-c564d2e2c1f6}" Method="IArchivable">
+                <Single Name="Output" Type="{65582d84-cf18-4ca0-be59-bf5a3d00b8f8}" Method="IArchivable">
+                  <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                  <Null Name="ElementGroupId" />
+                  <Single Name="Negated" Type="bool">False</Single>
+                  <Single Name="SetReset" Type="{24449d48-c96a-49c4-b9d1-a4ea34aedce3}">None</Single>
+                  <Single Name="SetResetRef" Type="{233bc97c-69fe-4d29-b40e-a9a9b854044e}">None</Single>
+                  <Single Name="PretendsToBeConnected" Type="bool">False</Single>
+                  <Single Name="Id" Type="long">60</Single>
+                </Single>
+                <Single Name="Text" Type="{72f2b13f-5349-4a8a-bbe6-2bccf3f42179}" Method="IArchivable">
+                  <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                  <Null Name="ElementGroupId" />
+                  <Single Name="Text" Type="string">xA</Single>
+                  <Single Name="Modifiable" Type="bool">True</Single>
+                  <Single Name="Id" Type="long">61</Single>
+                </Single>
+                <Single Name="PageArea" Type="int">0</Single>
+                <Single Name="Bounds" Type="string">2, 14, 0, 0</Single>
+                <Null Name="ElementGroupId" />
+                <Single Name="OwningPageId" Type="long">-1</Single>
+                <Single Name="Id" Type="long">59</Single>
+              </Single>
+              <Single Type="{5ae2e111-ecff-4a21-b647-2d4da63f8db7}" Method="IArchivable">
+                <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                <Null Name="ElementGroupId" />
+                <Single Name="SourcePinId" Type="long">30</Single>
+                <Single Name="DestPinId" Type="long">25</Single>
+                <Single Name="Id" Type="long">44</Single>
+              </Single>
+              <Single Type="{5ae2e111-ecff-4a21-b647-2d4da63f8db7}" Method="IArchivable">
+                <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                <Null Name="ElementGroupId" />
+                <Single Name="SourcePinId" Type="long">41</Single>
+                <Single Name="DestPinId" Type="long">29</Single>
+                <Single Name="Id" Type="long">43</Single>
+              </Single>
+              <Single Type="{d51129f5-df27-4886-99d1-c564d2e2c1f6}" Method="IArchivable">
+                <Single Name="Output" Type="{65582d84-cf18-4ca0-be59-bf5a3d00b8f8}" Method="IArchivable">
+                  <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                  <Null Name="ElementGroupId" />
+                  <Single Name="Negated" Type="bool">False</Single>
+                  <Single Name="SetReset" Type="{24449d48-c96a-49c4-b9d1-a4ea34aedce3}">None</Single>
+                  <Single Name="SetResetRef" Type="{233bc97c-69fe-4d29-b40e-a9a9b854044e}">None</Single>
+                  <Single Name="PretendsToBeConnected" Type="bool">False</Single>
+                  <Single Name="Id" Type="long">41</Single>
+                </Single>
+                <Single Name="Text" Type="{72f2b13f-5349-4a8a-bbe6-2bccf3f42179}" Method="IArchivable">
+                  <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                  <Null Name="ElementGroupId" />
+                  <Single Name="Text" Type="string">5</Single>
+                  <Single Name="Modifiable" Type="bool">True</Single>
+                  <Single Name="Id" Type="long">42</Single>
+                </Single>
+                <Single Name="PageArea" Type="int">0</Single>
+                <Single Name="Bounds" Type="string">3, 9, 0, 0</Single>
+                <Null Name="ElementGroupId" />
+                <Single Name="OwningPageId" Type="long">-1</Single>
+                <Single Name="Id" Type="long">40</Single>
+              </Single>
+              <Single Type="{5ae2e111-ecff-4a21-b647-2d4da63f8db7}" Method="IArchivable">
+                <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                <Null Name="ElementGroupId" />
+                <Single Name="SourcePinId" Type="long">37</Single>
+                <Single Name="DestPinId" Type="long">28</Single>
+                <Single Name="Id" Type="long">39</Single>
+              </Single>
+              <Single Type="{d51129f5-df27-4886-99d1-c564d2e2c1f6}" Method="IArchivable">
+                <Single Name="Output" Type="{65582d84-cf18-4ca0-be59-bf5a3d00b8f8}" Method="IArchivable">
+                  <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                  <Null Name="ElementGroupId" />
+                  <Single Name="Negated" Type="bool">False</Single>
+                  <Single Name="SetReset" Type="{24449d48-c96a-49c4-b9d1-a4ea34aedce3}">None</Single>
+                  <Single Name="SetResetRef" Type="{233bc97c-69fe-4d29-b40e-a9a9b854044e}">None</Single>
+                  <Single Name="PretendsToBeConnected" Type="bool">False</Single>
+                  <Single Name="Id" Type="long">37</Single>
+                </Single>
+                <Single Name="Text" Type="{72f2b13f-5349-4a8a-bbe6-2bccf3f42179}" Method="IArchivable">
+                  <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                  <Null Name="ElementGroupId" />
+                  <Single Name="Text" Type="string">nIn</Single>
+                  <Single Name="Modifiable" Type="bool">True</Single>
+                  <Single Name="Id" Type="long">38</Single>
+                </Single>
+                <Single Name="PageArea" Type="int">0</Single>
+                <Single Name="Bounds" Type="string">2, 8, 0, 0</Single>
+                <Null Name="ElementGroupId" />
+                <Single Name="OwningPageId" Type="long">-1</Single>
+                <Single Name="Id" Type="long">36</Single>
+              </Single>
+              <Single Type="{5ae2e111-ecff-4a21-b647-2d4da63f8db7}" Method="IArchivable">
+                <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                <Null Name="ElementGroupId" />
+                <Single Name="SourcePinId" Type="long">9</Single>
+                <Single Name="DestPinId" Type="long">4</Single>
+                <Single Name="Id" Type="long">23</Single>
+              </Single>
+              <Single Type="{5ae2e111-ecff-4a21-b647-2d4da63f8db7}" Method="IArchivable">
+                <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                <Null Name="ElementGroupId" />
+                <Single Name="SourcePinId" Type="long">20</Single>
+                <Single Name="DestPinId" Type="long">8</Single>
+                <Single Name="Id" Type="long">22</Single>
+              </Single>
+              <Single Type="{d51129f5-df27-4886-99d1-c564d2e2c1f6}" Method="IArchivable">
+                <Single Name="Output" Type="{65582d84-cf18-4ca0-be59-bf5a3d00b8f8}" Method="IArchivable">
+                  <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                  <Null Name="ElementGroupId" />
+                  <Single Name="Negated" Type="bool">False</Single>
+                  <Single Name="SetReset" Type="{24449d48-c96a-49c4-b9d1-a4ea34aedce3}">None</Single>
+                  <Single Name="SetResetRef" Type="{233bc97c-69fe-4d29-b40e-a9a9b854044e}">None</Single>
+                  <Single Name="PretendsToBeConnected" Type="bool">False</Single>
+                  <Single Name="Id" Type="long">20</Single>
+                </Single>
+                <Single Name="Text" Type="{72f2b13f-5349-4a8a-bbe6-2bccf3f42179}" Method="IArchivable">
+                  <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                  <Null Name="ElementGroupId" />
+                  <Single Name="Text" Type="string">xB</Single>
+                  <Single Name="Modifiable" Type="bool">True</Single>
+                  <Single Name="Id" Type="long">21</Single>
+                </Single>
+                <Single Name="PageArea" Type="int">0</Single>
+                <Single Name="Bounds" Type="string">2, 4, 0, 0</Single>
+                <Null Name="ElementGroupId" />
+                <Single Name="OwningPageId" Type="long">-1</Single>
+                <Single Name="Id" Type="long">19</Single>
+              </Single>
+              <Single Type="{5ae2e111-ecff-4a21-b647-2d4da63f8db7}" Method="IArchivable">
+                <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                <Null Name="ElementGroupId" />
+                <Single Name="SourcePinId" Type="long">16</Single>
+                <Single Name="DestPinId" Type="long">7</Single>
+                <Single Name="Id" Type="long">18</Single>
+              </Single>
+              <Single Type="{d51129f5-df27-4886-99d1-c564d2e2c1f6}" Method="IArchivable">
+                <Single Name="Output" Type="{65582d84-cf18-4ca0-be59-bf5a3d00b8f8}" Method="IArchivable">
+                  <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                  <Null Name="ElementGroupId" />
+                  <Single Name="Negated" Type="bool">False</Single>
+                  <Single Name="SetReset" Type="{24449d48-c96a-49c4-b9d1-a4ea34aedce3}">None</Single>
+                  <Single Name="SetResetRef" Type="{233bc97c-69fe-4d29-b40e-a9a9b854044e}">None</Single>
+                  <Single Name="PretendsToBeConnected" Type="bool">False</Single>
+                  <Single Name="Id" Type="long">16</Single>
+                </Single>
+                <Single Name="Text" Type="{72f2b13f-5349-4a8a-bbe6-2bccf3f42179}" Method="IArchivable">
+                  <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                  <Null Name="ElementGroupId" />
+                  <Single Name="Text" Type="string">xA</Single>
+                  <Single Name="Modifiable" Type="bool">True</Single>
+                  <Single Name="Id" Type="long">17</Single>
+                </Single>
+                <Single Name="PageArea" Type="int">0</Single>
+                <Single Name="Bounds" Type="string">2, 3, 0, 0</Single>
+                <Null Name="ElementGroupId" />
+                <Single Name="OwningPageId" Type="long">-1</Single>
+                <Single Name="Id" Type="long">15</Single>
+              </Single>
+              <Single Type="{f5becf35-b1f3-4274-b411-81d4b63a1516}" Method="IArchivable">
+                <Single Name="Inputs" Type="{cd57ba20-558b-4b98-96c1-73c6000c3087}" Method="IArchivable">
+                  <List2 Name="InnerList">
+                    <Single Type="{c994f6e0-311a-4a1c-bc38-75fe34892406}" Method="IArchivable">
+                      <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                      <Null Name="ElementGroupId" />
+                      <Single Name="IsExtensiblePin" Type="bool">False</Single>
+                      <Single Name="ProcessValue" Type="string"></Single>
+                      <Single Name="Access" Type="{88453c7d-d652-4a27-a1b0-a1953be49a5c}">None</Single>
+                      <Single Name="Negated" Type="bool">False</Single>
+                      <Single Name="SetReset" Type="{24449d48-c96a-49c4-b9d1-a4ea34aedce3}">None</Single>
+                      <Single Name="SetResetRef" Type="{233bc97c-69fe-4d29-b40e-a9a9b854044e}">None</Single>
+                      <Single Name="PretendsToBeConnected" Type="bool">False</Single>
+                      <Single Name="Id" Type="long">7</Single>
+                    </Single>
+                    <Single Type="{c994f6e0-311a-4a1c-bc38-75fe34892406}" Method="IArchivable">
+                      <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                      <Null Name="ElementGroupId" />
+                      <Single Name="IsExtensiblePin" Type="bool">False</Single>
+                      <Single Name="ProcessValue" Type="string"></Single>
+                      <Single Name="Access" Type="{88453c7d-d652-4a27-a1b0-a1953be49a5c}">None</Single>
+                      <Single Name="Negated" Type="bool">False</Single>
+                      <Single Name="SetReset" Type="{24449d48-c96a-49c4-b9d1-a4ea34aedce3}">None</Single>
+                      <Single Name="SetResetRef" Type="{233bc97c-69fe-4d29-b40e-a9a9b854044e}">None</Single>
+                      <Single Name="PretendsToBeConnected" Type="bool">False</Single>
+                      <Single Name="Id" Type="long">8</Single>
+                    </Single>
+                  </List2>
+                </Single>
+                <Single Name="Outputs" Type="{cd57ba20-558b-4b98-96c1-73c6000c3087}" Method="IArchivable">
+                  <List2 Name="InnerList">
+                    <Single Type="{65582d84-cf18-4ca0-be59-bf5a3d00b8f8}" Method="IArchivable">
+                      <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                      <Null Name="ElementGroupId" />
+                      <Single Name="Negated" Type="bool">False</Single>
+                      <Single Name="SetReset" Type="{24449d48-c96a-49c4-b9d1-a4ea34aedce3}">None</Single>
+                      <Single Name="SetResetRef" Type="{233bc97c-69fe-4d29-b40e-a9a9b854044e}">None</Single>
+                      <Single Name="PretendsToBeConnected" Type="bool">False</Single>
+                      <Single Name="Id" Type="long">9</Single>
+                    </Single>
+                  </List2>
+                </Single>
+                <Single Name="Texts" Type="{cd57ba20-558b-4b98-96c1-73c6000c3087}" Method="IArchivable">
+                  <List2 Name="InnerList">
+                    <Single Type="{72f2b13f-5349-4a8a-bbe6-2bccf3f42179}" Method="IArchivable">
+                      <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                      <Null Name="ElementGroupId" />
+                      <Single Name="Text" Type="string"></Single>
+                      <Single Name="Modifiable" Type="bool">False</Single>
+                      <Single Name="Id" Type="long">10</Single>
+                    </Single>
+                    <Single Type="{72f2b13f-5349-4a8a-bbe6-2bccf3f42179}" Method="IArchivable">
+                      <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                      <Null Name="ElementGroupId" />
+                      <Single Name="Text" Type="string"></Single>
+                      <Single Name="Modifiable" Type="bool">False</Single>
+                      <Single Name="Id" Type="long">11</Single>
+                    </Single>
+                    <Single Type="{72f2b13f-5349-4a8a-bbe6-2bccf3f42179}" Method="IArchivable">
+                      <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                      <Null Name="ElementGroupId" />
+                      <Single Name="Text" Type="string"></Single>
+                      <Single Name="Modifiable" Type="bool">False</Single>
+                      <Single Name="Id" Type="long">12</Single>
+                    </Single>
+                    <Single Type="{72f2b13f-5349-4a8a-bbe6-2bccf3f42179}" Method="IArchivable">
+                      <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                      <Null Name="ElementGroupId" />
+                      <Single Name="Text" Type="string">AND</Single>
+                      <Single Name="Modifiable" Type="bool">True</Single>
+                      <Single Name="Id" Type="long">13</Single>
+                    </Single>
+                    <Single Type="{72f2b13f-5349-4a8a-bbe6-2bccf3f42179}" Method="IArchivable">
+                      <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                      <Null Name="ElementGroupId" />
+                      <Single Name="Text" Type="string"></Single>
+                      <Single Name="Modifiable" Type="bool">False</Single>
+                      <Single Name="Id" Type="long">14</Single>
+                    </Single>
+                  </List2>
+                </Single>
+                <Single Name="Parameters" Type="{cd57ba20-558b-4b98-96c1-73c6000c3087}" Method="IArchivable">
+                  <List2 Name="InnerList" />
+                </Single>
+                <Null Name="PreparedParameters" />
+                <Single Name="PageArea" Type="int">0</Single>
+                <Single Name="Bounds" Type="string">8, 2, 0, 0</Single>
+                <Null Name="ElementGroupId" />
+                <Single Name="EnEno" Type="bool">False</Single>
+                <Single Name="KindOfCall" Type="{77f43dfe-ca6a-4869-828f-7609d8ed6ea6}">Operator</Single>
+                <Single Name="ContainsExtensibleInputs" Type="bool">False</Single>
+                <Single Name="Forced" Type="bool">False</Single>
+                <Single Name="IsFeedbackStart" Type="bool">False</Single>
+                <Single Name="OwningPageId" Type="long">-1</Single>
+                <Single Name="Id" Type="long">6</Single>
+              </Single>
+              <Single Type="{8d9e2b78-3efe-4fe4-8160-f3a7381ddd8f}" Method="IArchivable">
+                <Single Name="Input" Type="{5c3476a8-05c5-430e-861c-9cfa51d68ca8}" Method="IArchivable">
+                  <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                  <Null Name="ElementGroupId" />
+                  <Single Name="ProcessValue" Type="string"></Single>
+                  <Single Name="Access" Type="{88453c7d-d652-4a27-a1b0-a1953be49a5c}">None</Single>
+                  <Single Name="Negated" Type="bool">False</Single>
+                  <Single Name="SetReset" Type="{24449d48-c96a-49c4-b9d1-a4ea34aedce3}">None</Single>
+                  <Single Name="SetResetRef" Type="{233bc97c-69fe-4d29-b40e-a9a9b854044e}">None</Single>
+                  <Single Name="PretendsToBeConnected" Type="bool">False</Single>
+                  <Single Name="Id" Type="long">4</Single>
+                </Single>
+                <Single Name="Text" Type="{72f2b13f-5349-4a8a-bbe6-2bccf3f42179}" Method="IArchivable">
+                  <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                  <Null Name="ElementGroupId" />
+                  <Single Name="Text" Type="string">xOut</Single>
+                  <Single Name="Modifiable" Type="bool">True</Single>
+                  <Single Name="Id" Type="long">5</Single>
+                </Single>
+                <Single Name="PageArea" Type="int">0</Single>
+                <Single Name="Bounds" Type="string">18, 3, 0, 0</Single>
+                <Null Name="ElementGroupId" />
+                <Single Name="OwningPageId" Type="long">-1</Single>
+                <Single Name="Id" Type="long">3</Single>
+              </Single>
+              <Single Type="{f5becf35-b1f3-4274-b411-81d4b63a1516}" Method="IArchivable">
+                <Single Name="Inputs" Type="{cd57ba20-558b-4b98-96c1-73c6000c3087}" Method="IArchivable">
+                  <List2 Name="InnerList">
+                    <Single Type="{c994f6e0-311a-4a1c-bc38-75fe34892406}" Method="IArchivable">
+                      <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                      <Null Name="ElementGroupId" />
+                      <Single Name="IsExtensiblePin" Type="bool">False</Single>
+                      <Single Name="ProcessValue" Type="string"></Single>
+                      <Single Name="Access" Type="{88453c7d-d652-4a27-a1b0-a1953be49a5c}">None</Single>
+                      <Single Name="Negated" Type="bool">False</Single>
+                      <Single Name="SetReset" Type="{24449d48-c96a-49c4-b9d1-a4ea34aedce3}">None</Single>
+                      <Single Name="SetResetRef" Type="{233bc97c-69fe-4d29-b40e-a9a9b854044e}">None</Single>
+                      <Single Name="PretendsToBeConnected" Type="bool">False</Single>
+                      <Single Name="Id" Type="long">28</Single>
+                    </Single>
+                    <Single Type="{c994f6e0-311a-4a1c-bc38-75fe34892406}" Method="IArchivable">
+                      <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                      <Null Name="ElementGroupId" />
+                      <Single Name="IsExtensiblePin" Type="bool">False</Single>
+                      <Single Name="ProcessValue" Type="string"></Single>
+                      <Single Name="Access" Type="{88453c7d-d652-4a27-a1b0-a1953be49a5c}">None</Single>
+                      <Single Name="Negated" Type="bool">False</Single>
+                      <Single Name="SetReset" Type="{24449d48-c96a-49c4-b9d1-a4ea34aedce3}">None</Single>
+                      <Single Name="SetResetRef" Type="{233bc97c-69fe-4d29-b40e-a9a9b854044e}">None</Single>
+                      <Single Name="PretendsToBeConnected" Type="bool">False</Single>
+                      <Single Name="Id" Type="long">29</Single>
+                    </Single>
+                  </List2>
+                </Single>
+                <Single Name="Outputs" Type="{cd57ba20-558b-4b98-96c1-73c6000c3087}" Method="IArchivable">
+                  <List2 Name="InnerList">
+                    <Single Type="{65582d84-cf18-4ca0-be59-bf5a3d00b8f8}" Method="IArchivable">
+                      <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                      <Null Name="ElementGroupId" />
+                      <Single Name="Negated" Type="bool">False</Single>
+                      <Single Name="SetReset" Type="{24449d48-c96a-49c4-b9d1-a4ea34aedce3}">None</Single>
+                      <Single Name="SetResetRef" Type="{233bc97c-69fe-4d29-b40e-a9a9b854044e}">None</Single>
+                      <Single Name="PretendsToBeConnected" Type="bool">False</Single>
+                      <Single Name="Id" Type="long">30</Single>
+                    </Single>
+                  </List2>
+                </Single>
+                <Single Name="Texts" Type="{cd57ba20-558b-4b98-96c1-73c6000c3087}" Method="IArchivable">
+                  <List2 Name="InnerList">
+                    <Single Type="{72f2b13f-5349-4a8a-bbe6-2bccf3f42179}" Method="IArchivable">
+                      <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                      <Null Name="ElementGroupId" />
+                      <Single Name="Text" Type="string"></Single>
+                      <Single Name="Modifiable" Type="bool">False</Single>
+                      <Single Name="Id" Type="long">31</Single>
+                    </Single>
+                    <Single Type="{72f2b13f-5349-4a8a-bbe6-2bccf3f42179}" Method="IArchivable">
+                      <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                      <Null Name="ElementGroupId" />
+                      <Single Name="Text" Type="string"></Single>
+                      <Single Name="Modifiable" Type="bool">False</Single>
+                      <Single Name="Id" Type="long">32</Single>
+                    </Single>
+                    <Single Type="{72f2b13f-5349-4a8a-bbe6-2bccf3f42179}" Method="IArchivable">
+                      <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                      <Null Name="ElementGroupId" />
+                      <Single Name="Text" Type="string"></Single>
+                      <Single Name="Modifiable" Type="bool">False</Single>
+                      <Single Name="Id" Type="long">33</Single>
+                    </Single>
+                    <Single Type="{72f2b13f-5349-4a8a-bbe6-2bccf3f42179}" Method="IArchivable">
+                      <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                      <Null Name="ElementGroupId" />
+                      <Single Name="Text" Type="string">ADD</Single>
+                      <Single Name="Modifiable" Type="bool">True</Single>
+                      <Single Name="Id" Type="long">34</Single>
+                    </Single>
+                    <Single Type="{72f2b13f-5349-4a8a-bbe6-2bccf3f42179}" Method="IArchivable">
+                      <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                      <Null Name="ElementGroupId" />
+                      <Single Name="Text" Type="string"></Single>
+                      <Single Name="Modifiable" Type="bool">False</Single>
+                      <Single Name="Id" Type="long">35</Single>
+                    </Single>
+                  </List2>
+                </Single>
+                <Single Name="Parameters" Type="{cd57ba20-558b-4b98-96c1-73c6000c3087}" Method="IArchivable">
+                  <List2 Name="InnerList" />
+                </Single>
+                <Null Name="PreparedParameters" />
+                <Single Name="PageArea" Type="int">0</Single>
+                <Single Name="Bounds" Type="string">8, 7, 0, 0</Single>
+                <Null Name="ElementGroupId" />
+                <Single Name="EnEno" Type="bool">False</Single>
+                <Single Name="KindOfCall" Type="{77f43dfe-ca6a-4869-828f-7609d8ed6ea6}">Operator</Single>
+                <Single Name="ContainsExtensibleInputs" Type="bool">False</Single>
+                <Single Name="Forced" Type="bool">False</Single>
+                <Single Name="IsFeedbackStart" Type="bool">False</Single>
+                <Single Name="OwningPageId" Type="long">-1</Single>
+                <Single Name="Id" Type="long">27</Single>
+              </Single>
+              <Single Type="{8d9e2b78-3efe-4fe4-8160-f3a7381ddd8f}" Method="IArchivable">
+                <Single Name="Input" Type="{5c3476a8-05c5-430e-861c-9cfa51d68ca8}" Method="IArchivable">
+                  <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                  <Null Name="ElementGroupId" />
+                  <Single Name="ProcessValue" Type="string"></Single>
+                  <Single Name="Access" Type="{88453c7d-d652-4a27-a1b0-a1953be49a5c}">None</Single>
+                  <Single Name="Negated" Type="bool">False</Single>
+                  <Single Name="SetReset" Type="{24449d48-c96a-49c4-b9d1-a4ea34aedce3}">None</Single>
+                  <Single Name="SetResetRef" Type="{233bc97c-69fe-4d29-b40e-a9a9b854044e}">None</Single>
+                  <Single Name="PretendsToBeConnected" Type="bool">False</Single>
+                  <Single Name="Id" Type="long">25</Single>
+                </Single>
+                <Single Name="Text" Type="{72f2b13f-5349-4a8a-bbe6-2bccf3f42179}" Method="IArchivable">
+                  <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                  <Null Name="ElementGroupId" />
+                  <Single Name="Text" Type="string">nOut</Single>
+                  <Single Name="Modifiable" Type="bool">True</Single>
+                  <Single Name="Id" Type="long">26</Single>
+                </Single>
+                <Single Name="PageArea" Type="int">0</Single>
+                <Single Name="Bounds" Type="string">18, 8, 0, 0</Single>
+                <Null Name="ElementGroupId" />
+                <Single Name="OwningPageId" Type="long">-1</Single>
+                <Single Name="Id" Type="long">24</Single>
+              </Single>
+              <Single Type="{f5becf35-b1f3-4274-b411-81d4b63a1516}" Method="IArchivable">
+                <Single Name="Inputs" Type="{cd57ba20-558b-4b98-96c1-73c6000c3087}" Method="IArchivable">
+                  <List2 Name="InnerList">
+                    <Single Type="{c994f6e0-311a-4a1c-bc38-75fe34892406}" Method="IArchivable">
+                      <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                      <Null Name="ElementGroupId" />
+                      <Single Name="IsExtensiblePin" Type="bool">False</Single>
+                      <Single Name="ProcessValue" Type="string"></Single>
+                      <Single Name="Access" Type="{88453c7d-d652-4a27-a1b0-a1953be49a5c}">None</Single>
+                      <Single Name="Negated" Type="bool">False</Single>
+                      <Single Name="SetReset" Type="{24449d48-c96a-49c4-b9d1-a4ea34aedce3}">None</Single>
+                      <Single Name="SetResetRef" Type="{233bc97c-69fe-4d29-b40e-a9a9b854044e}">None</Single>
+                      <Single Name="PretendsToBeConnected" Type="bool">False</Single>
+                      <Single Name="Id" Type="long">49</Single>
+                    </Single>
+                    <Single Type="{c994f6e0-311a-4a1c-bc38-75fe34892406}" Method="IArchivable">
+                      <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                      <Null Name="ElementGroupId" />
+                      <Single Name="IsExtensiblePin" Type="bool">False</Single>
+                      <Single Name="ProcessValue" Type="string"></Single>
+                      <Single Name="Access" Type="{88453c7d-d652-4a27-a1b0-a1953be49a5c}">None</Single>
+                      <Single Name="Negated" Type="bool">False</Single>
+                      <Single Name="SetReset" Type="{24449d48-c96a-49c4-b9d1-a4ea34aedce3}">None</Single>
+                      <Single Name="SetResetRef" Type="{233bc97c-69fe-4d29-b40e-a9a9b854044e}">None</Single>
+                      <Single Name="PretendsToBeConnected" Type="bool">False</Single>
+                      <Single Name="Id" Type="long">50</Single>
+                    </Single>
+                  </List2>
+                </Single>
+                <Single Name="Outputs" Type="{cd57ba20-558b-4b98-96c1-73c6000c3087}" Method="IArchivable">
+                  <List2 Name="InnerList">
+                    <Single Type="{65582d84-cf18-4ca0-be59-bf5a3d00b8f8}" Method="IArchivable">
+                      <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                      <Null Name="ElementGroupId" />
+                      <Single Name="Negated" Type="bool">False</Single>
+                      <Single Name="SetReset" Type="{24449d48-c96a-49c4-b9d1-a4ea34aedce3}">None</Single>
+                      <Single Name="SetResetRef" Type="{233bc97c-69fe-4d29-b40e-a9a9b854044e}">None</Single>
+                      <Single Name="PretendsToBeConnected" Type="bool">False</Single>
+                      <Single Name="Id" Type="long">51</Single>
+                    </Single>
+                    <Single Type="{65582d84-cf18-4ca0-be59-bf5a3d00b8f8}" Method="IArchivable">
+                      <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                      <Null Name="ElementGroupId" />
+                      <Single Name="Negated" Type="bool">False</Single>
+                      <Single Name="SetReset" Type="{24449d48-c96a-49c4-b9d1-a4ea34aedce3}">None</Single>
+                      <Single Name="SetResetRef" Type="{233bc97c-69fe-4d29-b40e-a9a9b854044e}">None</Single>
+                      <Single Name="PretendsToBeConnected" Type="bool">False</Single>
+                      <Single Name="Id" Type="long">52</Single>
+                    </Single>
+                  </List2>
+                </Single>
+                <Single Name="Texts" Type="{cd57ba20-558b-4b98-96c1-73c6000c3087}" Method="IArchivable">
+                  <List2 Name="InnerList">
+                    <Single Type="{72f2b13f-5349-4a8a-bbe6-2bccf3f42179}" Method="IArchivable">
+                      <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                      <Null Name="ElementGroupId" />
+                      <Single Name="Text" Type="string">CU</Single>
+                      <Single Name="Modifiable" Type="bool">True</Single>
+                      <Single Name="Id" Type="long">53</Single>
+                    </Single>
+                    <Single Type="{72f2b13f-5349-4a8a-bbe6-2bccf3f42179}" Method="IArchivable">
+                      <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                      <Null Name="ElementGroupId" />
+                      <Single Name="Text" Type="string">PV</Single>
+                      <Single Name="Modifiable" Type="bool">True</Single>
+                      <Single Name="Id" Type="long">54</Single>
+                    </Single>
+                    <Single Type="{72f2b13f-5349-4a8a-bbe6-2bccf3f42179}" Method="IArchivable">
+                      <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                      <Null Name="ElementGroupId" />
+                      <Single Name="Text" Type="string">CV</Single>
+                      <Single Name="Modifiable" Type="bool">True</Single>
+                      <Single Name="Id" Type="long">55</Single>
+                    </Single>
+                    <Single Type="{72f2b13f-5349-4a8a-bbe6-2bccf3f42179}" Method="IArchivable">
+                      <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                      <Null Name="ElementGroupId" />
+                      <Single Name="Text" Type="string">Q</Single>
+                      <Single Name="Modifiable" Type="bool">True</Single>
+                      <Single Name="Id" Type="long">56</Single>
+                    </Single>
+                    <Single Type="{72f2b13f-5349-4a8a-bbe6-2bccf3f42179}" Method="IArchivable">
+                      <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                      <Null Name="ElementGroupId" />
+                      <Single Name="Text" Type="string">CTU</Single>
+                      <Single Name="Modifiable" Type="bool">True</Single>
+                      <Single Name="Id" Type="long">57</Single>
+                    </Single>
+                    <Single Type="{72f2b13f-5349-4a8a-bbe6-2bccf3f42179}" Method="IArchivable">
+                      <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                      <Null Name="ElementGroupId" />
+                      <Single Name="Text" Type="string">ctuCount</Single>
+                      <Single Name="Modifiable" Type="bool">True</Single>
+                      <Single Name="Id" Type="long">58</Single>
+                    </Single>
+                  </List2>
+                </Single>
+                <Single Name="Parameters" Type="{cd57ba20-558b-4b98-96c1-73c6000c3087}" Method="IArchivable">
+                  <List2 Name="InnerList" />
+                </Single>
+                <Null Name="PreparedParameters" />
+                <Single Name="PageArea" Type="int">0</Single>
+                <Single Name="Bounds" Type="string">8, 12, 0, 0</Single>
+                <Null Name="ElementGroupId" />
+                <Single Name="EnEno" Type="bool">False</Single>
+                <Single Name="KindOfCall" Type="{77f43dfe-ca6a-4869-828f-7609d8ed6ea6}">FunctionBlock</Single>
+                <Single Name="ContainsExtensibleInputs" Type="bool">False</Single>
+                <Single Name="Forced" Type="bool">False</Single>
+                <Single Name="IsFeedbackStart" Type="bool">False</Single>
+                <Single Name="OwningPageId" Type="long">-1</Single>
+                <Single Name="Id" Type="long">48</Single>
+              </Single>
+              <Single Type="{8d9e2b78-3efe-4fe4-8160-f3a7381ddd8f}" Method="IArchivable">
+                <Single Name="Input" Type="{5c3476a8-05c5-430e-861c-9cfa51d68ca8}" Method="IArchivable">
+                  <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                  <Null Name="ElementGroupId" />
+                  <Single Name="ProcessValue" Type="string"></Single>
+                  <Single Name="Access" Type="{88453c7d-d652-4a27-a1b0-a1953be49a5c}">None</Single>
+                  <Single Name="Negated" Type="bool">False</Single>
+                  <Single Name="SetReset" Type="{24449d48-c96a-49c4-b9d1-a4ea34aedce3}">None</Single>
+                  <Single Name="SetResetRef" Type="{233bc97c-69fe-4d29-b40e-a9a9b854044e}">None</Single>
+                  <Single Name="PretendsToBeConnected" Type="bool">False</Single>
+                  <Single Name="Id" Type="long">46</Single>
+                </Single>
+                <Single Name="Text" Type="{72f2b13f-5349-4a8a-bbe6-2bccf3f42179}" Method="IArchivable">
+                  <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                  <Null Name="ElementGroupId" />
+                  <Single Name="Text" Type="string">wCount</Single>
+                  <Single Name="Modifiable" Type="bool">True</Single>
+                  <Single Name="Id" Type="long">47</Single>
+                </Single>
+                <Single Name="PageArea" Type="int">0</Single>
+                <Single Name="Bounds" Type="string">18, 14, 0, 0</Single>
+                <Null Name="ElementGroupId" />
+                <Single Name="OwningPageId" Type="long">-1</Single>
+                <Single Name="Id" Type="long">45</Single>
+              </Single>
+              <Single Type="{8d9e2b78-3efe-4fe4-8160-f3a7381ddd8f}" Method="IArchivable">
+                <Single Name="Input" Type="{5c3476a8-05c5-430e-861c-9cfa51d68ca8}" Method="IArchivable">
+                  <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                  <Null Name="ElementGroupId" />
+                  <Single Name="ProcessValue" Type="string"></Single>
+                  <Single Name="Access" Type="{88453c7d-d652-4a27-a1b0-a1953be49a5c}">None</Single>
+                  <Single Name="Negated" Type="bool">False</Single>
+                  <Single Name="SetReset" Type="{24449d48-c96a-49c4-b9d1-a4ea34aedce3}">None</Single>
+                  <Single Name="SetResetRef" Type="{233bc97c-69fe-4d29-b40e-a9a9b854044e}">None</Single>
+                  <Single Name="PretendsToBeConnected" Type="bool">False</Single>
+                  <Single Name="Id" Type="long">69</Single>
+                </Single>
+                <Single Name="Text" Type="{72f2b13f-5349-4a8a-bbe6-2bccf3f42179}" Method="IArchivable">
+                  <Single Name="Bounds" Type="string">0, 0, 0, 0</Single>
+                  <Null Name="ElementGroupId" />
+                  <Single Name="Text" Type="string">xFull</Single>
+                  <Single Name="Modifiable" Type="bool">True</Single>
+                  <Single Name="Id" Type="long">70</Single>
+                </Single>
+                <Single Name="PageArea" Type="int">0</Single>
+                <Single Name="Bounds" Type="string">18, 15, 0, 0</Single>
+                <Null Name="ElementGroupId" />
+                <Single Name="OwningPageId" Type="long">-1</Single>
+                <Single Name="Id" Type="long">68</Single>
+              </Single>
+            </List2>
+          </Single>
+          <Null Name="ParameterInitializationMethodGenerator" />
+          <Single Name="RoutingPathTable" Type="{4b8bcc79-5980-4868-b49e-005a8148859b}" Method="IArchivable">
+            <Dictionary2 Name="InnerDictionary" />
+          </Single>
+          <Single Name="AutoSizeCanvas" Type="bool">True</Single>
+          <Single Name="CanvasWidth" Type="int">0</Single>
+          <Single Name="CanvasHeight" Type="int">0</Single>
+          <Null Name="EditorConfiguration" />
+          <Single Name="AreElementsSpaceOptimized" Type="bool">False</Single>
+        </Single>
+        <Single Name="Interface" Type="{a9ed5b7e-75c5-4651-af16-d2c27e98cb94}" Method="IArchivable">
+          <Single Name="TextDocument" Type="{f3878285-8e4f-490b-bb1b-9acbb7eb04db}" Method="IArchivable">
+            <Single Name="TextBlobForSerialisation" Type="string">PROGRAM T_cfc
+VAR
+	xA: BOOL;
+	xB: BOOL;
+	xOut: BOOL;
+	xFull: BOOL;
+	nIn: INT;
+	nOut: INT;
+	wCount: WORD;
+	ctuCount: CTU;
+END_VAR
+</Single>
+            <Single Name="LineInfoPersistence" Type="string">e9fcf8f3-8463-409c-87a5-d61808795255_Decl_LineIds</Single>
+          </Single>
+        </Single>
+        <Single Name="UniqueIdGenerator" Type="string">93</Single>
+        <Single Name="POULevel" Type="{8e575c5b-1d37-49c6-941b-5c0ec7874787}">Standard</Single>
+        <List Name="ChildObjectGuids" Type="System.Collections.ArrayList" />
+        <Single Name="AddAttributeSubsequent" Type="bool">False</Single>
+      </Single>
+      <Single Name="ParentSVNodeGuid" Type="System.Guid">26f81cb7-7a7b-4e0d-b781-333c7c0256f9</Single>
+      <Array Name="Path" Type="string">
+        <Single Type="string">PLCWinNT</Single>
+        <Single Type="string">PLC Logic</Single>
+        <Single Type="string">Application</Single>
+      </Array>
+      <Single Name="Index" Type="int">-1</Single>
+    </Single>
+  </List2>
+  <Null Name="ProfileName" />
+</Single>  </StructuredView>
+</ExportFile>

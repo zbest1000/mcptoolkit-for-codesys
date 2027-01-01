@@ -27,6 +27,7 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
 import _registry  # noqa: E402
+import _shared  # noqa: E402
 from handlers import graph_h  # noqa: E402
 
 from mcptoolkit_for_codesys import plcopen  # noqa: E402
@@ -320,8 +321,9 @@ class TestTheHostIsGone:
         dispatch = text[text.index("def _dispatch(cmd):"):text.index("# Main loop")]
         assert dispatch.index("_registry.run_hooks(_registry.BEFORE, (op, args, gave_way)") \
             < dispatch.index("data = fn(args)")
-        assert dispatch.count('"unfinished_writes"') == 2      # in a result and in an error
-        loop = text[text.index("def main():"):]
+        # In a result, in an error, and in the two errors before the handler runs.
+        assert dispatch.count('"unfinished_writes"') == 4
+        loop = text[text.index("def _loop():"):]
         assert "_registry.run_hooks(_registry.IDLE" in loop
         assert loop.index("_registry.run_hooks(_registry.STOPPING") < loop.index(
             'log_info("watcher exiting cleanly.")')
@@ -764,3 +766,87 @@ class TestTogether:
         assert not ipc._together_lock.locked()
         async with ipc.together():
             pass
+
+
+# ---------------------------------------------------------------------------
+# Shared mode: the person uses the window while a write is held
+# ---------------------------------------------------------------------------
+class Hands:
+    """The person, with the marks of the objects they change."""
+
+    def __init__(self, monkeypatch, module):
+        self.marks, self.front = {}, None
+        self.person = _shared.Person(mark=lambda key: self.marks.get(key, 0),
+                                     front=lambda: self.front)
+        monkeypatch.setattr(module.h, "person", self.person)
+
+    def use(self, obj, change=True):
+        self.front = (0, str(obj.guid).lower())
+        self.person.saw_input(True)
+        if change:
+            self.marks[self.front] = self.marks.get(self.front, 0) + 1
+
+
+class TestThePersonChangesAHeldProgram:
+    @pytest.fixture
+    def held(self, world, monkeypatch):
+        make, _ = world
+        old = old_program()
+        old.guid = "old"
+        parent = make(old=old)
+        hands = Hands(monkeypatch, graph_h)
+        write(NEXT, overwrite=True, hold="t1")
+        new = [o for o in parent.get_children() if o is not old][0]
+        new.guid = "new"
+        # The guids of the stand-ins are given late, so watch again.
+        graph_h._watch(graph_h.HELD["t1"])
+        return parent, old, new, hands
+
+    def test_the_old_one_is_not_given_up(self, held):
+        parent, old, _new, hands = held
+        hands.use(old)
+        with pytest.raises(_registry.Refused) as refused:
+            finish()
+        assert refused.value.kind == "ChangedByPerson" and "taken back" in str(refused.value)
+        assert parent.get_children() == [old] and old.get_name() == "P"
+
+    def test_a_change_of_the_new_one_stays_when_it_is_kept(self, held):
+        parent, _old, new, hands = held
+        hands.use(new)
+        new.textual_declaration.replace("PROGRAM P\nVAR\n\tmine : INT;\nEND_VAR\n")
+        out = finish()
+        assert "mine" in new.textual_declaration.text and names(parent) == ["P"]
+        assert "changed by hand" in " ".join(out["warnings"])
+
+    def test_a_change_of_the_new_one_stays_when_it_is_taken_back(self, held):
+        parent, old, new, hands = held
+        hands.use(new)
+        out = finish(commit=False)
+        assert out["clean"] is False and "P_by_hand" in out["state"]
+        assert sorted(names(parent)) == ["P", "P_by_hand"]
+        assert old.get_name() == "P" and new.get_name() == "P_by_hand"
+
+    def test_it_stays_too_when_the_host_never_came_back(self, held):
+        parent, _old, new, hands = held
+        hands.use(new)
+        assert "P_by_hand" in " ".join(next_command())
+        assert new in parent.get_children()
+
+    def test_a_click_that_changes_nothing_is_no_reason(self, held):
+        parent, old, new, hands = held
+        hands.use(old, change=False)
+        hands.use(new, change=False)
+        assert "changed by hand" not in json.dumps(finish().get("warnings") or [])
+        assert parent.get_children() == [new]
+
+    def test_a_change_from_before_the_write_is_not_counted_again(self, world, monkeypatch):
+        make, _ = world
+        old = old_program()
+        old.guid = "old"
+        make(old=old)
+        hands = Hands(monkeypatch, graph_h)
+        hands.use(old)
+        hands.person.look()
+        write(NEXT, overwrite=True, hold="t1")
+        assert finish()["replaced"] is True
+        assert hands.person._watches == []

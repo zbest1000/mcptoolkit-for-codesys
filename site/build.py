@@ -273,6 +273,7 @@ the tools have not been tested. If you try one, an
 <h2>Learn more</h2>
 <div class="grid">
 <div class="card"><h3><a href="{REPO}/blob/main/docs/concepts.md">How it works</a></h3><p>The server, the watcher inside CODESYS, and how they talk.</p></div>
+<div class="card"><h3><a href="{REPO}/blob/main/docs/shared-ide.md">Shared window</a></h3><p>Work in the same CODESYS window as the assistant.</p></div>
 <div class="card"><h3><a href="{REPO}/blob/main/docs/configuration.md">Configuration</a></h3><p>Every flag and environment variable.</p></div>
 <div class="card"><h3><a href="{REPO}/blob/main/docs/security.md">Security</a></h3><p>What the server can do on your machine and how it is limited.</p></div>
 <div class="card"><h3><a href="{REPO}/blob/main/docs/reliability.md">Reliability</a></h3><p>Dialogs, hangs, timeouts and recovery.</p></div>

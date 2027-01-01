@@ -36,6 +36,10 @@ A CODESYS that you started by hand is never killed. If it stops answering,
 the tool call says so and leaves it running, because it may hold work you have
 not saved.
 
+A CODESYS in [shared mode](shared-ide.md) is never killed either, whoever
+started it, because a person works in it. A long command of theirs also stops
+the heartbeat for a while. When the server ends, that CODESYS stays open.
+
 If CODESYS exits while a call is waiting on it, the call ends within a few
 seconds with a message that says so, instead of waiting out its timeout.
 
@@ -74,6 +78,9 @@ auto-clicks the safe ones:
   that is about the controller (*download, online change, login, force*).
 - It only acts while CODESYS is starting or a tool call is waiting. At any
   other time a dialog in a visible CODESYS is one you opened, and it is yours.
+- In shared mode it touches only a dialog that a command raised. While the
+  person has a dialog open, tools wait, and after about 20 seconds the call
+  answers `PersonBusy`.
 - A dialog it doesn't recognize is left alone and shown to you instead
   (you'll see it on the [watch page](dashboard.md)).
 

@@ -780,15 +780,32 @@ def op_test(args):
     if str(getattr(oapp, "application_state", "")).lower().endswith("run"):
         raise RuntimeError("online.test: the application is running. Stop it first; "
                            "a test runs exact cycles from the stopped state.")
+    # Checked for every case before the first one runs.
     for index, case in enumerate(cases):
-        # Checked for every case before the first one runs.
         if isinstance(case, dict) and case.get("steps"):
-            beside = [k for k in ("set", "cycles", "until") if k in case]
+            # An empty `set` and `until: false` ask for nothing.
+            beside = [k for k in ("set", "cycles", "until")
+                      if k in case and (k == "cycles" or case[k])]
             if beside:
                 raise RuntimeError(
                     "online.test: cases[%d] has %s beside 'steps', where it would "
                     "be ignored. Put it into a step. Nothing was run."
                     % (index, " and ".join("'%s'" % k for k in beside)))
+    for index, case in enumerate(cases):
+        if not isinstance(case, dict):
+            raise RuntimeError("online.test: cases[%d] is not an object. Nothing was run." % index)
+        steps = case.get("steps") or [case]
+        if not case.get("expect") and not any(s.get("expect") for s in steps):
+            raise RuntimeError(
+                "online.test: cases[%d] has no 'expect', so it would pass without checking "
+                "anything. Give the case or one of its steps the values to compare. "
+                "Nothing was run." % index)
+        for number, step in enumerate(steps):
+            if step.get("until") and not step.get("expect"):
+                raise RuntimeError(
+                    "online.test: cases[%d] step %d has 'until' and nothing to wait for. It "
+                    "needs an 'expect' in the same step. Nothing was run."
+                    % (index, number + 1))
     stop_on_fail = bool(args.get("stop_on_fail", False))
     results, passed, failed, cycles_total = [], 0, 0, 0
     task_names = _task_names(app)
@@ -843,7 +860,10 @@ def op_test(args):
             # The shorthand case was already checked as its only step.
             # Explicit steps can also have a final, case-wide assertion.
             if case.get("steps") and case.get("expect"):
-                failures.extend(mismatches(case, case, len(steps) - 1))
+                last = mismatches(case, case, len(steps) - 1)
+                for row in last:
+                    row["final"] = True     # from the case, not from the last step
+                failures.extend(last)
         except Exception as exc:  # noqa: BLE001
             error = str(exc)[:400]
         ok = not failures and error is None

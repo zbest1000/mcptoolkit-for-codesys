@@ -29,9 +29,14 @@ import _registry
 from handlers import visu_h
 
 PARKED = "_hmi_before"
+# What the person drew on a new page that is taken back is kept as this.
+BY_HAND = "_by_hand"
 HOLD_S = 600.0
 MAX_HOLD_S = 3600.0
 HELD = {}
+# How the last holds ended: (token, "keep" or "take_back"). A host whose
+# answer got lost asks with if_held.
+DONE = []
 NOTES = []
 _count = [0]
 
@@ -107,17 +112,54 @@ def _rename(obj, name):
                            % (h._safe_name(obj), name, text[:200]))
 
 
+def _ended(token, how):
+    DONE.append((token, how))
+    del DONE[:-20]
+
+
+def _by_hand(work, which):
+    """The names of the pages whose new or old object ("new", "old") the
+    person changed while they were held (shared mode)."""
+    if not work.get("watch"):
+        return []
+    return [row["name"] for row in work["pages"]
+            if work["watcher"].changed(work["watch"], row.get(which))]
+
+
+def _unwatch(work):
+    if work.get("watch"):
+        work["watcher"].unwatch(work["watch"])
+
+
 def _take_back(work):
+    mine = _by_hand(work, "new")
+    try:
+        done, state = _take_back_pages(work, mine)
+    finally:
+        _unwatch(work)
+    return done, state
+
+
+def _take_back_pages(work, mine):
     """Remove the new pages and give the old ones their names again.
     Returns (all done, sentence)."""
     proj = work["proj"]
     home = work.get("home")
-    failed = []
+    failed, kept = [], []
     for row in reversed(work["pages"]):
         name = row["name"]
         try:
             new = _visu_named(proj, name, home) if row.get("made") else None
-            if new is not None:
+            if new is not None and name in mine:
+                # What the person drew is not deleted.
+                other, n = name + BY_HAND, 1
+                while _visu_named(proj, other, home) is not None:
+                    n += 1
+                    other = "%s%s%d" % (name, BY_HAND, n)
+                _rename(new, other)
+                kept.append(other)
+                work["kept_by_hand"] = kept
+            elif new is not None:
                 new.remove()
             if row.get("parked"):
                 old = _visu_named(proj, row["parked"], home)
@@ -133,8 +175,12 @@ def _take_back(work):
                        "ends in %s: each is the page as it was before."
                        % ("; ".join(failed), PARKED))
     was = [row["name"] for row in work["pages"] if row.get("parked")]
-    return True, ("The pages are as they were before%s."
-                  % (": %s stand again" % ", ".join(was) if was else ""))
+    state = ("The pages are as they were before%s."
+             % (": %s stand again" % ", ".join(was) if was else ""))
+    if kept:
+        state += (" The person changed a new page in the CODESYS window while it was held, so "
+                  "it stays in the project as %s. Look at it with the user." % ", ".join(kept))
+    return True, state
 
 
 def _copy(proj, old, name, home, row):
@@ -234,6 +280,10 @@ def op_put_pages(args):
             raise RuntimeError("hmi.put_pages: nothing was changed. Page %s: %s."
                                % (page["name"], "; ".join(problems)))
     proj = h.resolve_project(args)
+    asked = h.safe_text(args.get("token") or "")
+    if asked in [known for known, _how in DONE]:
+        raise RuntimeError("hmi.put_pages: nothing was changed. The token %s was used "
+                           "before." % asked)
     for token in list(HELD.keys()):
         raise RuntimeError("hmi.put_pages: nothing was changed. An earlier build is "
                            "still held for comparison (%s). Finish it first with "
@@ -278,6 +328,7 @@ def op_put_pages(args):
             if page.get("update") is not None:
                 home = old.parent if hasattr(old.parent, "import_native") else parent
                 visu = _copy(proj, old, name, home, row)
+                row.update(old=old, new=visu)
                 _update(proj, visu, page["update"])
                 visu_h._write_page(visu, _page_args(page))
                 read.append(_read_back(visu))
@@ -290,6 +341,7 @@ def op_put_pages(args):
                 home = parent
             visu = home.create_visualobject(name)
             row["made"] = True
+            row.update(old=old, new=visu)
             visu_h._add(proj, visu, page["elements"])
             visu_h._write_page(visu, _page_args(page))
             read.append(_read_back(visu))
@@ -305,8 +357,11 @@ def op_put_pages(args):
         hold = HOLD_S
     hold = max(10.0, min(MAX_HOLD_S, hold))
     _count[0] += 1
-    token = "hmi-%d-%d" % (int(time.time()), _count[0])
+    token = asked or "hmi-%d-%d" % (int(time.time()), _count[0])
     work["until"] = time.time() + hold
+    work["watcher"] = h.person
+    work["watch"] = h.person.watch([row.get(k) for row in work["pages"]
+                                    for k in ("new", "old")]) if h.person else None
     HELD[token] = work
     also = sorted(n for n in set(h._safe_name(c) for c in parent.get_children(False)) - before
                   if n not in names and not n.endswith(PARKED))
@@ -336,16 +391,35 @@ def op_finish_pages(args):
     if action not in ("keep", "take_back"):
         raise RuntimeError("hmi.finish_pages: 'action' is keep or take_back.")
     work = HELD.get(token)
+    if work is None and args.get("if_held"):
+        # A host that lost an answer asks how it ended.
+        how = dict(DONE).get(token)
+        return {"token": token, "action": how, "held": False,
+                "state": "No pages are held under this token."}
     if work is None:
         raise RuntimeError("hmi.finish_pages: there is no held build %r. It was finished, "
                            "or it waited too long and was taken back: the pages are then "
                            "as they were before it." % (token,))
     del HELD[token]
+    lost = _by_hand(work, "old") if action == "keep" else []
+    if lost:
+        _ended(token, "take_back")
+        state = _take_back(work)[1]
+        raise _registry.Refused(
+            "ChangedByPerson",
+            "%s was changed by hand in the CODESYS window while the build was held, so the new "
+            "pages were taken back. %s" % (", ".join(lost), state))
+    _ended(token, action)
     if action == "take_back":
         done, state = _take_back(work)
         if not done:
             raise RuntimeError("hmi.finish_pages: " + state)
-        return {"token": token, "action": action, "state": state}
+        out = {"token": token, "action": action, "state": state}
+        if work.get("kept_by_hand"):
+            out["kept_by_hand"] = work["kept_by_hand"]
+        return out
+    mine = _by_hand(work, "new")
+    _unwatch(work)
     failed = []
     removed = []
     for row in work["pages"]:
@@ -360,6 +434,8 @@ def op_finish_pages(args):
             failed.append("%s (%s)" % (row["parked"], h.safe_text(exc)[:160]))
     out = {"token": token, "action": action, "replaced": removed,
            "state": "The new pages stay."}
+    if mine:
+        out["changed_by_person"] = mine
     if failed:
         out["left_in_place"] = failed
         out["state"] = ("The new pages stay. The old pages could not be deleted: %s. Delete "
@@ -374,6 +450,7 @@ def _take_back_all(why, only_expired=False):
         if only_expired and now < work["until"]:
             continue
         del HELD[token]
+        _ended(token, "take_back")
         state = _take_back(work)[1]
         NOTES.append("A build of the pages %s was held to be compared with its plan and was "
                      "not finished %s. It was taken back. %s"

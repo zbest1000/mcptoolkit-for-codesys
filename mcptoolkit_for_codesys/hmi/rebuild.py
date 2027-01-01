@@ -86,6 +86,42 @@ def with_section(record: dict[str, Any] | None, home: str | None,
     return out
 
 
+def helper_owners(record: dict[str, Any] | None, home: str | None, name: str) -> list[str]:
+    """The other applications on the record whose helper program has this
+    name."""
+    if not record:
+        return []
+    sections = [(record.get("application"), record)]
+    sections += list((record.get("others") or {}).items())
+    return [str(app) for app, part in sections
+            if app is not None and home is not None and app != home
+            and str((part.get("helper") or {}).get("name") or "").lower() == name.lower()]
+
+
+# What a page has beside its elements. Kept on the record, so that a change
+# of one of them alone is seen.
+SETTINGS = ("width", "height", "usage", "background", "interface")
+
+
+def same_interface(a: Any, b: Any) -> bool:
+    """Whether two interfaces declare the same, whatever their spaces are."""
+    return " ".join(str(a or "").split()) == " ".join(str(b or "").split())
+
+
+def same_settings(entry: dict[str, Any], page: dict[str, Any]) -> bool:
+    """Whether the page has the settings it was built with. A record from
+    before a setting was kept does not say, and counts as different."""
+    for key in SETTINGS:
+        if key not in entry:
+            return False
+        if key == "interface":
+            if not same_interface(entry[key], page.get(key)):
+                return False
+        elif entry[key] != page.get(key):
+            return False
+    return True
+
+
 def text_hash(declaration: str, implementation: str) -> str:
     """The hash of a program's text, whatever its line ends and the
     spaces at the end of its lines."""
@@ -158,8 +194,7 @@ def page_record(page: dict[str, Any], rows: list[dict[str, Any]],
                          for el in specs if el.get("name") in by_name}}
     for widget, entry in carried.items():
         widgets[widget] = entry
-    out = {"widgets": widgets, "usage": page.get("usage"), "width": page.get("width"),
-           "height": page.get("height")}
+    out = dict({key: page.get(key) for key in SETTINGS}, widgets=widgets)
     if description is not None:
         out["description"] = description
     return out

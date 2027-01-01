@@ -15,13 +15,16 @@ import contextlib
 import contextvars
 import itertools
 import json
+import logging
 import os
 import time
 import uuid
 from pathlib import Path
-from typing import Callable
+from typing import Awaitable, Callable
 
 from .schemas import Command, Result
+
+log = logging.getLogger(__name__)
 
 # Set inside `IpcClient.together()`: the client whose commands this task
 # may send while the others wait.
@@ -32,8 +35,21 @@ _TOGETHER: contextvars.ContextVar = contextvars.ContextVar("ipc_together", defau
 _LAST_GATE: contextvars.ContextVar = contextvars.ContextVar("ipc_last_gate", default=None)
 
 
+# Commands that change nothing. A tool may send some of them before the one
+# that writes, so they do not use the gate up (see LastGate). An op that is
+# not here counts as one that changes something.
+READ_OPS: frozenset[str] = frozenset({
+    "alarm.read", "bridge.mode", "build.messages", "hmi.pages_there", "imagepool.read",
+    "library.diagnose", "library.list_project", "online.preview", "pou.get_text",
+    "pou.interface", "pou.list_variables", "pou.read_diagram", "project.changes",
+    "project.info", "project.list_open", "project.tree", "task.list", "trend.read",
+    "visu.elements", "visu.info", "visu.page", "visu.settings",
+})
+
+
 class LastGate:
-    """Asked once, just before the first command of a tool call is written.
+    """Asked just before the first command of a tool call that changes
+    something is written, and before each command that only reads ahead of it.
 
     The server asks whether a pause is on when a tool call comes in. The
     call may then wait: for CODESYS to start, for commands of another call
@@ -145,6 +161,9 @@ class IpcClient:
         # Held by `together()`. Made on first use: a lock belongs to the
         # event loop it is first awaited in.
         self._together_lock: asyncio.Lock | None = None
+        # What a cancelled call left to do (see finish_later).
+        self._left_over: Callable[[], Awaitable[None]] | None = None
+        self._cleaning: set = set()
         # Set by the server: False once the CODESYS behind this workdir is
         # gone, so a waiting call can stop instead of sitting out its timeout.
         self.watcher_alive: Callable[[], bool] | None = None
@@ -179,12 +198,36 @@ class IpcClient:
             return
         if self._together_lock is None:
             self._together_lock = asyncio.Lock()
-        async with self._together_lock:
-            mark = _TOGETHER.set(self)
-            try:
-                yield self
-            finally:
-                _TOGETHER.reset(mark)
+        lock = self._together_lock
+        await lock.acquire()
+        mark = _TOGETHER.set(self)
+        try:
+            yield self
+        finally:
+            work, self._left_over = self._left_over, None
+            if work is None:
+                lock.release()
+            else:
+                # Made while this task still counts as inside the block, so
+                # its commands pass, and the others wait until it is done.
+                task = asyncio.ensure_future(self._clean_up(work, lock))
+                self._cleaning.add(task)
+                task.add_done_callback(self._cleaning.discard)
+            _TOGETHER.reset(mark)
+
+    async def _clean_up(self, work: Callable[[], Awaitable[None]], lock: asyncio.Lock) -> None:
+        try:
+            await work()
+        except Exception:  # noqa: BLE001 -- nobody waits for this answer
+            log.exception("cleaning up after a cancelled call failed")
+        finally:
+            lock.release()
+
+    def finish_later(self, work: Callable[[], Awaitable[None]]) -> None:
+        """For a call that is cancelled inside `together()`: run `work` in
+        a task of its own when the block ends, before any command of
+        another call."""
+        self._left_over = work
 
     @property
     def busy(self) -> bool:
@@ -227,8 +270,10 @@ class IpcClient:
                 pass
         gate = _LAST_GATE.get()
         if gate is not None and not gate.asked and op != "pou.finish_diagram":
-            gate.asked = True
-            gate.refusal = gate.ask()
+            gate.asked = op not in READ_OPS
+            if gate.refusal is None:
+                # A call that was refused once stays refused.
+                gate.refusal = gate.ask()
             if gate.refusal is not None:
                 try:
                     said = json.loads(gate.refusal)

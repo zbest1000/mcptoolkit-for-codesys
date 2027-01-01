@@ -543,7 +543,13 @@ def op_visu_set_settings(args):
     start = args.get("start_visu")
     if start:
         from handlers import visu_h
-        visu_h._find_visu(proj, start)                  # raises when there is none
+        # The pages of this application come first: another one may have a
+        # page of the same name. Without one here it raises when there is none.
+        from handlers import hmi_page_h
+        mine = [v for v in hmi_page_h._visus_under(_app(proj, args))
+                if h._safe_name(v) == start]
+        if not mine:
+            visu_h._find_visu(proj, start)
         for part in wanted:
             wanted[part].setdefault("start_visu", start)
     groups = args.get("user_groups")

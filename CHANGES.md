@@ -2,6 +2,80 @@
 
 ## [Unreleased]
 
+### One CODESYS window for a person and the tools
+
+- New mode `shared`: a person can use the CODESYS window while tools run.
+  Start with `--ide-mode shared` or `MCPTOOLKIT_IDE_MODE=shared`. The
+  default is still `online`, where the tools have CODESYS to themselves.
+- New tool `codesys.bridge.set_mode` changes the mode without a restart. The
+  project stays open and a login is kept. Going to `online` is refused while
+  the person types, and with unsaved changes unless `save: true`. New tool
+  `codesys.bridge.get_mode` tells the mode, also when CODESYS is stuck.
+- All tools work in both modes, the online ones too.
+- A write over text, a diagram or a page that the person changed in an
+  editor, and its deletion, is refused with `ChangedByPerson` until it was
+  read again. This also holds after the switch to `online`. A change they
+  make while a diagram or a page is held for its check is kept.
+- A command waits while the person types, holds a mouse button or has a
+  dialog open. After about 20 seconds the call answers `PersonBusy`. The
+  dialog guard does not click their dialogs.
+- A CODESYS in shared mode is never stopped by the server.
+
+Not seen: a replace in the whole project, edits in dialogs and in the tree.
+Not checked: device parameters, I/O mappings, libraries and visualization
+settings. Shared mode needs the window, so not with `--headless`. A build or
+an import still keeps the window busy while it runs. The guide is
+[docs/shared-ide.md](docs/shared-ide.md).
+
+### Change one part of a diagram
+
+- New tool `codesys.pou.edit_diagram` changes parts of a ladder, FBD or CFC
+  program: bind a pin, a contact or a coil, add a block with its instance,
+  add, replace, delete and move networks, set a title or a comment, and in a
+  chart add, remove and connect elements. All operations of a call are one
+  change, or nothing is written. `dry_run` returns the plan.
+- Networks, elements, comments and declaration text that no operation names
+  stay. After the import that is compared, also with the native export of
+  CODESYS, which holds more than PLCopenXML. If anything else differs, the
+  change is taken back (`DiagramNotKept`).
+- Parts that CODESYS leaves out of its PLCopenXML export, such as a network
+  that is commented out or a comment at a variable, are refused before
+  anything is written (`DiagramNotCarried`).
+- `codesys.pou.read_diagram` returns a `fingerprint` and the `number` of each
+  network. With the fingerprint an edit fails with `DiagramChanged` when the
+  program is another one by now.
+
+I tested both on a sandbox system with SP22 Patch 1, SP20 Patch 1 and SP19
+Patch 7, online tools in simulation only. The person in those tests is a
+script that sends keys to the editor and opens a dialog. SP17, which
+MoonSigh99 uses, is not installed here and was not tested. Please check on
+your own setup.
+
+Credit: the idea for all three parts, the shared mode, the switch and the
+edit of one part of a diagram, is by
+[MoonSigh99](https://github.com/MoonSigh99) in #8. That includes the timer
+that keeps working after the script returned and the finding that online
+calls answer "Stack empty" there. The code here is written separately.
+
+### Fixes from a review of the last two merges
+
+- `codesys.online.test` refuses a case without any `expect`, which passed
+  without checking anything, and `until` in a step that has no `expect` of its
+  own. `until: false` and an empty `set` beside `steps` are no longer refused.
+  A failure of the final check carries `final: true`.
+- `codesys.hmi.build` keeps to the project it started with, also when another
+  one becomes active, and takes a build back when the call is cancelled. A
+  page that a person changes while it is held is kept and named in the
+  result.
+- A file path with a variable such as `%TEMP%`, or a relative one, is written
+  out before the limits of `--allow-dir` are checked, and the tool gets the
+  path that was checked.
+- A pause is asked before the first command that changes something, also when
+  reading commands of the same tool went before it.
+- `codesys.visu.add_elements` and `codesys.visu.set_properties` refuse an
+  element name that is already used on the page. Two elements can swap their
+  names in one call.
+
 ### Operator screens from a description
 
 - New tool `codesys.hmi.build` builds the pages of an HMI from a screen
@@ -75,6 +149,10 @@ Changed:
   the disable and rotation variables. `codesys.alarm.read` returns the
   hysteresis. The notes of `codesys.visu.preview` carry a rule id.
 - Font sizes in the design guide are pixels: 10 pt is 14 px.
+- `codesys.visu.add_elements` refuses a Line with more or fewer than two
+  points. Use a Polyline for more.
+- `codesys.visu.elements` with detail also returns the vertical alignment,
+  the radius, wrapping, access, the image and the actions of an element.
 
 Fixed:
 
@@ -156,9 +234,7 @@ programs import, read back the same, build and run in simulation with
 values checked. Please check on your own setup.
 
 Not included: EN and ENO in FBD and on a function in CFC, a coil in the
-middle of a rung, CFC composers, selectors and macros, and a tool that
-changes one network only. The exact comparison with what was sent runs
-after the old program is given up, so a difference there is a warning.
+middle of a rung, and CFC composers, selectors and macros.
 
 Credit: the file layout that CODESYS accepts for CFC wires, pages and
 marks and for SFC branches and step actions, the idea of collecting the
@@ -328,9 +404,6 @@ The code here is written separately.
 
 - `codesys.online.test` compares `STRING#'001'` and `WSTRING#"..."` as text,
   with case, leading zeros and `#` kept (#41).
-- `codesys.online.test` checks an `expect` given on a case beside its
-  `steps` after the last step. `set`, `cycles` and `until` beside `steps`
-  are refused before anything runs (#50).
 - The ladder writer refuses an empty branch also when it is nested, such as
   `{"or": ["x", {"and": []}]}` (#45).
 - Two titled FBD networks written by this server are read back as two
@@ -340,8 +413,10 @@ The code here is written separately.
 
 ### Fixes to edits, simulation tests and exports
 
-- `codesys.online.test` checks a case's final expectations even when it
-  also has explicit steps. Previously those assertions were skipped (#50).
+- `codesys.online.test` checks a case's final `expect` also when the case
+  has `steps`, after the last step. Before, those checks were skipped. `set`,
+  `cycles` and `until` beside `steps` are refused before anything runs (#50,
+  fixed by [chengjl111](https://github.com/chengjl111) in #66).
 - An edit stops when the text it would change cannot be read.
   `codesys.pou.add_variable`, `codesys.pou.replace_text`, `codesys.symbol.set`
   and the rename tools used to carry on with an empty text and could write

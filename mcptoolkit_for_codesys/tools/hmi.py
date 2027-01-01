@@ -33,7 +33,10 @@ def _tool(name: str, op: str, description: str, properties: dict, required: list
         input_schema={"type": "object", "required": required or [],
                       "properties": {**properties, **_common()},
                       "additionalProperties": False},
-        handler=lambda ctx, args: _call(ctx, op, args, timeout),
+        # A read tool shows its object: a write over what the person changed
+        # in it is allowed from then on (scripts/_shared.py, Person.SHOWS).
+        handler=lambda ctx, args: _call(
+            ctx, op, dict(args, _shown=True) if op.endswith(".read") else args, timeout),
     ))
 
 
