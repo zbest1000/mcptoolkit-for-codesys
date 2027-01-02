@@ -15,11 +15,11 @@ this server to do the actual clicking and typing inside CODESYS.
 
 MCP (Model Context Protocol) is a standard way for an AI assistant to use
 external tools. A program that offers tools is called an *MCP server*. This
-project is an MCP server whose tools all drive CODESYS (there are 162 of them,
+project is an MCP server whose tools all drive CODESYS (there are 165 of them,
 such as "open project", "build" and "start the PLC").
 
 When you connect this server to an assistant (Claude, Cursor or any other MCP
-client), it can see those 162 tools and call
+client), it can see those 165 tools and call
 them on your behalf. You never call them directly. You ask the assistant.
 
 ## The key idea: two programs, two Pythons
@@ -85,6 +85,14 @@ control CODESYS. That's why it must be a private, per-user folder. See
   mailbox would corrupt each other's messages, so this is enforced.
 - **Stopping** is done politely (a "STOP" signal the watcher notices) and, if
   that's ignored, by force.
+
+## Two ways to use the window
+
+While a script runs, CODESYS locks its window. By default the watcher is such a
+script, so the tools have CODESYS to themselves (mode `online`). In mode
+`shared` the script has ended and a timer takes the requests, so you can work in
+the window too. The assistant can switch without a restart. See
+[shared-ide.md](shared-ide.md).
 
 ## Graphical writes are two steps
 

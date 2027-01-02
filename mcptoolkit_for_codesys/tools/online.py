@@ -789,9 +789,18 @@ _TEST_STEP = {
                                  "means exactly equal: give a tolerance for REAL "
                                  "and LREAL values."},
     "until": {"type": "boolean", "default": False,
-              "description": "Cycle until `expect` holds, at most `cycles` times, "
-                             "instead of exactly `cycles` times."},
+              "description": "Cycle until the `expect` beside it holds, at most "
+                             "`cycles` times, instead of exactly `cycles` times."},
 }
+
+
+def _beside_steps(field: dict[str, Any]) -> dict[str, Any]:
+    """A field of a case without steps. It names no default, so a client
+    that fills in defaults does not send it beside `steps`."""
+    out = {k: v for k, v in field.items() if k != "default"}
+    default = " Default: %s." % str(field["default"]).lower() if "default" in field else ""
+    out["description"] += default + " Not beside `steps`."
+    return out
 
 
 REGISTRY.register(ToolSpec(
@@ -804,8 +813,10 @@ REGISTRY.register(ToolSpec(
         "cannot reach a real controller. Each case starts from a cold reset "
         "unless `reset: false`. A case with several phases uses `steps`, a "
         "list of `{set, cycles, expect}`. An `expect` on the case beside "
-        "`steps` is checked after the last step, without another cycle; `set`, `cycles` and "
-        "`until` beside `steps` are refused. Strings compare as text, with "
+        "`steps` is checked after the last step, without another cycle, and its "
+        "failures carry `final: true`; `set`, `cycles` and `until` beside "
+        "`steps` are refused. A case without any `expect` is refused, because "
+        "it would pass without checking anything. Strings compare as text, with "
         "their case. Expressions are written as for "
         "`online.read` (`PLC_PRG.fbMotor.xRun`). Numbers compare as numbers "
         "(`5` equals `INT#5`, `true` equals `TRUE`). Cycles run as fast as "
@@ -813,7 +824,8 @@ REGISTRY.register(ToolSpec(
         "logic, make the time an input of the block under test. With more "
         "than one task (a visualization adds one) a single cycle runs the "
         "task that is due, so `cycles` is not an exact count for one task: "
-        "use `until: true` in a step to cycle until `expect` holds. The "
+        "use `until: true` in a step to cycle until the `expect` of that "
+        "step holds. The "
         "result carries a warning then. Needs a login and a stopped "
         "application."
     ),
@@ -833,6 +845,7 @@ REGISTRY.register(ToolSpec(
                             "type": "object", "properties": dict(_TEST_STEP),
                             "additionalProperties": False}},
                         **_TEST_STEP,
+                        **{k: _beside_steps(_TEST_STEP[k]) for k in ("set", "cycles", "until")},
                     },
                     "additionalProperties": False,
                 },

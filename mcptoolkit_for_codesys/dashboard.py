@@ -124,6 +124,8 @@ def _classify_liveness(pid: int | None, hb: dict | None) -> str:
         started = float(hb.get("op_started_ts") or ts)
         deadline = float(hb.get("deadline_s") or 120.0)
         return "hung" if (now - started) > (deadline + HEARTBEAT_BUSY_GRACE_S) else "healthy"
+    if hb.get("state") == "stopped":
+        return "hung"
     return "hung" if (now - ts) > HEARTBEAT_IDLE_STALE_S else "healthy"
 
 

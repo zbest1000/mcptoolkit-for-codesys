@@ -138,6 +138,20 @@ Closing a project throws away what was not saved. `project.close` and
 `project.create_standard` refuse while the open project has unsaved changes,
 unless the call says `discard_changes: true`.
 
+In [shared mode](shared-ide.md) a tool does not write over text, a diagram or a
+page that you changed in an editor, and does not delete it, until the change
+was read. This guards your work against a mistake. It is not a lock: some ways
+of changing a project are not seen, and the page names them.
+
+## Shared mode changes no permission
+
+Working in the same window gives the assistant nothing more. Real controllers
+stay off unless you turned them on, `confirm`, the operator passphrase and the
+pause work the same, and the switch between the modes is held by a pause. One
+thing to know: when you log in to a controller yourself in that window, the
+tools see that login. What they may do with it is still decided by
+`--plc-access`.
+
 ## Operator screens: no users, no passwords
 
 The visualization tools can add user groups to the visualization user

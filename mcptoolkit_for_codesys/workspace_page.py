@@ -308,7 +308,7 @@ JS = r"""
     pill.className = 'pill ' + (s && /^(healthy|hung|dead)$/.test(s.liveness) ? s.liveness : 'none');
     if (!s) { return; }
     var hb = s.heartbeat || {};
-    var cards = [['pid', s.pid || 'none'], ['state', hb.state || 'none'], ['busy op', hb.op || 'none'],
+    var cards = [['pid', s.pid || 'none'], ['mode', hb.mode || 'online'], ['state', hb.state || 'none'], ['busy op', hb.op || 'none'],
       ['heartbeat age', s.heartbeat_age_s != null ? s.heartbeat_age_s + 's' : 'none'],
       ['ready age', s.ready_age_s != null ? s.ready_age_s + 's' : 'none'], ['ops', s.ops_count],
       ['cmd queue', s.command_queue_depth], ['pending results', s.pending_results]];

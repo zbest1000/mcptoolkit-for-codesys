@@ -89,6 +89,8 @@ _READ_ONLY = {
     "codesys.hmi.template", "codesys.hmi.scaffold", "codesys.hmi.adopt",
     # The assistant may look at the review; deciding is the user's.
     "codesys.review.changes", "codesys.review.status",
+    # codesys.bridge.set_mode is not here: a pause holds it.
+    "codesys.bridge.get_mode",
 }
 
 # Irreversible or physically-actuating tools. Mirrors online.py's confirm-gated
@@ -287,3 +289,4 @@ from . import hmi_design  # noqa: E402, F401
 from . import hmi_build  # noqa: E402, F401
 from . import graph  # noqa: E402, F401
 from . import review  # noqa: E402, F401
+from . import bridge  # noqa: E402, F401

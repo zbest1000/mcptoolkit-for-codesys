@@ -20,6 +20,7 @@ if "site-packages" not in package.parts:
 # them the server starts and then cannot drive CODESYS.
 scripts = package / "scripts"
 for needed in ("watcher.py", "_codesys_helpers.py", "_registry.py",
+               "_shared.py", "_bridge_run.py",
                "handlers/__init__.py", "handlers/online_h.py"):
     if not (scripts / needed).is_file():
         problems.append("missing from the wheel: scripts/" + needed)

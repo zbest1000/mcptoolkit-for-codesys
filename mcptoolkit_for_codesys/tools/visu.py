@@ -202,7 +202,7 @@ REGISTRY.register(ToolSpec(
         "properties": {**_VISU, "detail": {"type": "boolean", "default": False}, **_proj_arg()},
         "additionalProperties": False,
     },
-    handler=lambda ctx, args: _call(ctx, "visu.elements", args, 120.0),
+    handler=lambda ctx, args: _call(ctx, "visu.elements", dict(args, _shown=True), 120.0),
 ))
 
 REGISTRY.register(ToolSpec(

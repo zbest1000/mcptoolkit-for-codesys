@@ -394,14 +394,16 @@ def _looks_destructive(text: str) -> bool:
     return any(word in low for word in _DESTRUCTIVE_DIALOG_WORDS)
 
 
-def dismiss_dialogs(pid: int, prefer: tuple[str, ...] = _SAFE_DIALOG_BUTTONS) -> list[dict]:
+def dismiss_dialogs(pid: int, prefer: tuple[str, ...] = _SAFE_DIALOG_BUTTONS,
+                    still: Callable[[], bool] | None = None) -> list[dict]:
     """Click a safe default button on each of the watcher's modal dialogs.
 
     These dialogs are raised by OUR scripted operations (storage-format
     upgrade, save confirmations), not by a user — so auto-confirming the
     default is the right move for unattended automation. Dialogs whose text
-    looks destructive are skipped (never auto-confirmed). Returns a list of
-    {title, clicked} for each dialog acted on. Windows only; best-effort.
+    looks destructive are skipped (never auto-confirmed). `still` is asked
+    once more just before a click. Returns a list of {title, clicked} for
+    each dialog acted on. Windows only; best-effort.
     """
     if sys.platform != "win32":
         return []
@@ -433,6 +435,11 @@ def dismiss_dialogs(pid: int, prefer: tuple[str, ...] = _SAFE_DIALOG_BUTTONS) ->
         if chosen is None:
             # Unknown dialog — don't guess. Leave it for diagnose to surface.
             acted.append({"title": d["title"], "clicked": None,
+                          "buttons": [b["label"] for b in d["buttons"]]})
+            continue
+        if still is not None and not still():
+            acted.append({"title": d["title"], "clicked": None,
+                          "reason": "skipped: no command is waiting on it any more",
                           "buttons": [b["label"] for b in d["buttons"]]})
             continue
         try:
@@ -804,6 +811,21 @@ class WatcherProcess:
     # CODESYS (it left a `watcher.owner` record). False means someone started
     # it by hand, in their own desktop session, and may be working in it.
     spawned_by_server: bool = False
+    # The mode this CODESYS was started for. Only used until its heartbeat
+    # says which one runs.
+    ide_mode: str = "online"
+
+    def running_mode(self) -> str:
+        """The mode the watcher itself last reported: "online" or "shared".
+
+        A heartbeat that cannot be read at this moment leaves the last
+        answer standing. A watcher from before the modes reports none: it
+        only has the online one.
+        """
+        hb = self.heartbeat()
+        if hb is not None:
+            self.ide_mode = "shared" if hb.get("mode") == "shared" else "online"
+        return self.ide_mode
 
     @property
     def may_be_killed(self) -> bool:
@@ -811,8 +833,12 @@ class WatcherProcess:
 
         A CODESYS that a person started is theirs: it can hold unsaved work
         and a dialog they are in the middle of answering. That one is only
-        ever reported as not answering, never killed.
+        ever reported as not answering, never killed. The same goes for any
+        CODESYS in shared mode, where a person works in the window: a long
+        command of theirs can stop the heartbeat too.
         """
+        if self.running_mode() == "shared":
+            return False
         return (not self.adopted) or self.spawned_by_server
 
     @property
@@ -883,6 +909,8 @@ class WatcherProcess:
             if (now - started) > (deadline + HEARTBEAT_BUSY_GRACE_S):
                 return "hung"
             return "healthy"
+        if state == "stopped":
+            return "hung"       # the watcher ended and CODESYS stayed open
         # idle
         if (now - ts) > HEARTBEAT_IDLE_STALE_S:
             return "hung"
@@ -907,6 +935,7 @@ class WatcherManager:
         install: CodesysInstall,
         startup_timeout_s: float = 90.0,
         show_ide: bool = True,
+        ide_mode: str = "online",
     ):
         self.workdir = Path(workdir).resolve()
         # Source watcher.py — may live on a UNC / shared-folder path when the
@@ -918,6 +947,10 @@ class WatcherManager:
         self.install = install
         self.startup_timeout_s = startup_timeout_s
         self.show_ide = show_ide
+        # The mode asked for: by the start switch, later by set_mode. A
+        # CODESYS this server starts is started in it. What really runs is
+        # what the watcher reports (WatcherProcess.running_mode).
+        self.ide_mode = ide_mode
         self._process: WatcherProcess | None = None
         self._start_lock: asyncio.Lock | None = None
         self._dialog_guard: asyncio.Task | None = None
@@ -1143,6 +1176,14 @@ class WatcherManager:
         except (OSError, ValueError, TypeError, AttributeError):
             return False
 
+    def running_watcher(self) -> WatcherProcess | None:
+        """The CODESYS on this workdir, attached to already or not, or None.
+        Does not start or attach to anything."""
+        wp = self._process
+        if wp is not None and wp.is_running():
+            return wp
+        return self._find_existing_watcher()
+
     def _unresponsive_message(self, wp: WatcherProcess) -> str:
         hb = wp.heartbeat() or {}
         silent = ""
@@ -1150,6 +1191,20 @@ class WatcherManager:
             silent = f" for {time.time() - float(hb.get('ts') or 0):.0f}s"
         except (TypeError, ValueError):
             pass
+        if wp.running_mode() == "shared":
+            if hb.get("state") == "stopped":
+                return (
+                    f"The watcher in this CODESYS (pid {self._pid_of(wp)}) was stopped, so "
+                    f"no tool can reach it. CODESYS is left open, because a person may be "
+                    f"working in it. Ask the user to save their work and close it. The next "
+                    f"call then starts a new one."
+                )
+            return (
+                f"CODESYS (pid {self._pid_of(wp)}) is in shared mode and has not answered"
+                f"{silent}. It is left running, because a person may be working in it. "
+                f"Something long that they started can be the reason: ask them, and try "
+                f"again. codesys.diagnose lists any open dialog."
+            )
         return (
             f"The CODESYS this server is attached to (pid {wp.pid}) was "
             f"started outside it and has not answered{silent}. It is left "
@@ -1259,7 +1314,7 @@ class WatcherManager:
             await asyncio.sleep(1.0)
         self._prepare_workdir()
         cmd = self._build_command()
-        log.info("spawning watcher: %s", cmd)
+        log.info("spawning watcher: %s (mode: %s)", cmd, self.ide_mode)
         # stderr goes to a file, not a pipe: nothing reads a pipe while
         # CODESYS runs, and a full one would block it.
         try:
@@ -1273,13 +1328,15 @@ class WatcherManager:
                 stderr=stderr_target if stderr_target is not None else subprocess.DEVNULL,
                 stdin=subprocess.DEVNULL,
                 cwd=str(self.workdir),
+                # The watcher reads its first mode from here.
+                env=dict(os.environ, MCPTOOLKIT_IDE_MODE=self.ide_mode),
             )
         finally:
             if stderr_target is not None:
                 stderr_target.close()   # the child keeps its own handle
         wp = WatcherProcess(
             install=self.install, workdir=self.workdir, proc=proc,
-            spawned_at=time.monotonic(),
+            spawned_at=time.monotonic(), ide_mode=self.ide_mode,
         )
         self._process = wp
         try:
@@ -1371,6 +1428,13 @@ class WatcherManager:
         if not wp.is_running():
             self._process = None
             return
+        if wp.running_mode() == "shared" and wp.ready_marker.exists():
+            # A person works in this window and may have unsaved changes.
+            # Neither "quit" nor a kill would ask them. The next server on
+            # this workdir attaches to it again.
+            log.info("leaving the shared CODESYS pid=%s open.", self._pid_of(wp))
+            self._process = None
+            return
         if wp.adopted and not (even_if_adopted and wp.may_be_killed):
             # We attached to a watcher we did NOT spawn — one left running by a
             # prior run, or (the SSH case) started in the user's interactive
@@ -1419,7 +1483,10 @@ class WatcherManager:
 
     def current_pid(self) -> int | None:
         """PID of the running watcher, whether spawned or adopted."""
-        wp = self._process
+        return self._pid_of(self._process)
+
+    @staticmethod
+    def _pid_of(wp: WatcherProcess | None) -> int | None:
         if wp is None:
             return None
         if wp.pid is not None:
@@ -1453,7 +1520,8 @@ class WatcherManager:
                 pid = self.current_pid()
                 if not pid or not self._guard_should_act():
                     continue
-                acted = await asyncio.to_thread(dismiss_dialogs, pid)
+                acted = await asyncio.to_thread(
+                    dismiss_dialogs, pid, still=self._guard_should_act)
                 for a in acted:
                     if a.get("clicked"):
                         log.info(
@@ -1478,11 +1546,31 @@ class WatcherManager:
             return False
         if not wp.adopted and not wp.ready_marker.exists():
             return True   # still starting: nobody else is using it yet
+        hb = wp.heartbeat()
+        if wp.running_mode() == "shared" and not self._command_raised_it(hb):
+            return False
         if self.command_in_flight is None:
             return True
         try:
             return bool(self.command_in_flight())
         except Exception:  # noqa: BLE001 -- a broken probe must not click
+            return False
+
+    @staticmethod
+    def _command_raised_it(hb: dict | None) -> bool:
+        """In shared mode: whether a dialog on screen came from a command.
+
+        A waiting call proves nothing there: it may wait because the person
+        has a dialog open. The watcher runs no command while one is open, so
+        a dialog seen while it is busy opened during the command. It is
+        taken for the command's only when the person has not used the window
+        since that began.
+        """
+        if not hb or hb.get("state") != "busy":
+            return False
+        try:
+            return float(hb.get("person_ts") or 0) < float(hb.get("op_started_ts") or 0)
+        except (TypeError, ValueError):
             return False
 
     def diagnose_hang(self) -> dict:

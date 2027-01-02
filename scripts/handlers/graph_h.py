@@ -26,7 +26,21 @@ import _registry
 
 SFC_ENTRY = "a6b08bd8-b696-47e3-9cbf-7408b61c9ff8"
 SFC_EXIT = "a2621e18-7de3-4ea6-ae6d-89e9e0b7befd"
+# A program that is replaced is set aside as <name>_mcp_old. A name in IEC
+# 61131-3 cannot have two underscores in a row, and CODESYS refuses a rename
+# to one ("The name ... is not valid for this object", seen on SP22). So the
+# ending has one in front, and underscores at the end of the name itself are
+# left out first: Lad_ is set aside as Lad_mcp_old. The rename that makes
+# room, and its two underscore rule, come from MoonSigh99 (issue 8).
 PARKED = "_mcp_old"
+# What the person drew on a new program that is taken back is kept as this.
+BY_HAND = "_by_hand"
+
+
+def parked_name(name):
+    """The name a program is set aside under while it is replaced."""
+    return name.rstrip("_") + PARKED
+
 
 # A held write is one that is in the project and waits for the host to
 # compare it with what was sent. The program it replaces is still there,
@@ -59,6 +73,23 @@ def _export(proj, obj, path):
         proj.export_xml([obj], path, True)
     except TypeError:
         proj.export_xml([obj], path)
+
+
+def native_export(proj, obj, path):
+    """The export of an object in the format of CODESYS itself, as text. It
+    holds what PLCopenXML leaves out, such as a commented out network."""
+    # CODESYS asks before it writes over a file, in a window nobody answers.
+    _forget(path)
+    if os.path.exists(path):
+        raise RuntimeError("The file %s is in the way and could not be deleted." % path)
+    try:
+        try:
+            proj.export_native([obj], path, False)
+        except TypeError:
+            proj.export_native([obj], path)
+        return _read(path)
+    finally:
+        _forget(path)
 
 
 def _read(path):
@@ -422,7 +453,7 @@ def _bring_in(proj, parent, name, xml, declaration, overwrite):
     keep, drop, old_name, old_declaration, parked = [], [], None, None, None
     # An object that already has the set-aside name was not put there by
     # this write. It is said, not hidden behind a second name.
-    stray = _child(parent, name + PARKED)
+    stray = _child(parent, parked_name(name))
     if old is not None:
         old_name = h._safe_name(old)
         keep, drop = _sort_children(proj, old, sent, path + ".old")
@@ -444,7 +475,7 @@ def _bring_in(proj, parent, name, xml, declaration, overwrite):
                     % (old_name, was, now,
                        "Pass type: %s to keep it, or p" % _TOOL_TYPES[was]
                        if was in _TOOL_TYPES else "P"))
-        parked = _free_name(parent, old_name + PARKED)
+        parked = _free_name(parent, parked_name(old_name))
         try:
             old.rename(parked)
         except Exception as exc:
@@ -589,15 +620,61 @@ def _settled(token, text):
     NOTES.append(text)
 
 
+def _watch(work):
+    """From here on the person may change the new program or the old one
+    while the write is held (shared mode)."""
+    work["watch"] = h.person.watch([work["new"], work["old"]]) if h.person else None
+    work["watcher"] = h.person
+    try:
+        work["new_declaration"] = work["new"].textual_declaration.text
+    except Exception:
+        work["new_declaration"] = None
+
+
+def _by_hand(work, which):
+    """Whether the person changed work["new"] or work["old"] meanwhile."""
+    return bool(work.get("watch")) and work["watcher"].changed(work["watch"], work[which])
+
+
+def _unwatch(work):
+    if work.get("watch"):
+        work["watcher"].unwatch(work["watch"])
+
+
+def _leave_both(work):
+    """Take a write back that the person went on to edit: what they did
+    stays in the project under a name of its own."""
+    parent, name, old, old_name = work["parent"], work["name"], work["old"], work["old_name"]
+    if old is None:
+        return False, ("%s was changed by hand in the CODESYS window while it was held, so "
+                       "it stays in the project. Look at it with the user." % name)
+    mine = _free_name(parent, name.rstrip("_") + BY_HAND)
+    try:
+        work["new"].rename(mine)
+        old.rename(old_name)
+    except Exception as exc:
+        return False, ("The new %s was changed by hand in the CODESYS window while it was "
+                       "held, so nothing was deleted, and the names could not be put back "
+                       "(%s). The old one is in the project as %s."
+                       % (name, h.safe_text(exc)[:200], work["parked"]))
+    return False, ("The old %s is in place, unchanged. The new one was changed by hand in the "
+                   "CODESYS window while it was held, so it is in the project too, as %s. "
+                   "Look at it with the user." % (old_name, mine))
+
+
 def _take_back(work):
     """Take a held write out again. Returns (clean, sentence)."""
     try:
+        if _by_hand(work, "new"):
+            return _leave_both(work)
         return _undo_checked(work["parent"], work["name"], work["old"], work["old_name"],
                              work["parked"], work["log"], [])
     except Exception as exc:
         return False, ("Taking it back failed (%s). Look in the project for %s%s."
                        % (h.safe_text(exc)[:200], work["name"],
                           " and %s" % work["parked"] if work["parked"] else ""))
+    finally:
+        _unwatch(work)
 
 
 def take_back_unfinished(why, only_expired=False):
@@ -662,7 +739,7 @@ def _adopt_noted():
             NOTES.append("A held write of %s could not be looked at after the watcher was "
                          "started again (%s). Look in the project for %s and %s."
                          % (row.get("name"), h.safe_text(exc)[:200], row.get("name"),
-                            row.get("parked") or "%s%s" % (row.get("name"), PARKED)))
+                            row.get("parked") or parked_name(row.get("name") or "")))
 
 
 def before_command(op, args, gave_way=False):
@@ -726,7 +803,7 @@ _registry.holding(holding)
 
 
 def import_diagram(proj, parent, name, xml, declaration=None, overwrite=False, hold=None,
-                   hold_s=None):
+                   hold_s=None, native=False):
     """The one way a graphical program gets into the project.
 
     1. What CODESYS reports during the import is collected. An error stops
@@ -745,7 +822,8 @@ def import_diagram(proj, parent, name, xml, declaration=None, overwrite=False, h
        element with what was sent. Nothing of the old program is given up
        before pou.finish_diagram says to keep the new one. A held write
        that is not finished is taken back: before the next command, after
-       `hold_s` seconds, or when the watcher stops.
+       `hold_s` seconds, or when the watcher stops. With `native` the
+       answer has the native export of the new program as well.
 
     Checked on CODESYS V3.5 SP22, SP20 and SP19.
     """
@@ -761,12 +839,24 @@ def import_diagram(proj, parent, name, xml, declaration=None, overwrite=False, h
     if token in HELD:
         state = _take_back(work)[1]
         raise RuntimeError("Another write is held under the token %s. %s" % (token, state))
+    native_text = None
+    if native:
+        try:
+            native_text = native_export(proj, work["new"], _tmp(name + ".native"))
+        except Exception as exc:
+            state = _take_back(work)[1]
+            raise RuntimeError("The imported program could not be read back in the native "
+                               "format to check it (%s). %s" % (h.safe_text(exc)[:300], state))
     work["until"] = time.time() + seconds
+    _watch(work)
     HELD[token] = work
     _note_held()
-    return {"held": token, "hold_s": seconds, "xml": work["kept_xml"],
-            "replaced": work["old"] is not None,
-            "checked": {"elements": work["kept"]["elements"], "wires": work["kept"]["wires"]}}
+    out = {"held": token, "hold_s": seconds, "xml": work["kept_xml"],
+           "replaced": work["old"] is not None,
+           "checked": {"elements": work["kept"]["elements"], "wires": work["kept"]["wires"]}}
+    if native:
+        out["native"] = native_text
+    return out
 
 
 @_registry.handler("pou.write_diagram")
@@ -791,12 +881,14 @@ def op_write_diagram(args):
         if there is not None:
             mark = review_h.describe(proj, h.tree_path(there), there).get("digest")
         if mark != h.safe_text(expect):
-            raise RuntimeError(
+            raise _registry.Refused(
+                "DiagramChanged",
                 "%s %s, so it is not what was looked at. Nothing was written."
                 % (name, "was changed after it was read" if there is not None
                    else "is not there any more: it was changed after it was read"))
     return import_diagram(proj, parent, name, xml, args.get("declaration"),
-                          bool(args.get("overwrite")), args.get("hold"), args.get("hold_s"))
+                          bool(args.get("overwrite")), args.get("hold"), args.get("hold_s"),
+                          bool(args.get("native")))
 
 
 @_registry.handler("pou.finish_diagram")
@@ -820,13 +912,37 @@ def op_finish_diagram(args):
                            "or to take back. This call changed nothing.")
     _note_held()
     if args.get("commit"):
-        return _commit(work)
+        if _by_hand(work, "old"):
+            state = _take_back(work)[1]
+            raise _registry.Refused(
+                "ChangedByPerson",
+                "%s was changed by hand in the CODESYS window while the new one was being "
+                "compared, so the write was taken back. %s Read it again "
+                "(codesys.pou.read_diagram), keep what the person did, and then write."
+                % (work["name"], state))
+        try:
+            if _by_hand(work, "new"):
+                work["warnings"].append(
+                    "%s was changed by hand in the CODESYS window right after it was written. "
+                    "Their change stays and was not compared with what was sent. Read the "
+                    "program again." % work["name"])
+                if h.get_text_object_content(work["new"].textual_declaration) \
+                        != work["new_declaration"]:
+                    # Their declaration is not written over.
+                    work["declaration"] = work["old_declaration"] = None
+                    work["warnings"].append("The declaration is the one they typed.")
+            return _commit(work)
+        finally:
+            _unwatch(work)
     clean, state = _take_back(work)
     return {"taken_back": True, "clean": clean, "state": state, "name": work["name"]}
 
 
 @_registry.handler("pou.read_diagram")
 def op_read_diagram(args):
+    """The PLCopenXML of a program and its declaration. For a change of one
+    part, all read in this one command: `digest` adds the mark
+    pou.write_diagram takes as expect_digest, `native` the native export."""
     target = args.get("target")
     if not target:
         raise RuntimeError("pou.read_diagram: 'target' is required.")
@@ -848,6 +964,11 @@ def op_read_diagram(args):
         out["declaration"] = h.get_text_object_content(obj.textual_declaration)
     except Exception:
         pass
+    if args.get("digest"):
+        from handlers import review_h      # here: review_h imports this module
+        out["digest"] = review_h.describe(proj, out["path"], obj).get("digest")
+    if args.get("native"):
+        out["native"] = native_export(proj, obj, _tmp("read.native"))
     return out
 
 

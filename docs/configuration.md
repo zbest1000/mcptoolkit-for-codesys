@@ -14,6 +14,7 @@ These go in the `args` list of your Claude Desktop config (see the
 | `--workdir <folder>` | Sets the shared folder the server and CODESYS use to exchange messages (the "mailbox"). | To pin a specific location, or to make a remote setup match (see [../REMOTE.md](../REMOTE.md)). Default: a folder under your temp directory. |
 | `--sp <number>` | Picks which CODESYS service pack to drive, e.g. `--sp 22`. With several patches of it installed, the newest one that has the CODESYS Scripting package is used. | When you have more than one CODESYS version installed and want a specific one. |
 | `--headless` | Starts CODESYS with no visible window. | When you don't need to see the IDE (e.g. a server with no screen). Otherwise CODESYS opens visibly. |
+| `--ide-mode <mode>` | `online` (default): the tools have CODESYS to themselves and its window is locked. `shared`: you can work in the CODESYS window while tools run. See [shared-ide.md](shared-ide.md). | When you want to edit beside the assistant. Needs the window, so not with `--headless`. |
 | `--startup-timeout <seconds>` | How long to wait for CODESYS to bring the watcher up. | Raise it on a cold start, especially in `--headless` mode, where the IDE rebuilds its device repository before the script engine starts. Default: 90, or 180 with `--headless`. |
 | `--timeout-scale <factor>` | Multiplies every per-tool timeout. | On a slow machine. The defaults assume a local workstation; CODESYS in a VM or driving a soft PLC is routinely 2 to 3 times slower, and `project.open` timing out at 120 s is usually the first sign. Try `2.5`. Default: 1.0. |
 | `--allow-dir <folder>` | Limits the files and folders the tools may open or write to this folder and what is below it. Repeat it for more folders. | When the assistant should only reach your project folder. Without it there is no limit. |
@@ -44,6 +45,7 @@ debug switch, and credential *references* keep secrets out of the logged `args`.
 | `MCPTOOLKIT_WORKDIR` | Same as `--workdir`. The mailbox folder. |
 | `MCPTOOLKIT_SP` | Same as `--sp`. Prefer this CODESYS service pack. |
 | `MCPTOOLKIT_HEADLESS` | Set to `1` for the same effect as `--headless`. |
+| `MCPTOOLKIT_IDE_MODE` | Same as `--ide-mode`: `online` or `shared`. Another value is reported in the log and means `online`. |
 | `MCPTOOLKIT_STARTUP_TIMEOUT` | Same as `--startup-timeout`, in seconds. Raise it if the first CODESYS start after a reboot times out. |
 | `MCPTOOLKIT_TIMEOUT_SCALE` | Same as `--timeout-scale`. Multiplies every per-tool timeout, for slow machines. |
 | `MCPTOOLKIT_ALLOWED_DIRS` | Same as `--allow-dir`. Several folders are separated with `;`. |

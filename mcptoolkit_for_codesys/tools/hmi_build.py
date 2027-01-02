@@ -10,9 +10,12 @@ the build back: the pages that were there before stand again.
 """
 from __future__ import annotations
 
+import asyncio
+import logging
 import os
 import re
 import tempfile
+import uuid
 from typing import Any
 
 from . import REGISTRY, ToolContext, ToolSpec, error_envelope, format_result
@@ -20,6 +23,8 @@ from .hmi_design import NEEDS_SP22, _lookup_variables
 from ..hmi import adopt as hmi_adopt, check, examples, plan as hmi_plan, rebuild, \
     screen as screen_model, templates, tokens
 from ..hmi.helper_st import DEFAULT_NAME, NOTE as HELPER_NOTE
+
+log = logging.getLogger(__name__)
 
 _OWN_TASKS = ("VISU_TASK", "AlarmManagerTask", "TrendRecordingTask")
 _LIBRARY_NAMESPACES = ("visuelems", "alarmmanager", "visuuserman", "visuusermgmt")
@@ -60,7 +65,7 @@ def _bad(message: str, kind: str = "ValidationError", **extra: Any) -> str:
 
 
 def _base(args: dict[str, Any]) -> dict[str, Any]:
-    return {k: args[k] for k in ("project", "application") if args.get(k)}
+    return {k: args[k] for k in ("project_path", "application") if args.get(k)}
 
 
 def _findings(result: dict[str, Any], severity: str, page: str | None = None) -> list[dict[str, Any]]:
@@ -171,6 +176,9 @@ class _Journal:
     def __init__(self, ctx: ToolContext):
         self.ctx = ctx
         self.rows: list[tuple[str, str, dict[str, Any]]] = []
+        # What undoes the command that is on its way. Without its answer
+        # nobody knows whether it was done.
+        self.pending: list[tuple[str, str, dict[str, Any]]] = []
         self.kept: list[str] = []
         self.failed: list[str] = []
 
@@ -180,8 +188,44 @@ class _Journal:
     def stays(self, what: str) -> None:
         self.kept.append(what)
 
+    async def send(self, op: str, args: dict[str, Any], timeout_s: float,
+                   *undo: tuple[str, str, dict[str, Any]]) -> Any:
+        """Send a command that changes something. `undo` is written down
+        before it goes out, so that a build that is interrupted while the
+        command is under way takes that back too."""
+        self.pending = list(undo)
+        result = await self.ctx.ipc.call(op, args, timeout_s=timeout_s)
+        self.pending = []
+        if result.status == "ok":
+            self.rows.extend(undo)
+        return result
+
+    def _note_by_hand(self, result: Any) -> None:
+        """New pages the person changed while they were held (shared mode)."""
+        names = (result.data or {}).get("kept_by_hand")
+        if names:
+            self.stays("%s: a new page the person changed in the CODESYS window while the build "
+                       "ran, left for them" % ", ".join(names))
+
+    async def _take_back_pending(self, undone: list[str], failed: list[str]) -> None:
+        rows, self.pending = self.pending, []
+        for what, op, args in reversed(rows):
+            try:
+                result = await self.ctx.ipc.call(op, args, timeout_s=300.0)
+            except Exception as exc:
+                failed.append("%s: it may have been made, and CODESYS did not answer (%s)"
+                              % (what, type(exc).__name__))
+                continue
+            if result.status == "ok":
+                if (result.data or {}).get("held") is not False:
+                    undone.append(what)
+                    self._note_by_hand(result)
+            elif not _NOT_THERE.search(_last_line(result)):
+                failed.append("%s: %s" % (what, _last_line(result)))
+
     async def take_back(self) -> dict[str, Any]:
         undone, failed = [], []
+        await self._take_back_pending(undone, failed)
         for what, op, args in reversed(self.rows):
             try:
                 result = await self.ctx.ipc.call(op, args, timeout_s=300.0)
@@ -190,6 +234,7 @@ class _Journal:
                 continue
             if result.status == "ok":
                 undone.append(what)
+                self._note_by_hand(result)
             else:
                 failed.append("%s: %s" % (what, str(result.error or "").strip().split("\n")[-1]))
         self.rows = []
@@ -198,6 +243,10 @@ class _Journal:
         if failed or self.kept:
             out["left_in_place"] = failed + self.kept
         return out
+
+
+# What undoing says when there was nothing to undo.
+_NOT_THERE = re.compile(r"not found|does not call|no image|There is no|no alarm|no trend", re.I)
 
 
 def _last_line(result: Any) -> str:
@@ -325,9 +374,16 @@ async def _build(ctx: ToolContext, args: dict[str, Any]) -> str:
     """The build, and what is said when CODESYS stops answering in the
     middle of it: a timeout or a CODESYS that went away must not leave the
     project half built without a word."""
-    box: dict[str, Any] = {}
+    box: dict[str, Any] = {"hold": _Hold(ctx.ipc)}
     try:
         return await _build_steps(ctx, args, box)
+    except asyncio.CancelledError:
+        # The client gave up or went away. Nobody waits for an answer, and
+        # nothing can be awaited here any more, so the build is taken back
+        # by a task of its own, before any other command gets its turn.
+        if box.get("journal") is not None and not box.get("kept"):
+            box["hold"].afterwards(lambda: _after_cancel(ctx, box))
+        raise
     except Exception as exc:
         why = "%s: %s" % (type(exc).__name__, str(exc).strip().split("\n")[-1][:300])
         journal = box.get("journal")
@@ -340,12 +396,19 @@ async def _build(ctx: ToolContext, args: dict[str, Any]) -> str:
                         "(%s). Compile the project (codesys.build.build) and look at the "
                         "helper program before you go on." % why, kind="BuildInterrupted",
                         built=True, steps=box.get("steps") or [])
-        state = await journal.take_back()
+        state = await _undo_interrupted(ctx, box)
+        if state is None:
+            return _bad("The pages are built and kept, and the answer of that step was lost "
+                        "(%s). Compile the project (codesys.build.build) and look at the "
+                        "helper program before you go on." % why, kind="BuildInterrupted",
+                        built=True, steps=box.get("steps") or [])
         if journal.failed:
             tail = ("Not everything could be taken back: `left_in_place` lists it. Pages "
-                    "that are still held are taken back by CODESYS itself, at its next "
-                    "command or when the hold runs out. Look at the project before you "
-                    "build again.")
+                    "that are still held are taken back by CODESYS itself when the hold "
+                    "runs out, at most %d minutes after they were made, or when the watcher "
+                    "stops. Until then another build is refused, and a save stores both "
+                    "sets of pages. Look at the project before you build again."
+                    % (HOLD_S // 60))
         elif state.get("left_in_place"):
             tail = ("The build was taken back. `left_in_place` lists what a build leaves "
                     "behind on purpose.")
@@ -353,6 +416,85 @@ async def _build(ctx: ToolContext, args: dict[str, Any]) -> str:
             tail = "The build was taken back."
         return _bad("The build was interrupted (%s). %s" % (why, tail),
                     kind="BuildInterrupted", steps=box.get("steps") or [], **state)
+    finally:
+        await box["hold"].leave()
+
+
+# How long the pages are held for the comparison, in seconds.
+HOLD_S = 3000
+# Builds that were cancelled and are being taken back.
+_TAKING_BACK: set = set()
+
+
+class _Hold:
+    """Keeps every other command of this server out while the project holds
+    the new pages and the old ones side by side."""
+
+    def __init__(self, ipc: Any):
+        self.ipc, self.cm = ipc, None
+
+    async def enter(self) -> None:
+        together = getattr(self.ipc, "together", None)
+        if self.cm is None and together is not None:
+            cm = together()
+            await cm.__aenter__()
+            self.cm = cm
+
+    def afterwards(self, work: Any) -> None:
+        if self.cm is not None and hasattr(self.ipc, "finish_later"):
+            self.ipc.finish_later(work)
+            return
+        task = asyncio.ensure_future(work())
+        _TAKING_BACK.add(task)
+        task.add_done_callback(_TAKING_BACK.discard)
+
+    async def leave(self) -> None:
+        cm, self.cm = self.cm, None
+        if cm is not None:
+            await cm.__aexit__(None, None, None)
+
+
+async def _undo_interrupted(ctx: ToolContext, box: dict[str, Any]) -> dict[str, Any] | None:
+    """Take an interrupted build back. None when its pages were kept: then
+    the rest belongs to them and stays."""
+    journal = box["journal"]
+    token = box.get("finishing")
+    first: list[str] = []
+    if token:
+        # The word to keep the pages was on its way. Only CODESYS knows
+        # whether it arrived.
+        unknown = ("the new pages: CODESYS did not say whether it kept them (%s), so "
+                   "nothing was taken back")
+        try:
+            said = await ctx.ipc.call("hmi.finish_pages", {
+                "token": token, "action": "take_back", "if_held": True}, timeout_s=300.0)
+        except Exception as exc:
+            journal.failed = [unknown % type(exc).__name__]
+        else:
+            if said.status != "ok":
+                journal.failed = [unknown % _last_line(said)]
+            elif (said.data or {}).get("action") == "keep":
+                return None
+            else:
+                journal.failed = []
+                first = [what for what, op, _a in journal.rows if op == "hmi.finish_pages"]
+                journal.rows = [r for r in journal.rows if r[1] != "hmi.finish_pages"]
+        if journal.failed:
+            return {"undone": [], "left_in_place": journal.failed + journal.kept}
+    state = await journal.take_back()
+    state["undone"] = first + state["undone"]
+    return state
+
+
+async def _after_cancel(ctx: ToolContext, box: dict[str, Any]) -> None:
+    state = await _undo_interrupted(ctx, box)
+    if state is None:
+        log.warning("codesys.hmi.build was cancelled after its pages were kept.")
+    elif box["journal"].failed:
+        log.warning("codesys.hmi.build was cancelled and not everything could be taken back: %s",
+                    "; ".join(box["journal"].failed))
+    else:
+        log.info("codesys.hmi.build was cancelled and taken back.")
 
 
 async def _build_steps(ctx: ToolContext, args: dict[str, Any], box: dict[str, Any]) -> str:
@@ -580,8 +722,7 @@ async def _build_steps(ctx: ToolContext, args: dict[str, Any], box: dict[str, An
         if decision["conflicts"]:
             conflicts.append({"page": name, "problems": decision["conflicts"],
                               "hand_edited": decision["hand_edited"]})
-        same_page = all(on_record[name.lower()].get(key) == page.get(key)
-                        for key in ("width", "height", "usage"))
+        same_page = rebuild.same_settings(on_record[name.lower()], page)
         if not (decision["remove"] or decision["add"]) and same_page:
             modes[name] = "same"
         elif not (decision["untouched"] or decision["carried"] or decision["hand_added"]):
@@ -603,17 +744,33 @@ async def _build_steps(ctx: ToolContext, args: dict[str, Any], box: dict[str, An
             old_decl = (helper_old.data or {}).get("declaration") or ""
             old_impl = (helper_old.data or {}).get("implementation") or ""
             recorded = str(held.get("name") or "").lower() == helper_name.lower()
-            ours = recorded or HELPER_NOTE in old_decl
+            # The program is looked up by its name in the whole project, and
+            # its pages read it by that name. Another application that builds
+            # with the same name would lose the variables its pages read.
+            others = rebuild.helper_owners(record, home, helper_name)
+            if others and not recorded:
+                conflicts.append({"program": helper_name, "belongs_to": others, "problems": [
+                    "The program %s is the helper program of %s. The build would replace it, "
+                    "and the pages there read its variables."
+                    % (helper_name, ", ".join(others))]})
+            # The note says that a build made it, not for which application.
+            ours = recorded or (HELPER_NOTE in old_decl and not elsewhere)
             edited_by_hand = recorded and held.get("hash") \
                 and held["hash"] != rebuild.text_hash(old_decl, old_impl)
-            if not ours:
+            if others and not recorded:
+                pass
+            elif not ours:
                 helper_replaced = ("The program %s was in the project and no build made it. "
                                    "Its text was replaced by the helper program." % helper_name)
                 if on_conflict != "overwrite":
                     conflicts.append({"program": helper_name, "problems": [
-                        "The project has a program %s that no build made: the record does "
-                        "not have it and its text does not carry the note of a build. The "
-                        "build would replace its text." % helper_name]})
+                        "The project has a program %s that no build of this application "
+                        "made%s. The build would replace its text."
+                        % (helper_name, ": the record does not have it, and another "
+                           "application has pages that may read it"
+                           if HELPER_NOTE in old_decl else
+                           ": the record does not have it and its text does not carry the "
+                           "note of a build")]})
             elif edited_by_hand:
                 helper_replaced = ("The helper program %s was changed by hand since the last "
                                    "build. It was written again." % helper_name)
@@ -647,7 +804,10 @@ async def _build_steps(ctx: ToolContext, args: dict[str, Any], box: dict[str, An
         whole = [c["page"] for c in conflicts if "page" in c and "hand_edited" not in c]
         edited = [c["page"] for c in conflicts if c.get("hand_edited")]
         fix = []
-        if any("program" in c for c in conflicts):
+        if any("belongs_to" in c for c in conflicts):
+            fix.append("Give the helper program of this application a name of its own with "
+                       "`helper`. `on_conflict` does not change this.")
+        elif any("program" in c for c in conflicts):
             fix.append("Give the helper program another name with `helper`, or rename your "
                        "program. `on_conflict: \"overwrite\"` replaces its text, and what "
                        "was in it is lost.")
@@ -676,6 +836,9 @@ async def _build_steps(ctx: ToolContext, args: dict[str, Any], box: dict[str, An
                 for mode in ("create", "update", "remake", "same", "replace")
                 if any(m == mode for m in modes.values())})
 
+    # From here to the end of the comparison no other command of this server
+    # comes between: a save would store both sets of pages.
+    await box["hold"].enter()
     journal = _Journal(ctx)
     box["journal"] = journal
 
@@ -701,13 +864,13 @@ async def _build_steps(ctx: ToolContext, args: dict[str, Any], box: dict[str, An
                 path = os.path.join(tmp, image_id + ".svg")
                 with open(path, "w", encoding="utf-8") as f:
                     f.write(svg)
-                result = await ctx.ipc.call("imagepool.set_image", dict(
-                    base, pool=pool, id=image_id, file=path), timeout_s=120.0)
+                result = await journal.send("imagepool.set_image", dict(
+                    base, pool=pool, id=image_id, file=path), 120.0, (
+                    "picture %s" % image_id, "imagepool.remove_image",
+                    dict(base, pool=pool, id=image_id)))
                 if result.status != "ok":
                     return await fail("The picture %s could not be put into the image pool "
                                       "%s (%s)." % (image_id, pool, _last_line(result)))
-                journal.did("picture %s" % image_id, "imagepool.remove_image",
-                            dict(base, pool=pool, id=image_id))
                 wrote += 1
         step("images", written=wrote, unchanged=len(made["images"]["pictures"]) - wrote)
 
@@ -738,35 +901,35 @@ async def _build_steps(ctx: ToolContext, args: dict[str, Any], box: dict[str, An
         if old.status == "ok":
             held_declaration, kept_names = _with_kept(
                 text["declaration"], old.data.get("declaration") or "", text["variables"])
-            result = await ctx.ipc.call("pou.set_text", dict(
+            result = await journal.send("pou.set_text", dict(
                 base, target=helper_name, declaration=held_declaration,
-                implementation=text["implementation"]), timeout_s=120.0)
+                implementation=text["implementation"]), 120.0, (
+                "helper program %s, as it was" % helper_name, "pou.set_text", dict(
+                    base, target=helper_name, declaration=old.data.get("declaration") or "",
+                    implementation=old.data.get("implementation") or "")))
             if result.status != "ok":
                 return await fail("The helper program %s could not be written (%s)."
                                   % (helper_name, _last_line(result)))
-            journal.did("helper program %s, as it was" % helper_name, "pou.set_text", dict(
-                base, target=helper_name, declaration=old.data.get("declaration") or "",
-                implementation=old.data.get("implementation") or ""))
         else:
-            result = await ctx.ipc.call("pou.create", dict(
+            result = await journal.send("pou.create", dict(
                 base, name=helper_name, pou_type="program", language="st",
                 declaration=text["declaration"], implementation=text["implementation"]),
-                timeout_s=120.0)
+                120.0, ("helper program %s" % helper_name, "pou.delete",
+                        dict(base, target=helper_name)))
             if result.status != "ok":
                 return await fail("The helper program %s could not be made (%s)."
                                   % (helper_name, _last_line(result)))
-            journal.did("helper program %s" % helper_name, "pou.delete",
-                        dict(base, target=helper_name))
         if helper_name not in next((t.get("pou_calls") or [] for t in tasks
                                     if t["name"] == task), []):
-            result = await ctx.ipc.call("task.add_call", dict(base, task=task, pou=helper_name),
-                                        timeout_s=60.0)
+            call_row = ("call of %s in %s" % (helper_name, task), "task.remove_call",
+                        dict(base, task=task, pou=helper_name))
+            result = await journal.send("task.add_call", dict(base, task=task, pou=helper_name),
+                                        60.0, call_row)
             if result.status != "ok":
                 return await fail("The task %s could not be made to call %s (%s)."
                                   % (task, helper_name, _last_line(result)))
-            if (result.data or {}).get("added", True):
-                journal.did("call of %s in %s" % (helper_name, task), "task.remove_call",
-                            dict(base, task=task, pou=helper_name))
+            if not (result.data or {}).get("added", True):
+                journal.rows.remove(call_row)
         step("helper", program=helper_name, task=task)
 
     # 5. The pages, held until compared. A page of an earlier build is
@@ -787,6 +950,8 @@ async def _build_steps(ctx: ToolContext, args: dict[str, Any], box: dict[str, An
             row["elements"] = page["elements"]
         if page.get("interface"):
             row["interface"] = page["interface"]
+        elif mode == "update" and on_record[page["name"].lower()].get("interface"):
+            row["interface"] = ""       # the page had one and has none any more
         send.append(row)
     # CODESYS makes the first page of a project the start page, so the
     # start page is read before any page is made.
@@ -796,17 +961,20 @@ async def _build_steps(ctx: ToolContext, args: dict[str, Any], box: dict[str, An
     token = None
     put_data: dict[str, Any] = {}
     if send:
-        call = dict(base, pages=send, hold_s=3000)
+        # The token is made here, so that the pages can be taken back also
+        # when the answer that would name it never comes.
+        token = uuid.uuid4().hex
+        call = dict(base, pages=send, hold_s=HOLD_S, token=token)
         replace = sorted(n for n, m in modes.items() if m in ("replace", "remake"))
         if replace:
             call["replace"] = replace
-        put = await ctx.ipc.call("hmi.put_pages", call, timeout_s=1800.0)
+        finish = {"token": token, "action": "take_back", "if_held": True}
+        put = await journal.send("hmi.put_pages", call, 1800.0, (
+            "pages %s" % ", ".join(p["name"] for p in send), "hmi.finish_pages", finish))
         if put.status != "ok":
             return await fail("The pages could not be made: %s" % _last_line(put))
         put_data = put.data or {}
-        token = put_data["token"]
-        journal.did("pages %s" % ", ".join(p["name"] for p in send), "hmi.finish_pages",
-                    {"token": token, "action": "take_back"})
+        token = finish["token"] = put_data.get("token") or token
         if put_data.get("codesys_also_added"):
             journal.stays("CODESYS added %s with the first page. They stay."
                           % ", ".join(put_data["codesys_also_added"]))
@@ -822,30 +990,32 @@ async def _build_steps(ctx: ToolContext, args: dict[str, Any], box: dict[str, An
             call = dict(base, group=group["group"], alarms=group["alarms"])
             if n == 0:
                 call["classes"] = made["alarms"]["classes"]
-            result = await ctx.ipc.call("alarm.write", call, timeout_s=300.0)
-            if result.status != "ok":
-                return await fail("The alarms of the group %s could not be written (%s)."
-                                  % (group["group"], _last_line(result)))
             was = had.get(group["group"], {})
             new = [a["id"] for a in group["alarms"] if str(a["id"]) not in was]
             changed = [str(a["id"]) for a in group["alarms"] if str(a["id"]) in was]
+            undo = []
+            lost: list[str] = []
             if new:
-                journal.did("new alarms of the group %s" % group["group"], "alarm.write",
-                            dict(base, group=group["group"], remove=new))
+                undo.append(("new alarms of the group %s" % group["group"], "alarm.write",
+                             dict(base, group=group["group"], remove=new)))
             if changed:
                 # They are written again as they were read before.
                 specs = [_alarm_spec(was[i]) for i in changed]
                 back = [s for s in specs if s is not None]
                 if back:
-                    journal.did("alarms %s of the group %s, as they were"
-                                % (", ".join(str(s["id"]) for s in back), group["group"]),
-                                "alarm.write", dict(base, group=group["group"], alarms=back))
+                    undo.append(("alarms %s of the group %s, as they were"
+                                 % (", ".join(str(s["id"]) for s in back), group["group"]),
+                                 "alarm.write", dict(base, group=group["group"], alarms=back)))
                 lost = [i for i, s in zip(changed, specs) if s is None]
-                if lost:
-                    journal.stays("The alarms %s of the group %s were there before and were "
-                                  "changed. Their old definition could not be read back in "
-                                  "full, so they keep the new one."
-                                  % (", ".join(lost), group["group"]))
+            result = await journal.send("alarm.write", call, 300.0, *undo)
+            if result.status != "ok":
+                return await fail("The alarms of the group %s could not be written (%s)."
+                                  % (group["group"], _last_line(result)))
+            if lost:
+                journal.stays("The alarms %s of the group %s were there before and were "
+                              "changed. Their old definition could not be read back in "
+                              "full, so they keep the new one."
+                              % (", ".join(lost), group["group"]))
         made_classes = [c["name"] for c in made["alarms"]["classes"]
                         if c["name"] not in had_classes]
         if made_classes or before.status != "ok" or not had:
@@ -878,16 +1048,16 @@ async def _build_steps(ctx: ToolContext, args: dict[str, Any], box: dict[str, An
             call = dict(base, trend=row["trend"], variables=row["variables"])
             if row["trend"] not in recorded:
                 call["task"] = task
-            result = await ctx.ipc.call("trend.write", call, timeout_s=300.0)
+            new = [v["variable"] for v in row["variables"]
+                   if v["variable"] not in recorded.get(row["trend"], set())]
+            undo = [("new variables of the trend %s" % row["trend"], "trend.write",
+                     dict(base, trend=row["trend"], remove=new))] \
+                if new and row["trend"] in recorded else []
+            result = await journal.send("trend.write", call, 300.0, *undo)
             if result.status != "ok":
                 return await fail("The trend recording %s could not be written (%s)."
                                   % (row["trend"], _last_line(result)))
-            new = [v["variable"] for v in row["variables"]
-                   if v["variable"] not in recorded.get(row["trend"], set())]
-            if new and row["trend"] in recorded:
-                journal.did("new variables of the trend %s" % row["trend"], "trend.write",
-                            dict(base, trend=row["trend"], remove=new))
-            elif row["trend"] not in recorded:
+            if row["trend"] not in recorded:
                 journal.stays("The trend recording %s stays. Delete it in CODESYS if it is "
                               "not wanted." % row["trend"])
         step("trends", recordings=[row["trend"] for row in made["trends"]])
@@ -900,15 +1070,17 @@ async def _build_steps(ctx: ToolContext, args: dict[str, Any], box: dict[str, An
     if now_start != made["start"]:
         if old_start and str(old_start).lower() != str(made["start"]).lower():
             start_was = old_start
-        result = await ctx.ipc.call("visu.set_settings", dict(base, start_visu=made["start"]),
-                                    timeout_s=60.0)
-        if result.status != "ok":
-            return await fail("The start page could not be set to %s (%s)."
-                              % (made["start"], _last_line(result)))
         if old_start:
             # Runs after the pages are back, so the old start page is there again.
             journal.rows.insert(0, ("start page %s" % old_start, "visu.set_settings",
                                     dict(base, start_visu=old_start)))
+        result = await ctx.ipc.call("visu.set_settings", dict(base, start_visu=made["start"]),
+                                    timeout_s=60.0)
+        if result.status != "ok":
+            if old_start:
+                del journal.rows[0]
+            return await fail("The start page could not be set to %s (%s)."
+                              % (made["start"], _last_line(result)))
     step("settings", start=made["start"])
 
     # 8. Compile, and lead every message back to its widget.
@@ -969,6 +1141,10 @@ async def _build_steps(ctx: ToolContext, args: dict[str, Any], box: dict[str, An
                 got = str(got).upper()
             if got != want:
                 found.append("The page's %s is %r and the plan says %r." % (key, got, want))
+        if page.get("interface") and "interface" in state \
+                and not rebuild.same_interface(state["interface"], page["interface"]):
+            found.append("The page's interface is %r and the plan says %r."
+                         % (state["interface"], page["interface"]))
         if found:
             differences.append({"page": page["name"], "differences": found[:40],
                                 "count": len(found)})
@@ -979,11 +1155,17 @@ async def _build_steps(ctx: ToolContext, args: dict[str, Any], box: dict[str, An
 
     done_data: dict[str, Any] = {}
     if token is not None:
+        box["finishing"] = token
         done = await ctx.ipc.call("hmi.finish_pages", {"token": token, "action": "keep"},
                                   timeout_s=300.0)
+        box["finishing"] = None
         if done.status != "ok":
             return await fail("The build could not be finished: %s" % _last_line(done))
         done_data = done.data or {}
+        if done_data.get("changed_by_person"):
+            warnings.append("%s was changed by hand in the CODESYS window while the build ran. "
+                            "The change stays and was not compared with the plan."
+                            % ", ".join(done_data["changed_by_person"]))
     journal.rows = []
     box["kept"] = True
     out: dict[str, Any] = {
@@ -1192,13 +1374,20 @@ async def _build_steps(ctx: ToolContext, args: dict[str, Any], box: dict[str, An
                 pass
 
     # 10. A picture of every page, drawn by CODESYS.
+    await box["hold"].leave()
     folder = args.get("render_dir")
     if folder:
         renders = []
+        # By path: another application may have a page of the same name.
+        listed = await ctx.ipc.call("hmi.pages_there", dict(base), timeout_s=60.0)
+        where_now = {str(v.get("name")).lower(): v.get("path")
+                     for v in (listed.data or {}).get("pages") or []} \
+            if listed.status == "ok" else {}
         for page in order:
             path = os.path.join(os.path.abspath(folder), page["name"] + ".png")
-            shot = await ctx.ipc.call("visu.screenshot", dict(base, visu=page["name"], path=path),
-                                      timeout_s=180.0)
+            shot = await ctx.ipc.call("visu.screenshot", dict(
+                base, visu=where_now.get(page["name"].lower()) or page["name"], path=path),
+                timeout_s=180.0)
             if shot.status == "ok":
                 renders.append({"page": page["name"], "path": (shot.data or {}).get("written"),
                                 "drawn_by": (shot.data or {}).get("drawn_by")})
@@ -1261,7 +1450,8 @@ REGISTRY.register(ToolSpec(
                                                       "program and records trends. Needed "
                                                       "when the application has several."},
             "helper": {"type": "string", "description": "Name of the helper program. "
-                                                        "Default PRG_HMI."},
+                                                        "Default PRG_HMI. Each application "
+                                                        "needs a name of its own."},
             "render_dir": {"type": "string", "description": "Folder for a PNG of every "
                                                             "page."},
             "on_conflict": {"enum": list(rebuild.MODES),
@@ -1271,7 +1461,7 @@ REGISTRY.register(ToolSpec(
                                            "and list them. keep: leave those widgets as "
                                            "they are. overwrite: make them again."},
             "application": {"type": "string"},
-            "project": {"type": "string"},
+            "project_path": {"type": "string", "description": "Already-open project to target."},
         },
         "required": ["screen"],
         "additionalProperties": False,
@@ -1354,7 +1544,7 @@ REGISTRY.register(ToolSpec(
             "level": {"type": "integer", "minimum": 1, "maximum": 4,
                       "description": "ISA-101 display level of the page. Default 3."},
             "application": {"type": "string"},
-            "project": {"type": "string"},
+            "project_path": {"type": "string", "description": "Already-open project to target."},
         },
         "required": ["visu"],
         "additionalProperties": False,
@@ -1575,7 +1765,8 @@ REGISTRY.register(ToolSpec(
             "palette": {}, "title": {"type": "string"},
             "helper": {"type": "string", "description": "Name of the helper program, which "
                                                         "is not read. Default PRG_HMI."},
-            "application": {"type": "string"}, "project": {"type": "string"},
+            "application": {"type": "string"},
+            "project_path": {"type": "string", "description": "Already-open project to target."},
         },
         "additionalProperties": False,
     },

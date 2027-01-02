@@ -231,6 +231,14 @@ async def _force_recompile_handler(ctx: ToolContext, args: dict[str, Any]) -> st
     # used to be "restarted" by detaching and attaching again, which changed
     # nothing and was still reported as a success.
     wp = ctx.manager.process
+    if wp is not None and wp.running_mode() == "shared":
+        return error_envelope(
+            "NotRestartable",
+            "CODESYS is in shared mode: a person may be working in its window, "
+            "so the server does not save for them and close it. Ask the user "
+            "to close and reopen CODESYS, or switch with codesys.bridge.set_mode "
+            "to online first, if they agree.",
+        )
     if wp is not None and not wp.may_be_killed:
         return error_envelope(
             "NotRestartable",
@@ -328,7 +336,7 @@ REGISTRY.register(ToolSpec(
         "restart if the save fails, or while another open project has "
         "unsaved changes. With no project open it only restarts. "
         "Refused for a CODESYS that was started by hand: the server does "
-        "not close that one. Costs the CODESYS startup time (30 s or more)."
+        "not close that one, nor one in shared mode. Costs the CODESYS startup time (30 s or more)."
     ),
     input_schema={
         "type": "object",

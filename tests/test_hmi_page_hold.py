@@ -307,3 +307,52 @@ class TestAHoldThatIsNotFinished:
         assert hmi_page_h.before_command("review.status", {}, gave_way=True) is None
         assert pages_of(world["app"]) == [("Main", ["old"])]
         assert "was not finished in time" in hmi_page_h.before_command("pou.list", {})[0]
+
+
+class TestThePersonChangesAHeldPage:
+    """Shared mode: the window can be used while the pages are held."""
+
+    @pytest.fixture
+    def held(self, world, monkeypatch):
+        import _shared
+        marks, front = {}, [None]
+        person = _shared.Person(mark=lambda key: marks.get(key, 0), front=lambda: front[0])
+        monkeypatch.setattr(hmi_page_h.h, "person", person)
+        old = old_page(world, "Main", "was")
+        token = hmi_page_h.op_put_pages({"pages": [page("Main", "a"), page("Next", "b")],
+                                         "replace": ["Main"]})["token"]
+
+        def change(name):
+            obj = [v for v in world["app"].get_children(True) if v.name == name][0]
+            front[0] = (0, obj.guid)
+            person.saw_input(True)
+            marks[front[0]] = marks.get(front[0], 0) + 1
+            obj.elements.append({"name": "mine"})
+        return token, change, old
+
+    def test_the_old_page_is_not_given_up(self, world, held):
+        token, change, _old = held
+        change("Main" + hmi_page_h.PARKED)
+        with pytest.raises(hmi_page_h._registry.Refused) as refused:
+            hmi_page_h.op_finish_pages({"token": token, "action": "keep"})
+        assert refused.value.kind == "ChangedByPerson"
+        assert pages_of(world["app"]) == [("Main", ["was", "mine"])]
+        ended = hmi_page_h.op_finish_pages({"token": token, "action": "take_back",
+                                            "if_held": True})
+        assert ended["action"] == "take_back"
+
+    def test_a_change_of_a_new_page_stays(self, world, held):
+        token, change, _old = held
+        change("Main")
+        out = hmi_page_h.op_finish_pages({"token": token, "action": "keep"})
+        assert out["changed_by_person"] == ["Main"]
+        assert pages_of(world["app"]) == [("Main", ["a", "mine"]), ("Next", ["b"])]
+
+    def test_it_stays_when_the_pages_are_taken_back(self, world, held):
+        token, change, _old = held
+        change("Main")
+        change("Next")
+        out = hmi_page_h.op_finish_pages({"token": token, "action": "take_back"})
+        assert "Main_by_hand" in out["state"] and "Next_by_hand" in out["state"]
+        assert pages_of(world["app"]) == [
+            ("Main", ["was"]), ("Main_by_hand", ["a", "mine"]), ("Next_by_hand", ["b", "mine"])]

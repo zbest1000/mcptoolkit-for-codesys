@@ -50,7 +50,7 @@ REGISTRY.register(ToolSpec(
         "order. The starting point for `task.set` and `task.add_call`."
     ),
     input_schema={"type": "object", "properties": _common(), "additionalProperties": False},
-    handler=lambda ctx, args: _call(ctx, "task.list", args, 30.0),
+    handler=lambda ctx, args: _call(ctx, "task.list", dict(args, _shown=True), 30.0),
 ))
 
 

@@ -10,6 +10,18 @@ Raise on error; the dispatcher in watcher.py converts exceptions to error result
 HANDLERS = {}
 
 
+class Refused(RuntimeError):
+    """Raised by a handler, or before one runs, for a command that is not
+    run on purpose. `kind` becomes the error_kind of the result, and the
+    sentence is the error, without a traceback."""
+
+    def __init__(self, kind, message, data=None):
+        RuntimeError.__init__(self, message)
+        self.kind = kind
+        self.message_text = message
+        self.data = data or {}
+
+
 def handler(op):
     def _wrap(fn):
         if op in HANDLERS:

@@ -587,6 +587,15 @@ def pou_type_from_string(s):
 # ---------------------------------------------------------------------------
 
 
+# Set by the watcher in shared mode (see _shared.Person.check_text): asked
+# before a text is replaced, and raises when the person changed that text and
+# the assistant has not read it since.
+before_text_write = None
+# _shared.Person while the shared mode runs, else None. A write that is held
+# over several commands asks it what the person did in the meantime.
+person = None
+
+
 def set_text_object_content(text_obj, new_text):
     """Replace the contents of a textual object (declaration or implementation).
 
@@ -596,6 +605,8 @@ def set_text_object_content(text_obj, new_text):
     """
     if text_obj is None:
         raise RuntimeError("textual object is None (POU may be graphical, not textual)")
+    if before_text_write is not None:
+        before_text_write(text_obj)
     text_obj.replace(new_text)
 
 

@@ -15,6 +15,7 @@ Env vars:
     CODESYS_PROFILE       full path to .profile.xml (overrides discovery)
     MCPTOOLKIT_SP        prefer this SP number (e.g. 22)
     MCPTOOLKIT_HEADLESS  set "1" to launch CODESYS with --noUI
+    MCPTOOLKIT_IDE_MODE  online (default) or shared: a person can use the CODESYS window too
     MCPTOOLKIT_STARTUP_TIMEOUT  seconds to wait for the watcher to come up
     MCPTOOLKIT_TIMEOUT_SCALE    multiply every per-op timeout (e.g. 2.5)
 """
@@ -45,6 +46,7 @@ from .tools import REGISTRY, ToolContext, error_envelope
 from . import pause as _pause
 from . import plc_access
 from . import review as _review
+from .ide_mode import DEFAULT_MODE, MODES
 from .file_access import FileAccess, parse_allowed
 from .tools.batch import BATCH_TOOL, run_batch
 from .tools import review as _review_tools
@@ -130,6 +132,18 @@ def _resolve_startup_timeout(explicit: float | None, headless: bool) -> float:
     return DEFAULT_HEADLESS_STARTUP_TIMEOUT_S if headless else DEFAULT_STARTUP_TIMEOUT_S
 
 
+def _resolve_ide_mode(explicit: str | None) -> str:
+    """The mode CODESYS is started in: command-line flag > environment
+    variable > online. A value nobody knows is reported and means online."""
+    raw = explicit or os.environ.get("MCPTOOLKIT_IDE_MODE") or DEFAULT_MODE
+    mode = raw.strip().lower()
+    if mode not in MODES:
+        log.warning("MCPTOOLKIT_IDE_MODE is %r; it is one of %s. Using %s.",
+                    raw, ", ".join(MODES), DEFAULT_MODE)
+        return DEFAULT_MODE
+    return mode
+
+
 def _plc_policy(args: argparse.Namespace) -> plc_access.PlcPolicy:
     level = plc_access.parse_level(getattr(args, "plc_access", None),
                                    os.environ.get("MCPTOOLKIT_PLC_ACCESS"))
@@ -159,6 +173,14 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--workdir", type=Path, default=_default_workdir())
     p.add_argument("--sp", type=int, default=None, help="Prefer this CODESYS SP (e.g. 22).")
     p.add_argument("--headless", action="store_true", help="Launch CODESYS with --noUI.")
+    p.add_argument(
+        "--ide-mode", choices=list(MODES), default=None,
+        help="online (default): the tools have CODESYS to themselves and its "
+             "window is locked. shared: a person can work in the CODESYS "
+             "window while the tools run. Needs the window, so not with "
+             "--headless. The codesys.bridge.set_mode tool changes it later. "
+             "Also MCPTOOLKIT_IDE_MODE.",
+    )
     p.add_argument(
         "--allow-dir", action="append", default=None, metavar="FOLDER",
         help="Limit the files the tools may open or write to this folder and "
@@ -372,6 +394,17 @@ def _timeout_envelope(message: str, diag: dict) -> str:
                 "message."
             ),
         )
+    if (diag.get("heartbeat") or {}).get("mode") == "shared":
+        return error_envelope(
+            "IpcTimeout", message,
+            hang_diagnosis=diag,
+            advice=(
+                "CODESYS did not respond in time. It is in shared mode, so a "
+                "person may be using the window: an entry in 'dialogs' can be "
+                "theirs to answer. CODESYS is not restarted in this mode. Ask "
+                "the user, then retry."
+            ),
+        )
     return error_envelope(
         "IpcTimeout", message,
         hang_diagnosis=diag,
@@ -411,6 +444,7 @@ async def _serve(args: argparse.Namespace) -> None:
             install=install,
             startup_timeout_s=_resolve_startup_timeout(args.startup_timeout, headless),
             show_ide=not headless,
+            ide_mode=_resolve_ide_mode(getattr(args, "ide_mode", None)),
         )
         if install is not None
         else None
@@ -504,6 +538,8 @@ async def _serve(args: argparse.Namespace) -> None:
         paused = _pause.check(workdir, spec.name, arguments)
         if paused is not None:
             return [TextContent(type="text", text=paused)]
+        # From here on every file path is the one that is checked.
+        arguments = access.resolved(spec.name, arguments)
         denied = access.check(spec.name, arguments)
         if denied:
             return [TextContent(type="text", text=error_envelope(
@@ -538,8 +574,9 @@ async def _serve(args: argparse.Namespace) -> None:
                 "WatcherUnresponsive", str(exc),
                 hang_diagnosis=manager.diagnose_hang(),
                 advice=(
-                    "This CODESYS was not started by the server, so it is not "
-                    "restarted. Ask the user to look at its window."
+                    "The server does not restart this CODESYS: a person "
+                    "started it or may be working in it. Ask the user to look "
+                    "at its window."
                 ),
             ))]
         except WatcherDied as exc:

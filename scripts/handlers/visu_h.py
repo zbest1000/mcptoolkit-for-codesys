@@ -1074,8 +1074,9 @@ def op_set_properties(args):
     specs = args.get("elements")
     _check_specs(specs, False)
     targets = [_find_element(visu, spec["element"]) for spec in specs]
-    for el, spec in zip(targets, specs):
-        _name_clashes(visu, [spec], (int(el.id),))
+    # The names as they are after the call: two elements may swap theirs.
+    _name_clashes(visu, specs, [int(el.id) for el, spec in zip(targets, specs)
+                                if spec.get("name") not in (None, "")])
     changed = []
     visu.begin_modify()
     try:

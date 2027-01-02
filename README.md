@@ -46,7 +46,7 @@ turns it on. See [Security model](#security-model).
 **Status:** v0.3.0, verified end-to-end on a real CODESYS V3.5 SP22 Patch 1
 instance. Everything from creating a project through the full online cycle
 (login → run → read live values → write → stop → logout) works against a running
-soft PLC, driven through the server's 162 tools. It is covered by a host
+soft PLC, driven through the server's 165 tools. It is covered by a host
 unit test suite and a live integration suite. You can run the live one yourself
 (see [Install](#install)). SP19 Patch 7 and SP20 Patch 1 have been run through
 the same live suite and pass it, the online cycle included (in simulation
@@ -94,6 +94,13 @@ mode). The full history is in [`CHANGES.md`](https://github.com/zbest1000/mcptoo
   snapshots. Physical-impact ops are `confirm`-gated.
 - Reliability: heartbeat + liveness detection, hung-watcher auto-recovery,
   process adoption (no duplicate IDEs), and a background modal-dialog guard.
+- Work in the same CODESYS window. In shared mode you can edit, click and
+  log in while tools run. Started with `--ide-mode shared`, or switched with
+  `codesys.bridge.set_mode` without a restart. A write over something you
+  typed is refused. See [docs/shared-ide.md](docs/shared-ide.md).
+- Change one part of a ladder, FBD or CFC program with
+  `codesys.pou.edit_diagram`: one pin, one network, one box. Everything you
+  do not name stays as it was, and that is checked.
 - Observability: structured JSON logs and a hang-proof `codesys.diagnose`
   tool.
 - A workspace page in your browser: status, project tree, code with a before
@@ -114,18 +121,19 @@ Earlier community CODESYS MCP projects inspired this one (see
 [Acknowledgements](#acknowledgements)). This is a from-scratch implementation.
 These design choices keep it stable on current service packs:
 
-- A single-threaded loop on the IDE's primary thread. There is no
-  `clr.AddReference` for threading and no `execute_on_primary_thread` (removed
-  in SP21.5). It is the only model that stays reliable on recent service packs.
+- Everything runs on the IDE's primary thread. There is no background
+  thread and no `execute_on_primary_thread` (removed in SP21.5). By default
+  the watcher is a loop. In shared mode a timer of the same thread does the
+  work, so the window stays free for you.
 - Atomic file-based IPC instead of a socket. Requests and results are
   exchanged as files (written `*.tmp` then renamed), so the exchange survives a
   frozen IDE and never reads a half-written message.
 - Pydantic-validated wire contracts on the host side, so a malformed call
   fails before it reaches CODESYS.
 - Self-registering handler modules. Each tool group is one small Python file
-  that registers itself, which keeps the 162-tool surface easy to extend.
+  that registers itself, which keeps the 165-tool surface easy to extend.
 
-The tool list (162 tools), unattended operation (see
+The tool list (165 tools), unattended operation (see
 [Reliability](#reliability--modal-dialog-defense)) and the safety model
 (see [Security model](#security-model)) each have their own section below.
 
@@ -152,8 +160,10 @@ embedded Python (IronPython 2.7), which is too old to speak modern MCP. So a
 modern-Python server handles the assistant, and a small watcher running inside
 CODESYS does the actual work. The server supervises one long-lived `CODESYS.exe`
 running `watcher.py` on the IDE's primary UI thread. The watcher yields via
-`system.delay()` and never touches `System.Threading`, which is the only model
-that stays stable on SP21.5+.
+`system.delay()` and never touches `System.Threading`. While a script runs,
+CODESYS locks its window. In [shared mode](docs/shared-ide.md) the script has
+returned and a timer on the same thread takes the commands, so a person can use
+the window.
 
 **The `<workdir>` is the channel.** It is not a scratch folder. The two halves can't
 call each other directly, so they exchange messages as files in one shared
@@ -300,6 +310,7 @@ from the Microsoft Store the file may instead be under
 | `--workdir <dir>` | `%TEMP%\mcptoolkit-for-codesys` | The IPC mailbox folder (`commands/` + `results/`). |
 | `--sp <n>` | newest that has the Scripting package | Pin a CODESYS service pack, e.g. `--sp 22`. |
 | `--headless` | off (IDE visible) | Launch CODESYS with `--noUI`. |
+| `--ide-mode <mode>` | `online` | `online`: the tools have CODESYS to themselves and its window is locked. `shared`: you can work in the window while tools run. Needs the window, so not with `--headless`. |
 | `--startup-timeout <s>` | `90` (`180` with `--headless`) | How long to wait for CODESYS to bring the watcher up. A cold headless start was measured at ~110 s. |
 | `--timeout-scale <f>` | `1.0` | Multiply every per-tool timeout, for slow machines (e.g. `2.5` in a VM). |
 | `--log-level <lvl>` | `INFO` | `DEBUG` / `INFO` / `WARNING` / `ERROR`. |
@@ -357,7 +368,7 @@ window. More things you can ask for:
 - *"Export the project as a git-friendly source tree under `.\src`."* →
   `project.mirror_export`.
 
-The full list of 162 tools is in [Tools](#tools) below.
+The full list of 165 tools is in [Tools](#tools) below.
 
 ## Remote access over SSH
 
@@ -409,6 +420,7 @@ overrides its env-var equivalent (see the precedence note above).
 | `CODESYS_PROFILE` | Required when `CODESYS_EXE` is set; path to a `.profile.xml`. |
 | `MCPTOOLKIT_SP` | Prefer this CODESYS SP (e.g. `22`). |
 | `MCPTOOLKIT_HEADLESS` | `1` to launch with `--noUI`. |
+| `MCPTOOLKIT_IDE_MODE` | `online` (default) or `shared`. Same as `--ide-mode`. |
 | `MCPTOOLKIT_STARTUP_TIMEOUT` | Seconds to wait for the watcher to come up. Raise it if the first CODESYS start after a reboot times out. |
 | `MCPTOOLKIT_TIMEOUT_SCALE` | Multiply every per-tool timeout, for slow machines (e.g. `2.5` in a VM). Default: `1.0`. |
 | `MCPTOOLKIT_LOG` | `DEBUG` / `INFO` / `WARNING` / `ERROR`. |
@@ -441,6 +453,10 @@ dialog freezes it. Three layers keep the server drivable unattended:
    is waiting, so a dialog you opened yourself in a visible IDE is yours. It
    never confirms a dialog that mentions a download, an online change, a
    login or the controller, or one whose text it cannot read.
+
+In shared mode a person works in the same window, so two rules differ. The
+server never stops that CODESYS, not when it seems hung and not when the
+server ends. The dialog guard leaves the person's own dialogs alone.
 
 `codesys.diagnose` is the hang-proof health check. It reads only host-side
 state (PID, heartbeat, the IDE's visible windows) and returns instantly even
@@ -479,12 +495,12 @@ Pair with `codesys.health` / `codesys.diagnose` for fast liveness probes:
 
 ## Tools
 
-162 tools, grouped by area below. Each is namespaced `codesys.<area>.<verb>`. Tool
+165 tools, grouped by area below. Each is namespaced `codesys.<area>.<verb>`. Tool
 descriptions (returned by `list_tools`) carry the per-argument detail. This
 section is the map.
 
 <details>
-<summary><b>Browse all 162 tools by area</b></summary>
+<summary><b>Browse all 165 tools by area</b></summary>
 <br>
 
 ### Meta
@@ -492,6 +508,15 @@ section is the map.
 - `codesys.info`: which CODESYS install the host is driving.
 - `codesys.health`: host + watcher liveness snapshot. CODESYS PID, watcher.ready age, queue depth on the host side; uptime, primary project, build-message count, injected-globals sanity on the watcher side. First call to make when something looks wedged.
 - `codesys.diagnose`: hang-proof health check. Reads only host-side state (PID, heartbeat, the IDE's visible windows); never calls the watcher, so it answers instantly even when other tools time out. Names any modal dialog blocking the IDE and reports liveness (healthy/hung/dead).
+
+- `codesys.bridge.get_mode`: the mode CODESYS runs in and the one asked for.
+  Reads files only, so it answers when CODESYS is stuck.
+- `codesys.bridge.set_mode`: `shared` lets a person work in the CODESYS
+  window while tools run, `online` gives CODESYS back to the tools. CODESYS
+  is not restarted, the project stays open and a login is kept. All tools
+  work in both modes, the online ones too. Going to `online` is refused
+  while the person types, and with unsaved changes unless `save: true`.
+  See [docs/shared-ide.md](docs/shared-ide.md).
 
 ### Project
 - `codesys.project.open` / `create` / `create_standard` / `save` / `save_as` /
@@ -609,8 +634,23 @@ section is the map.
   Not written: EN and ENO in FBD and on a function in CFC, a coil in the
   middle of a rung, and CFC composers, selectors and macros. CODESYS did
   not import these reliably on the sandbox, so they are refused on write
-  and read as not editable. There is no tool yet that changes one network
-  and leaves the rest untouched.
+  and read as not editable.
+- `codesys.pou.edit_diagram`: change one part of a ladder, FBD or CFC
+  program and leave the rest. `operations` are done in order and written as
+  one change, or not at all:
+  - all three: `bind` (a variable or value on a pin, a contact or a coil),
+    `add_block` (a function block call, with its instance declared)
+  - ladder and FBD: `add_network`, `replace_network`, `delete_network`,
+    `move_network`, `set_title`, `set_comment`
+  - CFC: `add`, `remove`, `connect`
+
+  `dry_run: true` returns the plan. `fingerprint` from
+  `codesys.pou.read_diagram` makes the call fail with `DiagramChanged` when
+  the program is another one by now. After the import the result is
+  compared with what was there. If anything you did not name differs, the
+  change is taken back. What an edit cannot carry over is refused before
+  anything is written, see
+  [docs/shared-ide.md](docs/shared-ide.md#change-one-part-of-a-diagram).
 
 **Path syntax** for `target=...` arguments: a bare name (recursive search
 across the project, with task-reference shadows filtered out), a
@@ -651,7 +691,8 @@ rest walked as direct children), or `/leading/slash/forces/root/relative`.
   restart CODESYS, reopen the project, then build. Use it after installing a
   package, or if you suspect in-memory state is stuck. It saves first and
   does not restart if the save fails. With no project open it only restarts.
-  It is refused for a CODESYS you started by hand. Costs the CODESYS startup
+  It is refused for a CODESYS you started by hand and for one in shared
+  mode. Costs the CODESYS startup
   time; not needed in normal use.
 
 ### Online / runtime
@@ -689,7 +730,8 @@ rest walked as direct children), or `/leading/slash/forces/root/relative`.
 - `codesys.online.device_log`: the controller's log, with severity and
   text filters.
 - `codesys.online.test`: test cases in simulation: write inputs, run an
-  exact number of cycles, compare values. Pass or fail per case. Refused
+  exact number of cycles, compare values. Pass or fail per case. A case
+  that compares nothing is refused. The tool is refused
   unless the device is in simulation mode.
 - `codesys.online.watch`: sample expressions every `interval_ms` for
   `duration_s` (at most 60 s) and return the series with a per-expression
@@ -1115,6 +1157,25 @@ install (`C:\Program Files\CODESYS 3.5.22.10`), not mocked.
 - Dialog guard: the storage-format-upgrade modal that `device.update` raises
   is auto-confirmed, so the operation completes unattended.
 
+**Shared mode and edits of one part, tested on a sandbox system with SP22
+Patch 1, SP20 Patch 1 and SP19 Patch 7:**
+
+- Switch to shared and back with the same CODESYS process, the project open
+  and a simulation login kept.
+- In shared mode: read and write text, build, and the online tools in
+  simulation.
+- Text typed into an open editor is not written over, also when it is typed
+  while a command runs or after the switch back. Typing was done with key
+  messages to the editor, not by a person at the keyboard.
+- A dialog opened in the window makes tools wait and is not clicked.
+- A diagram that is changed by hand while a write of it is held: the change
+  stays.
+- `codesys.pou.edit_diagram` on a ladder, an FBD and a CFC program: pins
+  bound, a block added, networks added, replaced, moved and deleted. Read
+  back, built, and run in simulation.
+- Not run: SP17 (not installed here), SP21, a real controller in shared
+  mode, and `--headless` has no shared mode.
+
 **HMI screens, tested on a sandbox system:**
 
 | What | SP22 Patch 1 | SP20 Patch 1 and SP19 Patch 7 |
@@ -1209,6 +1270,19 @@ install (`C:\Program Files\CODESYS 3.5.22.10`), not mocked.
   goes on the wire as `codesys_project_open`. This document spells the dotted
   form throughout because that is the internal name; the server accepts either
   when a call comes in, so both work.
+- Shared mode does not see every change a person makes. It sees what they
+  do in an editor. It does not see a replace in the whole project, edits in
+  dialogs and edits in the tree. Device parameters, I/O mappings, libraries
+  and visualization settings are not checked. Two people and the tools on
+  one object at the same moment is not something I tested. See
+  [docs/shared-ide.md](docs/shared-ide.md).
+- In shared mode a build or an import still keeps the window busy while it
+  runs, because CODESYS does that work on the thread of its window.
+- `codesys.pou.edit_diagram` refuses programs with parts that CODESYS leaves
+  out of its PLCopenXML export, such as a network that is commented out or a
+  comment at a variable. SFC is not changed in parts. A write gives the
+  elements new ids, so read the diagram again before the next edit by id.
+- SP17 is not installed here, so nothing was tested on it.
 - The HMI tools need CODESYS V3.5 SP22. SP20 Patch 1 and SP19 Patch 7
   answer that they have no scripting interface for visualizations. SP21 was
   not tried. The check of a description, the symbols, the templates and a
@@ -1373,8 +1447,14 @@ reaching the watcher.
 - `KeyboardInterrupt` is NOT an `Exception` subclass in IronPython 2.7, so
   catch it separately. The watcher already does.
 - Do not call `system.execute_on_primary_thread`. It was removed in SP21 P5.
-- Do not import `clr` to schedule background work; the watcher must stay on
-  the UI thread.
+- Do not start threads for background work; the watcher must stay on the UI
+  thread. Shared mode uses a Windows Forms timer, which fires on that thread.
+- A timer also fires inside the person's own commands, for example in the
+  middle of their build. So it only notes that a command is due, and the
+  command runs when the window is idle.
+- After the script returned, CODESYS answers "Stack empty" to a request for an
+  online application. Shared mode gets that object from a short script run
+  and keeps it while it says it is logged in.
 - Each MCP tool call is serialized through the watcher. Concurrent tool calls
   from the assistant will be processed in order. This is intentional: the CODESYS
   model is not thread-safe.
@@ -1402,6 +1482,12 @@ reaching the watcher.
   a review list, accept and revert per change, and a pause. The workspace
   page here is built separately and works differently, but I saw it there
   first.
+- [MoonSigh99](https://github.com/MoonSigh99), for the idea of the shared
+  IDE mode, the switch between the modes, and the edit of one part of a
+  diagram ([#8](https://github.com/zbest1000/mcptoolkit-for-codesys/issues/8)).
+  The timer that works after the script returned, the "Stack empty" finding
+  and `bind` and `add_block` on a diagram are theirs. I wrote the code here
+  from that description.
 - And once more for the HMI work. I followed these ideas and methods from
   [`johannesPettersson80/codesys-mcp-toolkit`](https://github.com/johannesPettersson80/codesys-mcp-toolkit)
   (MIT licence), and copied no code: painting a visualization to a bitmap,

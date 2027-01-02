@@ -48,17 +48,19 @@ def _validate_args(
     return None
 
 
-def _validated(op: str, *path_fields: str, timeout: float = 60.0):
+def _validated(op: str, *path_fields: str, timeout: float = 60.0, shows: bool = False):
     """Build a handler that validates the named fields as object paths then
     forwards to `op`. Fields not in `args` are skipped (so optional path
-    fields like `parent` work too)."""
+    fields like `parent` work too). `shows`: the answer is the object
+    itself, so a write over what the person changed in it is allowed from
+    then on (scripts/_shared.py, Person.SHOWS)."""
     rules = [(f, validate_object_path, False) for f in path_fields]
 
     async def _handler(ctx: ToolContext, args: dict[str, Any]) -> str:
         err = _validate_args(args, rules)
         if err is not None:
             return err
-        return await _call(ctx, op, args, timeout)
+        return await _call(ctx, op, dict(args, _shown=True) if shows else args, timeout)
 
     _handler.__name__ = "_handler_" + op.replace(".", "_")
     return _handler
@@ -184,7 +186,7 @@ REGISTRY.register(ToolSpec(
         },
         "additionalProperties": False,
     },
-    handler=_validated("pou.get_text", "target", timeout=30.0),
+    handler=_validated("pou.get_text", "target", timeout=30.0, shows=True),
 ))
 
 
